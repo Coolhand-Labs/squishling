@@ -96,6 +96,15 @@ an argument that isn't plain data is now refused rather than serialized, and a `
 - `Squishling.with_call_id`'s block is yielded a `CallId::Handle`; code whose block takes no argument works unchanged.
   (#129)
 
+### Fixed
+
+- A `:squishsum` or `:judged_squishsum` call whose output schema isn't an object (a String enum, an Array) raised
+  `NoMethodError` or `TypeError` when the two samples disagreed, instead of `DisagreementError`, so `squawk` never got
+  its stop report and `squish_fallback` never ran; a judge crashed the same way before it could be asked. Both now work
+  on the bare JSON values: `DisagreementError#candidates` and `#raw` hold them as they are (a typed result still shows
+  as its `to_h` with symbol keys in `#raw`), and the judge is sent them. `Squishling::Testing.stub_error(...,
+  :disagreement)` accepts them too. (#135, thanks @yorzi)
+
 ### Internal
 
 - Development dependencies: `ruby_llm` 2.2.3, `coolhand` 0.13, RuboCop 1.92.3, and WebMock 3.36.0; `ruby/setup-ruby` 1.343.0 in CI;
@@ -105,6 +114,8 @@ an argument that isn't plain data is now refused rather than serialized, and a `
 ### Thanks
 
 - Welcome and thank you to @agrberg, whose first contribution to Squishling, #126, adds `squish_rescue`.
+- Welcome and thank you to @yorzi, whose first contribution to Squishling, #135, fixes a crash when samples disagree
+  on an output schema that isn't an object.
 
 ## [0.7.0] - 2026-11-23
 
