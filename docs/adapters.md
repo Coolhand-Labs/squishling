@@ -47,6 +47,10 @@ adapter: allow-list the URL's host and scheme before building the `Image`, or do
 with `Image.new(data:)`. The OpenAI-compatible adapter never downloads an image: it sends the URL on for the provider
 to fetch.
 
+The RubyLLM adapter builds each chat in a copy of RubyLLM's configuration with `auto_upload_large_files` off, so an
+image or PDF always goes with the request and never to a provider's Files API; RubyLLM's global configuration is not
+changed.
+
 ## Mixing adapters in one escalation
 
 Give `config.adapters` a name for each extra adapter, and pick one per step with `adapter:`:

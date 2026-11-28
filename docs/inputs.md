@@ -73,7 +73,8 @@ call's final files are counted once more. Filter your own Array first to send on
 `config.max_files` (20) and `config.max_file_bytes` (20 MB, per file) bound a call, explicit `Squishling::Image`s and
 `Squishling::Document`s included; set either to `nil` to lift it. A file's size is checked before it is read when it is
 known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the limit, so an
-oversized file is refused without being loaded whole. Text isn't capped by these: bound it in a sanitizer, or with a
+oversized file is refused without being loaded whole. A file always goes inline with the request: the RubyLLM adapter
+turns off RubyLLM's automatic upload of large files to a provider's Files API. Text isn't capped by these: bound it in a sanitizer, or with a
 [token budget](failures.md#capping-a-calls-cost-token-budgets).
 
 ## Sanitizing inputs
@@ -131,6 +132,10 @@ process as input. The squawk report's `input`, a judge, and escalation all build
 - Hash keys, which are never offered: don't put values in them. (They are masked in an error's path, not in what
   is sent.)
 - What the model returns: a rejected output is forwarded to the next escalation step as the model wrote it.
+- Your own `squish_validate` and field `validate:` code, which get the raw input as keywords. A message they return goes
+  back to the model in the re-ask, into `InvalidOutputError#message`, and, with the Coolhand observer, to Coolhand as
+  feedback, so a message that interpolates an input value carries it past the sanitizer. Keep those messages to the
+  field and the constraint, never the value.
 
 A sanitizer is a place to enforce a policy, not a compliance program: whether a provider may receive health data at all
 is for your agreements and counsel.

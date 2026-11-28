@@ -75,7 +75,10 @@ Anything else raises `ConfigurationError` when you assign it.
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach an
-observer: it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route for output.
+observer (the two exceptions are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages
+`invalid_output(rejection)` gets, which can quote a key name the model chose or a value your own validators put in
+their messages; see below): it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route
+for output.
 
 ## Supplying your own call id
 

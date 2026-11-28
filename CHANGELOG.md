@@ -128,7 +128,7 @@ rejected responses.
 - An input nested more than 100 levels deep (JSON's own limit), or a sanitizer that keeps wrapping what it returns, raises
   `InputRejectedError` naming where it got too deep, instead of overflowing the stack (a `SystemStackError`, which isn't
   a `StandardError`). (#131)
-- The RubyLLM adapter builds each chat in a RubyLLM context with `auto_upload_large_files` off. RubyLLM's default sends an
+- **Behavior change:** the RubyLLM adapter builds each chat in a RubyLLM context with `auto_upload_large_files` off. RubyLLM's default sends an
   attachment over a provider's size threshold to that provider's Files API, which isn't what a squished call's files
   are for; they go with the request, bounded by `max_file_bytes`. The global RubyLLM configuration is not changed.
   (#131)

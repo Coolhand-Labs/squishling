@@ -228,6 +228,14 @@ RSpec.describe "Squishling failure handling" do
       e
     end
 
+    it "freezes the messages, so an observer can't change what the model is told next" do
+      error = failure_from({ "label" => 1 })
+
+      expect(error.error_details.map(&:message)).to all(be_frozen)
+      expect(error.errors).to all(be_frozen)
+      expect(Squishling::InvalidOutputError::Detail.new(+"mutable", :validator).message).to be_frozen
+    end
+
     it "marks a schema error that names a model-chosen key as model-derived" do
       error = failure_from({ "label" => "a", "@channel" => 1 }, { "label" => "a", "@channel" => 1 })
 

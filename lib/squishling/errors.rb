@@ -81,7 +81,8 @@ module Squishling
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
-        super
+        # Frozen: the same String goes to the observer, the re-ask message, and InvalidOutputError#errors.
+        super(message: -message.to_s, source:)
       end
 
       # Whether the message can contain text the model chose, so a sink with its own control syntax should escape

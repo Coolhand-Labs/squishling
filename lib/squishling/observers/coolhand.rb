@@ -146,8 +146,15 @@ module Squishling
           service = ::Coolhand.feedback_service
           feedbacks.each { |feedback| service.create_feedback(feedback) }
         rescue StandardError => e
-          Squishling.config.logger&.warn("[Squishling] Coolhand feedback was not sent (#{e.class})")
+          warn_not_sent(e)
         end
+      rescue ThreadError => e
+        # No thread to send from: telemetry must not replace the InvalidOutputError the call is about to raise.
+        warn_not_sent(e)
+      end
+
+      def warn_not_sent(error)
+        Squishling.config.logger&.warn("[Squishling] Coolhand feedback was not sent (#{error.class})")
       end
 
       # The squished method, marked "(rescue)" when squish! handed it to the LLM. Not the purpose text, which can be

@@ -4,8 +4,9 @@ require "stringio"
 
 module Squishling
   module Adapters
-    # A message's content for the RubyLLM adapter: its text, and its files (an Image or Document, see Adapter::Request)
-    # as RubyLLM attachments. Inside Squishling::Adapters, RubyLLM is the adapter, so the gem is ::RubyLLM.
+    # Internal (not public API). A message's content for the RubyLLM adapter: its text, and its files (an Image or
+    # Document, see Adapter::Request) as RubyLLM attachments. Inside Squishling::Adapters, RubyLLM is the adapter, so
+    # the gem is ::RubyLLM.
     module RubyLLMAttachments
       module_function
 

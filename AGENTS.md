@@ -112,7 +112,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   exceptions raised by the user's own Ruby code.
 - **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, and an
   apprentice's opt-in `report:` hook** (its `llm:` result; `config.apprentice_listener`, set only by
-  `Testing.with_apprentice`, gets the same report). Error
+  `Testing.with_apprentice`, gets the same report), plus the failure messages an observer's `invalid_output(rejection)`
+  is given (see the Observers bullet: they can quote a model-chosen key name, and the Coolhand observer sends them to
+  Coolhand by default). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
   `model_derived?`, and the developer's own `squish_validate` and field `validate:` messages).
@@ -175,7 +177,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   carry them. An adapter that doesn't declare `images?` is never sent content parts. Squishling never downloads an
   image's URL, and the RubyLLM adapter hands RubyLLM the URL's media type (`Image.from_url(url, media_type:)`, or its
   extension), so RubyLLM doesn't download one to find the type out: an image URL with no known type is a
-  `ConfigurationError` there.
+  `ConfigurationError` there. The RubyLLM adapter also builds each chat with RubyLLM's `auto_upload_large_files` off, so
+  a file never goes to a provider's Files API, only inline with the request.
 - **Only named context leaves the process.** The LLM sees method arguments, `squish_context` values, a
   `squish!` call's `context:`, and source the developer explicitly passes to `append_to_purpose` — never
   instance variables wholesale. Exceptions in context are sent as class and message only. An object that isn't plain

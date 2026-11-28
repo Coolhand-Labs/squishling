@@ -446,6 +446,15 @@ RSpec.describe Squishling::Observers::Coolhand do
       expect(log.string).not_to include("no client")
     end
 
+    it "logs, and doesn't raise into the call, when no thread can be started" do
+      allow(Thread).to receive(:new).and_raise(ThreadError, "can't create Thread")
+      stub_llm(wrong, good)
+
+      expect(klass.call(text: "x").priority).to eq("high")
+
+      expect(log.string).to include("Coolhand feedback was not sent (ThreadError)")
+    end
+
     it "rejects a non-boolean setting" do
       expect { Squishling.configure { |c| c.coolhand_rejection_feedback = nil } }
         .to raise_error(Squishling::ConfigurationError, /coolhand_rejection_feedback/)
