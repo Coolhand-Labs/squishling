@@ -53,7 +53,8 @@ budget is cut off before any JSON is written.
 ### What ends up in errors and logs
 
 Model output can echo sensitive input, so the raw response is kept in one place: `InvalidOutputError#raw` (plus the
-opt-in `squawk` hook below, and an [apprentice's](apprentice.md) `report:` hook, which gets the LLM's typed result).
+opt-in `squawk` hook below, an [outer-loop agent's `report`](outer-loop-agents.md#reports-and-output-report), which gets
+the same reports, and an [apprentice's](apprentice.md) `report:` hook, which gets the LLM's typed result).
 `InvalidOutputError#message`, `#errors`, and `config.logger` warnings are built from these:
 
 - For unparseable JSON, only the position (`response was not valid JSON (at line 1 column 7)`), never the parser's
@@ -214,6 +215,9 @@ end
 - It runs inline, so keep it quick. Exceptions it raises propagate unchanged and fail the call, like any of your own
   code, so rescue inside the hook if an outage in your tracing tool shouldn't.
 - `output` is the same object the result is built from, so treat it as read-only.
+- An [outer-loop agent](outer-loop-agents.md#reports-and-output-report) that defines `report(output:, metadata:, error:)`
+  is sent the same reports, under the same `squawk_on:` and `squawk: false` rules, after the hook. It is the only way an
+  outer-loop agent receives output, and only by defining that method.
 - Under a [harness](harnesses.md), it runs for every sample and judge attempt too, each with its own `input`, and
   `role`/`sample` say which one it was. A [custom harness](harnesses.md#reporting-to-squawk) reports the same way.
   A round checks every sample (`squish_validate`, a field's `validate:`) before it reports any, so the squawk hook and

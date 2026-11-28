@@ -33,6 +33,11 @@ module Squishling
         @previous.apprentice(review) if @previous.respond_to?(:apprentice)
       end
 
+      # So does a report, when the app's outer-loop agent defines one (see Squishling::OuterLoopAgent.reporter).
+      def report(output:, metadata:, error:)
+        @previous.report(output:, metadata:, error:) if @previous.respond_to?(:report)
+      end
+
       # So does a rejected reply (see Squishling::OuterLoopAgent.rejected).
       def invalid_output(rejection)
         @previous.invalid_output(rejection) if @previous.respond_to?(:invalid_output)
