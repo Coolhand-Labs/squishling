@@ -161,6 +161,21 @@ output, which a request's `around` never does.
 The [Coolhand observer](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
 request.
 
+## Invalid output
+
+An observer that also responds to `invalid_output(rejection)` is told about every response that failed the output check
+(not a failed request: with no response, there is nothing to attach to), as it is rejected and before the call retries,
+escalates or raises. The `Squishling::Observer::Rejection` (a `Data`) has:
+
+- `label`, `call_id`, `request_id`: the method, the call, and the request whose response was rejected.
+- `role`, `sample`, `attempt`, `attempts`, `model`, `apprentice`: where the request sat, as in [the call](#the-call).
+- `errors`: the `InvalidOutputError::Detail` list (`message`, `source`) that goes back to the model: parse, schema,
+  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose, and your own `validate:` and
+  `squish_validate` messages can interpolate the values they checked.
+
+It carries messages, never the response. The [Coolhand observer](coolhand.md#validation-feedback) uses it to send each
+message as feedback on the request. An exception it raises propagates, like any observer's.
+
 ## Errors
 
 An observer is your code: an exception it raises propagates unchanged, and is never retried, escalated, or handed to
