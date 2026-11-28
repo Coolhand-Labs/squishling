@@ -236,8 +236,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   sends each message as `dislike` feedback from one bounded background worker (`Observers::Coolhand.feedback_runner`,
   an `Apprentice::ThreadRunner` of one thread and at most 100 pending batches; extras are dropped and logged), unless
   `config.coolhand_rejection_feedback` is false (default true: Coolhand already receives the logged response, but these
-  messages are a second copy of what it can quote). An observer's own exceptions propagate unwrapped. With `observer` nil, the Coolhand observer is used when the `coolhand` gem is loaded and
-  configured (no gem dependency, and it must never break a call it can't declare).
+  messages are a second copy of what it can quote). An observer's own exceptions propagate unwrapped. With `observer`
+  nil, the Coolhand observer is used when the `coolhand` gem is loaded and configured (no gem dependency, and it must
+  never break a call it can't declare).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while
