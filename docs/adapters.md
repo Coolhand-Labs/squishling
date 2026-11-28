@@ -51,6 +51,60 @@ The RubyLLM adapter builds each chat in a copy of RubyLLM's configuration with `
 image or PDF always goes with the request and never to a provider's Files API; RubyLLM's global configuration is not
 changed.
 
+## Choosing from candidates, and `SQUISHLING_ADAPTER`
+
+An app that uses a local or dev-only adapter in one environment and RubyLLM elsewhere can say so in one line. Give
+`config.adapter` a list, and Squishling uses the first entry that is registered and usable:
+
+```ruby
+Squishling.configure do |config|
+  config.adapter = [{ type: :apple_fm, ignore_unsupported_params: true }, :ruby_llm]
+end
+```
+
+Each entry takes what a single `config.adapter` does (a name, a Hash with `type:` and options, or an instance). An entry
+is **skipped**, not an error, when
+
+- its name isn't registered (its gem isn't in the bundle, such as a development-group gem in production, or isn't loaded
+  yet),
+- its adapter's gem is missing (the RubyLLM adapter without the `ruby_llm` gem), or
+- its adapter's [`available?`](#optional-hooks) returns `false`: it can't run on this machine (an adapter for an Apple
+  Silicon feature on a Linux server).
+
+An entry that is registered is built when you assign the list, so a bad option still fails at boot. `available?` is asked each
+time the adapter is resolved (at the start of a call), so the answer can change while the process runs.
+
+**When no entry is usable**, the first squished call (and `Squishling.verify`) raises `Squishling::ConfigurationError`
+naming each candidate and why it was skipped, e.g. `config.adapter has no usable adapter; skipped :apple_fm (not
+registered; is its gem in the bundle and loaded?), :ruby_llm (its gem isn't available)`. A list never falls back to the
+RubyLLM auto-detection used when `config.adapter` is unset, and an empty list is rejected when you assign it: end the
+list with the adapter that is always there. The message holds names and reasons only, never an adapter's options or
+credentials.
+
+### Overriding the choice with `SQUISHLING_ADAPTER`
+
+Squishling reads the `SQUISHLING_ADAPTER` environment variable itself, so a developer or a deploy can pick another
+adapter without a code change. When it is set, the adapter it names is the default adapter, ahead of `config.adapter`
+(a single adapter, a candidate list, or the RubyLLM auto-detection):
+
+```sh
+SQUISHLING_ADAPTER=ruby_llm bin/rails test    # opt out of the dev-only adapter
+```
+
+- **Unset, or blank, changes nothing.** It is read each time the adapter is resolved, never at load.
+- **The name** is looked up in `config.adapters` first, then among the entries of the `config.adapter` list (so it keeps the
+  options it was given there, and is used even if its `available?` says `false`: asking for it by name is the point), then
+  among the registered adapters, built with no options.
+- **An unknown name** is a `ConfigurationError` listing the registered and configured names. It repeats the value only
+  when it is a plain adapter name, so a value set by mistake (a key pasted into the wrong variable) is never echoed.
+- **An escalation step with `adapter:` still wins for that step**: the variable replaces only the default adapter (a
+  step with no `adapter:`, and a judge with none). Steps that name an adapter from `config.adapters` keep it.
+- **[`Squishling::Testing`](testing.md)** still wins over all of it: the scripted adapter answers for every step, so a
+  test run is never redirected by the variable.
+
+`Squishling.verify` checks both at no cost: it reports a candidate list with no usable entry, and a `SQUISHLING_ADAPTER` that
+names nothing, once for the run. It builds adapters and calls `available?`, and makes no request.
+
 ## Mixing adapters in one escalation
 
 Give `config.adapters` a name for each extra adapter, and pick one per step with `adapter:`:
@@ -306,6 +360,10 @@ exception propagates unwrapped and is never retried, so map your transport's err
 
 ### Optional hooks
 
+- **`available?`**: whether the adapter can run here (default `true`). A list of [candidates](#choosing-from-candidates-and-squishling_adapter)
+  skips an adapter that returns `false`, e.g. `RUBY_PLATFORM.include?("darwin") && macos_version >= 26` for an adapter that
+  needs an OS feature. Keep it local and cheap: no request, no credentials check, and it must not raise. It is called
+  each time the adapter is resolved, from any thread, so don't cache what can change.
 - **`judgments?` and `judge(input, questions:, step:, label:)`**: System One decision models for `type: :judgment` judges.
   `judge` returns an object answering `[:winner]` with something that responds to `choice` and `probabilities`.
   Without `judgments?`, such a judge raises `ConfigurationError` before any request. If the object has `tokens` (with

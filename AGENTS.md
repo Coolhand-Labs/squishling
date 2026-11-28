@@ -60,7 +60,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   classified by its status when its body is compressed or over the cap (the body is dropped unread), so a limit never
   turns a credentials or endpoint mistake into an `LLMError`. Adapters run on worker
   threads for samples, so they hold no unsynchronized state. Built-in and custom adapters share one `Adapter::Registry`; there is no private path for the
-  built-ins. `config.adapter` is the process-wide default; unset, it auto-detects `ruby_llm`. `config.adapters` names
+  built-ins. `config.adapter` is the process-wide default; unset, it auto-detects `ruby_llm`. It may also be a list of
+  candidates (`Adapter::Candidates`: the first entry that is registered, has its gem, and is `available?` is used;
+  skipped ones are named, never their options, when none is usable, a `ConfigurationError` at resolution, never a fall
+  back to auto-detection; asked each time, never cached). `SQUISHLING_ADAPTER=<name>` (`Adapter::Override`, read at
+  resolution, never at load) replaces the default adapter ahead of `config.adapter`: it names a `config.adapters` entry,
+  else a candidate, else a registered adapter built bare; an unknown name is a `ConfigurationError` that repeats it only
+  when it is a plain identifier; a step's `adapter:` still wins for that step, and `Testing`'s `adapter_override`
+  (`Configuration#adapter_for`, nil name included) wins over everything. `config.adapters` names
   more (built when assigned), and an escalation step picks one with `adapter:` (nil is the default), so one escalation
   can mix adapters: `LLMClient` resolves each step's adapter once per call (`Configuration#adapter_for`), and an
   unknown name is a `ConfigurationError` when a call starts, before its first request. Every adapter keeps this
@@ -297,9 +304,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 ## Public API
 
-The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter`,
+The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter` (an adapter, or a list of candidates), the `SQUISHLING_ADAPTER` environment variable,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
-`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure` (with its `retry_after:`)/`context_length?`
+`available?`/`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure` (with its `retry_after:`)/`context_length?`
 classification helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
 (with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
 adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)

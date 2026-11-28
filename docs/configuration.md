@@ -27,7 +27,7 @@ end
 
 | Option | Default | Description |
 |---|---|---|
-| `adapter` | `nil` (RubyLLM, when its gem is available) | How requests reach a model: `:ruby_llm`, `:openai_compatible`, a [registered](adapters.md#writing-your-own) name, a Hash with `type:` and that adapter's options, or an adapter instance. See [Adapters](adapters.md). |
+| `adapter` | `nil` (RubyLLM, when its gem is available) | How requests reach a model: `:ruby_llm`, `:openai_compatible`, a [registered](adapters.md#writing-your-own) name, a Hash with `type:` and that adapter's options, or an adapter instance. A list of those, e.g. `[{ type: :apple_fm }, :ruby_llm]`, uses the first that is registered and `available?`; none usable is a `ConfigurationError` at the first call. The `SQUISHLING_ADAPTER` environment variable overrides all of it. See [Adapters](adapters.md) and [Choosing from candidates](adapters.md#choosing-from-candidates-and-squishling_adapter). |
 | `adapters` | `{}` | More adapters by name, for escalation steps that pick one with `adapter:`. Each value takes what `adapter` does. See [Mixing adapters](adapters.md#mixing-adapters-in-one-escalation). |
 | `default_model` | `nil` | The universal model (a single attempt) for every squishling class that doesn't declare one. `nil` uses the adapter's own default (RubyLLM's `default_model`; the OpenAI-compatible adapter's `default_model:` option). |
 | `default_escalation` | `nil` | The universal [escalation](#models-and-escalation): models tried in order. Assigning it clears `default_model`, and vice versa. |
