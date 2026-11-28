@@ -280,7 +280,7 @@ module Squishling
     # Whether the default adapter (what a step or judge that names none uses) is checked once for the whole run, not
     # per method: unless named adapters are configured, and always when SQUISHLING_ADAPTER replaces it for every step.
     def self.default_adapter_checked_once?
-      Adapter::Override.name ? true : !Squishling.config.adapters.any?
+      Adapter::Override.requested ? true : !Squishling.config.adapters.any?
     end
 
     def initialize(classes)

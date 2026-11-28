@@ -22,14 +22,8 @@ RSpec.describe Squishling::Adapter::Candidates do
   let(:unavailable) { named_adapter { def available? = false } }
   let(:available) { named_adapter }
 
-  around do |example|
-    saved = ENV.fetch("SQUISHLING_ADAPTER", nil)
-    ENV.delete("SQUISHLING_ADAPTER")
-    example.run
-  ensure
-    saved ? ENV["SQUISHLING_ADAPTER"] = saved : ENV.delete("SQUISHLING_ADAPTER")
-    Squishling.reset_adapters!
-  end
+  # spec_helper clears SQUISHLING_ADAPTER around every example.
+  after { Squishling.reset_adapters! }
 
   describe "Adapter::Base#available?" do
     it "is true unless an adapter says otherwise" do
@@ -95,6 +89,72 @@ RSpec.describe Squishling::Adapter::Candidates do
       expect(config.resolved_adapter).to be_an_instance_of(Squishling::Adapter::Registry.fetch(:flaky))
     end
 
+    it "uses an entry that is registered after the list was assigned" do
+      config.adapter = [{ type: :late_arrival, flag: true }, :ruby_llm]
+      expect(config.resolved_adapter).to be_a(Squishling::Adapters::RubyLLM)
+
+      late = Class.new(available) { def initialize(flag: false) = super() && (@flag = flag) }
+      Squishling.register_adapter(:late_arrival, late)
+
+      expect(config.resolved_adapter).to be_an_instance_of(late)
+      expect(config.resolved_adapter).to equal(config.resolved_adapter)
+    end
+
+    it "fails a late entry's bad option when it is first needed" do
+      config.adapter = [{ type: :late_arrival, bogus: true }, :ruby_llm]
+      Squishling.register_adapter(:late_arrival, Class.new(available) { def initialize(flag: false) = super() && flag })
+
+      expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError, /bogus/)
+    end
+
+    it "lets any adapter say its gem is missing with Adapter::MissingGemError" do
+      Squishling.register_adapter(:needs_gem, Class.new(available) do
+        def initialize = raise(Squishling::Adapter::MissingGemError, "needs a gem")
+      end)
+      config.adapter = %i[needs_gem ruby_llm]
+
+      expect(config.resolved_adapter).to be_a(Squishling::Adapters::RubyLLM)
+    end
+
+    it "skips a late entry whose gem turns out to be missing" do
+      config.adapter = [{ type: :late_arrival }, :ruby_llm]
+      Squishling.register_adapter(:late_arrival, Class.new(available) do
+        def initialize = raise(Squishling::Adapter::MissingGemError, "needs a gem")
+      end)
+
+      expect(config.resolved_adapter).to be_a(Squishling::Adapters::RubyLLM)
+    end
+
+    it "names a late entry whose gem is missing as such when none is usable" do
+      config.adapter = [{ type: :late_arrival }]
+      Squishling.register_adapter(:late_arrival, Class.new(available) do
+        def initialize = raise(Squishling::Adapter::MissingGemError, "needs a gem")
+      end)
+
+      expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError, /:late_arrival \(its gem isn't/)
+    end
+
+    it "reuses the auto-detected adapter when SQUISHLING_ADAPTER names its type" do
+      detected = config.resolved_adapter
+      ENV["SQUISHLING_ADAPTER"] = "ruby_llm"
+
+      expect(config.resolved_adapter).to equal(detected)
+    end
+
+    it "takes a Hash entry with String keys" do
+      Squishling.register_adapter(:with_option, Class.new(available) { def initialize(flag: false) = super() && flag })
+      config.adapter = [{ "type" => "with_option", "flag" => true }]
+
+      expect(config.resolved_adapter).to be_an_instance_of(Squishling::Adapter::Registry.fetch(:with_option))
+    end
+
+    it "lets an available? that raises propagate, unwrapped" do
+      Squishling.register_adapter(:broken, named_adapter { def available? = raise(IOError, "boom") })
+      config.adapter = %i[broken ruby_llm]
+
+      expect { config.resolved_adapter }.to raise_error(IOError, "boom")
+    end
+
     it "builds a registered entry when assigned, so a bad option fails at setup" do
       Squishling.register_adapter(:strict_one, Class.new(available) { def initialize(needed:) = super() && needed })
 
@@ -108,7 +168,7 @@ RSpec.describe Squishling::Adapter::Candidates do
 
     it "rejects an empty list, and an entry that is not an adapter" do
       expect { config.adapter = [] }.to raise_error(Squishling::ConfigurationError, /can't be empty/)
-      expect { config.adapter = [:ruby_llm, 42] }.to raise_error(Squishling::ConfigurationError, /adapter 1:/)
+      expect { config.adapter = [:ruby_llm, 42] }.to raise_error(Squishling::ConfigurationError, /entry 1/)
       expect { config.adapter = [{ flag: 1 }] }.to raise_error(Squishling::ConfigurationError, /needs a type:/)
     end
 
@@ -144,6 +204,10 @@ RSpec.describe Squishling::Adapter::Candidates do
       config.adapter = [{ type: :keyed, api_key: "sk-LIVEKEY" }, :nope]
 
       expect(config.adapter.inspect).not_to include("sk-LIVEKEY")
+      config.adapter = [{ type: :not_there_yet, api_key: "sk-LIVEKEY" }]
+      expect(config.adapter.inspect).not_to include("sk-LIVEKEY")
+      expect(YAML.dump(config.adapter.instance_variable_get(:@entries))).not_to include("sk-LIVEKEY")
+      expect { Marshal.dump(config.adapter.instance_variable_get(:@entries)) }.to raise_error(TypeError)
       expect { config.adapter = [{ type: :keyed, api_key: "sk-LIVEKEY", extra: 1 }] }
         .to raise_error(Squishling::ConfigurationError) { |error| expect(error.message).not_to include("sk-LIVEKEY") }
     end
@@ -162,9 +226,26 @@ RSpec.describe Squishling::Adapter::Candidates do
       Squishling.register_adapter(:everywhere, available)
       config.adapter = %i[nope everywhere]
 
-      found = Array.new(8) { Thread.new { Array.new(50) { config.resolved_adapter.class } } }.flat_map(&:value).uniq
+      found = Array.new(8) { Thread.new { Array.new(50) { config.resolved_adapter } } }.flat_map(&:value)
 
-      expect(found).to eq([Squishling::Adapter::Registry.fetch(:everywhere)])
+      expect(found.uniq(&:object_id).size).to eq(1)
+      expect(found.first).to be_an_instance_of(Squishling::Adapter::Registry.fetch(:everywhere))
+    end
+
+    it "builds a late-registered entry once, whatever threads race for it" do
+      config.adapter = [{ type: :late_arrival }, :ruby_llm]
+      Squishling.register_adapter(:late_arrival, available)
+      start = Queue.new
+
+      found = Array.new(8) do
+        Thread.new do
+          start.pop
+          Array.new(50) { config.resolved_adapter }
+        end
+      end
+      8.times { start << :go }
+
+      expect(found.flat_map(&:value).uniq(&:object_id).size).to eq(1)
     end
 
     it "does not auto-detect RubyLLM when the list has none usable" do
@@ -247,19 +328,37 @@ RSpec.describe Squishling::Adapter::Candidates do
 
     it "is a ConfigurationError for an unknown name, naming what is available" do
       config.adapters = { mine: available.new }
+      config.adapter = [{ type: :apple_fm }, :ruby_llm]
       ENV["SQUISHLING_ADAPTER"] = "bogus"
 
       expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError,
-        /isn't registered or configured :bogus \(registered: :ruby_llm.*config\.adapters: :mine/)
+        /isn't registered or configured \(registered: :ruby_llm.*configured: :mine, :apple_fm, :ruby_llm/)
     end
 
-    it "doesn't repeat a value that isn't a plain name" do
-      ENV["SQUISHLING_ADAPTER"] = "sk-LIVEKEY-1234"
+    it "never repeats the value, whatever it looks like" do
+      %w[sk-LIVEKEY-1234 bogus deadbeefdeadbeefdeadbeefdeadbeef].each do |value|
+        ENV["SQUISHLING_ADAPTER"] = value
 
-      expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError) do |error|
-        expect(error.message).not_to include("LIVEKEY")
-        expect(error.message).to include("SQUISHLING_ADAPTER")
+        expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError) do |error|
+          expect(error.message).not_to include(value)
+          expect(error.message).to include("SQUISHLING_ADAPTER")
+        end
       end
+    end
+
+    it "ignores surrounding whitespace in the name" do
+      Squishling.register_adapter(:other, available)
+      ENV["SQUISHLING_ADAPTER"] = " other\n"
+
+      expect(config.resolved_adapter).to be_a(available)
+    end
+
+    it "uses the configured adapter itself when it is of the named class, with its options" do
+      mine = Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:11434/v1")
+      config.adapter = mine
+      ENV["SQUISHLING_ADAPTER"] = "openai_compatible"
+
+      expect(config.resolved_adapter).to equal(mine)
     end
 
     it "doesn't win over the adapter an escalation step names" do
@@ -358,6 +457,30 @@ RSpec.describe Squishling::Adapter::Candidates do
       expect(messages.grep(/SQUISHLING_ADAPTER/).size).to eq(1)
     end
 
+    it "checks the variable once, and a step's own named adapter still, when config.adapters is set" do
+      config.adapters = { mine: FakeAdapter.new }
+      ENV["SQUISHLING_ADAPTER"] = "bogus"
+      squishling_class do
+        squishling escalation: [{ model: "m", adapter: :mine }, { model: "n" }], purpose: "p"
+        squish(:one) { string :a }
+      end
+
+      expect(messages.grep(/SQUISHLING_ADAPTER/).size).to eq(1)
+      expect(messages.grep(/unknown adapter/)).to be_empty
+    end
+
+    it "reports a bad variable once, even with a judgment judge that needs the default adapter" do
+      ENV["SQUISHLING_ADAPTER"] = "bogus"
+      squishling_class do
+        squishling model: "m", purpose: "p",
+          harness: { type: :judged_squishsum, judge: { model: "j", type: :judgment } }
+        squish(:one) { string :a }
+      end
+
+      expect(messages.grep(/SQUISHLING_ADAPTER/).size).to eq(1)
+      expect(messages.grep(/judge needs/)).to be_empty
+    end
+
     it "is clean when the variable names a usable adapter" do
       Squishling.register_adapter(:other, available)
       config.adapter = [{ type: :apple_fm }]
@@ -371,6 +494,7 @@ RSpec.describe Squishling::Adapter::Candidates do
       probe = named_adapter do
         define_method(:available?) { (calls << :available?) && true }
         define_method(:complete) { |_r| calls << :complete }
+        define_method(:judgments?) { true }
         define_method(:judge) { |*_a, **_o| calls << :judge }
       end
       Squishling.register_adapter(:probe, probe)

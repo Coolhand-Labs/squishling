@@ -66,12 +66,15 @@ Each entry takes what a single `config.adapter` does (a name, a Hash with `type:
 is **skipped**, not an error, when
 
 - its name isn't registered (its gem isn't in the bundle, such as a development-group gem in production, or isn't loaded
-  yet),
-- its adapter's gem is missing (the RubyLLM adapter without the `ruby_llm` gem), or
+  yet: an entry is used as soon as it is registered, even after the list was assigned),
+- its adapter's gem is missing (for an entry registered when the list is assigned, that is final: installing the gem
+  later doesn't revive it): building it raised `Squishling::Adapter::MissingGemError` (the RubyLLM adapter does this
+  without the `ruby_llm` gem; raise it from your own adapter's `initialize` for the same), or
 - its adapter's [`available?`](#optional-hooks) returns `false`: it can't run on this machine (an adapter for an Apple
   Silicon feature on a Linux server).
 
-An entry that is registered is built when you assign the list, so a bad option still fails at boot. `available?` is asked each
+An entry that is registered is built when you assign the list, so a bad option still fails at boot (one registered later
+is built, and its options checked, when it is first needed). `available?` is asked each
 time the adapter is resolved (at the start of a call), so the answer can change while the process runs.
 
 **When no entry is usable**, the first squished call (and `Squishling.verify`) raises `Squishling::ConfigurationError`
@@ -94,9 +97,10 @@ SQUISHLING_ADAPTER=ruby_llm bin/rails test    # opt out of the dev-only adapter
 - **Unset, or blank, changes nothing.** It is read each time the adapter is resolved, never at load.
 - **The name** is looked up in `config.adapters` first, then among the entries of the `config.adapter` list (so it keeps the
   options it was given there, and is used even if its `available?` says `false`: asking for it by name is the point), then
-  among the registered adapters, built with no options.
-- **An unknown name** is a `ConfigurationError` listing the registered and configured names. It repeats the value only
-  when it is a plain adapter name, so a value set by mistake (a key pasted into the wrong variable) is never echoed.
+  `config.adapter` itself when it is a single adapter of that type, then among the registered adapters, built with no
+  options. Surrounding whitespace is ignored.
+- **An unknown name** is a `ConfigurationError` listing the registered and configured names. It never repeats the
+  value, so one set by mistake (a key pasted into the wrong variable) is never echoed.
 - **An escalation step with `adapter:` still wins for that step**: the variable replaces only the default adapter (a
   step with no `adapter:`, and a judge with none). Steps that name an adapter from `config.adapters` keep it.
 - **[`Squishling::Testing`](testing.md)** still wins over all of it: the scripted adapter answers for every step, so a
@@ -362,8 +366,11 @@ exception propagates unwrapped and is never retried, so map your transport's err
 
 - **`available?`**: whether the adapter can run here (default `true`). A list of [candidates](#choosing-from-candidates-and-squishling_adapter)
   skips an adapter that returns `false`, e.g. `RUBY_PLATFORM.include?("darwin") && macos_version >= 26` for an adapter that
-  needs an OS feature. Keep it local and cheap: no request, no credentials check, and it must not raise. It is called
-  each time the adapter is resolved, from any thread, so don't cache what can change.
+  needs an OS feature. Keep it local and cheap: no request, no credentials check, and it must not raise (an exception
+  propagates out of the call, and out of `Squishling.verify`). It is called each time the adapter is resolved, from any
+  thread, so don't cache what can change.
+- **`Squishling::Adapter::MissingGemError`**: raise it from `initialize` when the gem your adapter needs isn't installed.
+  It is a `ConfigurationError`, except that a list of candidates skips the entry.
 - **`judgments?` and `judge(input, questions:, step:, label:)`**: System One decision models for `type: :judgment` judges.
   `judge` returns an object answering `[:winner]` with something that responds to `choice` and `probabilities`.
   Without `judgments?`, such a judge raises `ConfigurationError` before any request. If the object has `tokens` (with

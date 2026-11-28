@@ -99,13 +99,15 @@ module Squishling
     # An Array of those is a list of candidates (see Adapter::Candidates), e.g.
     #   config.adapter = [{ type: :apple_fm, ignore_unsupported_params: true }, :ruby_llm]
     # of which the first that is registered, has its gem, and is #available? is used; one that isn't is skipped, and a
-    # list with none usable is a ConfigurationError when the adapter is first needed. The SQUISHLING_ADAPTER environment
-    # variable (see Adapter::Override) names an adapter that replaces whatever this resolves to.
+    # list with none usable is a ConfigurationError when the adapter is first needed (an empty list, or a bad entry, is
+    # one when assigned). The SQUISHLING_ADAPTER environment variable (see Adapter::Override) names an adapter that
+    # replaces whatever this resolves to.
     attr_reader :adapter
 
     # More adapters, by name, for escalation steps that pick one with adapter: (see ModelPath), e.g.
     #   config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" }, claude: :claude_code }
-    # Each value is anything config.adapter takes. A step without adapter: uses config.adapter. Built when assigned.
+    # Each value is an adapter, a registered name, or a Hash with type: (not a list of candidates). A step without
+    # adapter: uses config.adapter (or the adapter SQUISHLING_ADAPTER names). Built when assigned.
     attr_reader :adapters
 
     # Squishling::Testing only: when set, every adapter name resolves to this adapter, so a scripted adapter answers
@@ -124,7 +126,7 @@ module Squishling
       @adapters = {}.freeze
       @adapter_override = nil
       @detected_adapter = nil
-      @env_adapters = {}
+      @override = Adapter::Override.new
       @adapter_lock = Mutex.new
       @outer_loop_agent = nil
       @default_model = nil
@@ -203,8 +205,11 @@ module Squishling
     # list of candidates), else RubyLLM's (when its gem is available) built on first use. Raises ConfigurationError when
     # there is none, naming why.
     def resolved_adapter
-      override = Adapter::Override.name
-      return override_adapter(override) if override
+      override = Adapter::Override.requested
+      if override
+        adapters, current = @adapter_lock.synchronize { [@adapters, @adapter || @detected_adapter] }
+        return @override.adapter(override, adapters:, current:)
+      end
 
       chosen = @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
       chosen.is_a?(Adapter::Candidates) ? chosen.select : chosen
@@ -312,25 +317,6 @@ module Squishling
       when Array then Adapter::Candidates.build(value, "Squishling.configure")
       else Adapter.build(value, "Squishling.configure")
       end
-    end
-
-    # The adapter SQUISHLING_ADAPTER names: one from config.adapters, else a candidate of config.adapter's list of that
-    # name (with the options it was given, and whether or not it is #available?: asking for it is the point), else the
-    # registered adapter built with no options. Built once per name and registered class.
-    def override_adapter(name)
-      @adapter_lock.synchronize do
-        @adapters[name] || (@adapter.is_a?(Adapter::Candidates) && @adapter.named(name)) || registered_override(name)
-      end
-    end
-
-    def registered_override(name)
-      klass = Adapter::Registry.fetch(name)
-      raise Adapter::Override.unknown(name, @adapters.keys) unless klass
-
-      cached = @env_adapters[name]
-      return cached if cached.instance_of?(klass)
-
-      @env_adapters[name] = Adapter.build(name, Adapter::Override::ENV_VAR)
     end
 
     # A limit: a positive Integer, or nil for none.
