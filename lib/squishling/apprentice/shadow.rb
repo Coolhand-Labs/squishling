@@ -62,16 +62,16 @@ module Squishling
         schema ? schema.build(Schema.plain(ruby), squished: false) : ruby
       end
 
-      # A copy of an input with its Hashes, Arrays, and Strings copied all the way down (a cycle stays a cycle), so
-      # that the caller changing one after the call returned is not seen by compare:, squish_validate, include_when:,
-      # or the report. What isn't plain data (a model, a Struct, an Image, an IO) can't be copied without running its
-      # code, and is shared: an Image is immutable, and the others are the caller's own objects.
+      # A copy of an input with its Hashes, Arrays, Sets, and Strings copied all the way down (a cycle stays a cycle),
+      # so that the caller changing one after the call returned is not seen by compare:, squish_validate,
+      # include_when:, or the report. What isn't plain data (a model, a Struct, an Image, an IO) can't be copied
+      # without running its code, and is shared: an Image is immutable, and the others are the caller's own objects.
       def copy(value, seen)
         return seen[value] if seen.key?(value)
 
         case value
         when Hash then copy_hash(value, seen)
-        when Array then copy_array(value, seen)
+        when Array, Set then copy_collection(value, seen)
         when String then value.frozen? ? value : value.dup
         else value
         end
@@ -84,9 +84,9 @@ module Squishling
         copied
       end
 
-      def copy_array(array, seen)
-        copied = seen[array] = array.dup.clear
-        array.each { |item| copied << copy(item, seen) }
+      def copy_collection(collection, seen)
+        copied = seen[collection] = collection.dup.clear
+        collection.each { |item| copied << copy(item, seen) }
         copied
       end
 

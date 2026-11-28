@@ -76,8 +76,8 @@ call's files together) bound a call, explicit `Squishling::Image`s and `Squishli
 to lift it. A file's size is checked before it is read when it is known (a blob's `byte_size`, a `File`'s size), and a
 stream of unknown size is read no further than one byte past the limit, so an oversized file is refused without being
 loaded whole. For `max_total_file_bytes`, a file that wouldn't fit in what the files already read leave is refused the
-same way, unread, and the total is checked once more over the files the call sends (the same file passed twice counts
-once, as it is sent once). Each file is held in memory several times over (its bytes, its base64 data URI, the JSON
+same way, unread, and the total is checked once more over the files the call sends (an explicit `Image` or `Document`
+passed twice counts once, as it is sent once; a file read from a blob, path, or stream counts each time it is read). Each file is held in memory several times over (its bytes, its base64 data URI, the JSON
 body), and concurrent [samples](harnesses.md) multiply that, so lower the total if your calls run in small processes; the
 default is above what any provider's request limit allows anyway. `Squishling::Image.from_path` holds a file to
 `max_file_bytes` as well, raising `InputRejectedError` before reading it. A file always goes inline with the request: the

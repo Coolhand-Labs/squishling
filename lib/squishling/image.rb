@@ -34,8 +34,9 @@ module Squishling
       # config.max_file_bytes raises InputRejectedError before it is read (the limit every file is held to).
       def from_path(path, media_type: nil, detail: nil)
         Attachment.check_size(File.size(path), nil)
-        data = File.binread(path)
-        new(data:, media_type: media_type || sniff(data) || extension_type(path), detail:)
+        data = File.binread(path, Attachment.read_limit)
+        Attachment.check_size(data.bytesize, nil)
+        new(data:, media_type: media_type || sniff(data) || EXTENSIONS[File.extname(path.to_s).downcase], detail:)
       end
 
       # An image the provider fetches itself (http or https). Nothing is downloaded here. The media type is the one

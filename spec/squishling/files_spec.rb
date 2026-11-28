@@ -771,7 +771,7 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       allow(files.last).to receive(:download).and_raise("must not be read")
 
       expect { sent_request(files:) }
-        .to raise_error(Squishling::InputRejectedError, /a file of 29 bytes takes the call's files over max_total/)
+        .to raise_error(Squishling::InputRejectedError, /a file of 29 bytes would take the call's files over max_total/)
     end
 
     it "refuses a file whose own size is over it before reading it" do
@@ -780,7 +780,7 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       allow(big).to receive(:download).and_raise("must not be read")
 
       expect { sent_request(big:) }
-        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes takes the call's files over max_total/)
+        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes would take the call's files over max_total/)
     end
 
     it "counts the files of separate arguments together, and names the path of the one that crosses it" do
@@ -839,6 +839,30 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       expect(error.message).to include("over max_total_file_bytes")
       expect(error.message).not_to include("secret-name")
       expect(error.message).not_to include("PNG")
+    end
+
+    it "refuses the file of a has_many_attached collection that doesn't fit, unread, by the collection's path" do
+      total_limit(60)
+      files = blobs(3)
+      allow(files.last).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(many: many_class.new(files)) }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.many: a file of 29 bytes would take the call's/)
+    end
+
+    it "counts text files, and the tempfile of an upload" do
+      total_limit(10)
+
+      expect { sent_request(csv: blob_class.new("a,b\n1,2,3,4,5,6", "text/csv")) }
+        .to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+      expect { sent_request(upload: upload_class.new(StringIO.new(png), "image/png", "r.png")) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes would take the call's files over max_total/)
+    end
+
+    it "lets a Pathname that fits through" do
+      total_limit(100)
+
+      expect(sent_request(file: Pathname(write("fits.png", png))).images.size).to eq(1)
     end
 
     it "is lifted by nil" do

@@ -551,6 +551,15 @@ RSpec.describe "Squishling apprentice mode" do
         expect(sole(reports)[:inputs]).to eq(tags: ["a"], meta: { extra: ["x"], label: "first" })
       end
 
+      it "copies a Set too" do
+        labels = Set.new(["x"])
+        tagger.call(tags: ["a"], meta: { extra: [], labels: })
+        labels << "changed by the caller"
+        sole(jobs).call
+
+        expect(sole(reports)[:inputs][:meta][:labels]).to eq(Set.new(["x"]))
+      end
+
       it "keeps a container that holds itself as one, and shares what isn't plain data" do
         loop = []
         loop << loop

@@ -214,7 +214,7 @@ module Squishling
       end
       return unless room && size > room
 
-      raise InputRejectedError.single(total_message("a file of #{size} bytes takes the call's files"), label:)
+      raise InputRejectedError.single(total_message("a file of #{size} bytes would take the call's files"), label:)
     end
 
     # The refusal for files over max_total_file_bytes; subject says what went over ("the call's files are", which
