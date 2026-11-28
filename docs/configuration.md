@@ -38,11 +38,11 @@ end
 | `budget_counts_cache_reads` | `false` | Whether the input tokens a request reads from the provider's prompt cache count toward `max_total_input_tokens`. Off by default, since reads are cheap; tokens written to the cache always count. Global only. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 | `squawk` | `nil` | A callable run after every LLM attempt (see `squawk_on`), and once more when a token budget or a disagreement stops the call, with the raw output, for sending it to an error tracker or tracing tool. Also settable per class and per method. See [Observing every attempt](failures.md#observing-every-attempt-squawk). |
 | `squawk_on` | `:all` | Which attempts reach the `squawk` hook: `:all`, `:rejections` (errors only), `:retries` (errors plus any accepted attempt after the first), `:final` (the last attempt the escalation allows), or a list of them (any one holding runs the hook). A call [stopped](failures.md#a-call-that-is-stopped) by a token budget or a disagreement is always reported. Also settable per class and per method. |
-| `observer` | `nil` | An around-style hook for every provider request: `:coolhand`, any object responding to `around(call)`, or `false` for none. `nil` uses the [Coolhand observer](coolhand.md) when the `coolhand` gem is configured. See [Observers](observers.md). |
+| `outer_loop_agent` | `nil` | An around-style hook for every provider request: `:coolhand`, any object responding to `around(call)`, or `false` for none. `nil` uses the [Coolhand outer-loop agent](coolhand.md) when the `coolhand` gem is configured. See [Outer-loop agents](outer-loop-agents.md). |
 | `apprentice_report` | `nil` | The report hook of every [apprentice](apprentice.md) that doesn't declare its own `report:`: a callable taking keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`). |
 | `apprentice_runner` | `:inline` | Where an [apprentice's](apprentice.md#running-it-in-the-background) shadow run happens: `:inline` (on the caller's thread, after the Ruby result), `:thread` (the built-in background pool), a `Squishling::Apprentice::ThreadRunner`, or any callable that takes the job and calls it. |
 | `apprentice_enabled` | `true` | Set `false` to stop every [apprentice](apprentice.md#turning-it-off) shadow run, whatever the classes declare (a kill switch). |
-| `coolhand_rejection_feedback` | `true` | Whether the [Coolhand observer](coolhand.md#validation-feedback) sends a `dislike` feedback for each message of every rejected response. Set `false` to leave rejections out of Coolhand. Global only. |
+| `coolhand_rejection_feedback` | `true` | Whether the [Coolhand outer-loop agent](coolhand.md#validation-feedback) sends a `dislike` feedback for each message of every rejected response. Set `false` to leave rejections out of Coolhand. Global only. |
 | `default_harness` | `nil` (`:escalation`) | How every squishling class that doesn't declare its own uses its escalation: `:escalation`, `:squishsum`, `:judged_squishsum`, a [registered custom harness](harnesses.md#custom-harnesses), or a Hash with `type:` and options. See [Harnesses](harnesses.md). |
 | `sanitizer` | `[]` | A callable, or a list of them, run over everything every squished call sends, before any class's or method's own: filter, redact, or convert inputs. Keywords `value:`, `path:`, `reject:`. None can be switched off. See [Sanitizing inputs](inputs.md#sanitizing-inputs). |
 | `max_files`, `max_file_bytes` | `20`, `20_000_000` | The most files one call may send, and the most bytes in one; `nil` lifts a limit. A call over one raises `InputRejectedError` before any request. See [Limits](inputs.md#limits). |
@@ -323,13 +323,13 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
 - **Token budgets** count the tokens written to the cache but not those read back, so a hit doesn't spend
   `max_total_input_tokens`; `budget_counts_cache_reads = true` counts reads too.
 - **See whether it hits** in `cache_read_tokens` and `cache_write_tokens`: they are in `squawk`'s `usage` and on the
-  [observer](observers.md#what-yield-returns)'s `Usage` (nil when the provider reports none).
+  [outer-loop agent](outer-loop-agents.md#what-yield-returns)'s `Usage` (nil when the provider reports none).
 
 ## Inheritance
 
 Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, token budgets (limit by limit), purpose, output schema,
 `squish_when` predicate, `squish_context` names, `squish_validate`, `squish_fallback`, every `squish_rescue` declaration,
-[`apprentice_mode:`](apprentice.md), [`call_id:`](observers.md#declaring-the-call-id), and every `squish` declaration.
+[`apprentice_mode:`](apprentice.md), [`call_id:`](outer-loop-agents.md#declaring-the-call-id), and every `squish` declaration.
 Overrides in a subclass, including
 overridden methods, are routed the same way.
 

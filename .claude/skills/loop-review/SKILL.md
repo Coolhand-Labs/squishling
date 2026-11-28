@@ -237,7 +237,7 @@ elaboration of those priorities.
   anything but `ConfigurationError` (never retried) or `LLMError` for a
   provider failure, or keeps unsynchronized state (samples call it from
   worker threads). Changes to `LLMClient` must keep the conversation
-  Squishling-owned and the observer wrapping each request.
+  Squishling-owned and the outer-loop agent wrapping each request.
 - **RubyLLM compatibility**: where the diff touches how the RubyLLM adapter
   builds chats or reads answers (`Adapters::RubyLLM#complete`,
   `with_schema`, `ask`, `response.content`), check it against the installed `ruby_llm`

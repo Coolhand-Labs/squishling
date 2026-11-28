@@ -87,7 +87,8 @@ module Squishling
       end
 
       def judged(input, _questions, step, label)
-        call = { role: :judge, sample: nil, attempt: Observer.current&.attempt, attempts: Observer.current&.attempts,
+        current = OuterLoopAgent.current
+        call = { role: :judge, sample: nil, attempt: current&.attempt, attempts: current&.attempts,
                  model: step.model, provider: step.provider, adapter: step.adapter, apprentice: apprentice? || nil }
         outcome = outcome_for(:judgment, call, label, step.model)
         payload = Schema.jsonify(input)
@@ -132,14 +133,14 @@ module Squishling
                                    "Scripted: #{@script.describe}")
       end
 
-      # The role, sample, and attempt of the request: from the observer that wraps it, or, when the adapter was
+      # The role, sample, and attempt of the request: from the outer-loop agent that wraps it, or, when the adapter was
       # installed without one, what the request itself shows.
       def call_of(request)
-        observed = Observer.current
+        current = OuterLoopAgent.current
         base = { model: request.model, provider: request.provider, adapter: request.adapter }
-        if observed
-          return base.merge(role: observed.role, sample: observed.sample, attempt: observed.attempt,
-            attempts: observed.attempts, apprentice: observed.apprentice || nil)
+        if current
+          return base.merge(role: current.role, sample: current.sample, attempt: current.attempt,
+            attempts: current.attempts, apprentice: current.apprentice || nil)
         end
 
         base.merge(role: judge_schema?(request.schema) ? :judge : nil, sample: nil, attempt: nil, attempts: nil)
@@ -147,7 +148,7 @@ module Squishling
 
       # Whether the request being answered is one of an apprentice's shadow run.
       def apprentice?
-        Observer.current&.apprentice ? true : false
+        OuterLoopAgent.current&.apprentice ? true : false
       end
 
       def judge_schema?(schema)

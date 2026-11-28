@@ -193,7 +193,7 @@ module Squishling
     def judge_with_retries(input, questions)
       @steps.each.with_index(1) do |step, attempt|
         @budget_check.call(attempts: attempt - 1)
-        return @client.observed_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
+        return @client.wrapped_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
       rescue LLMError => e
         raise if attempt == @steps.size
 

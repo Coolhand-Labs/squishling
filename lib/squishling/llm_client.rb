@@ -9,12 +9,13 @@ module Squishling
     # chat's first message.
     Conversation = Struct.new(:step, :instructions, :schema, :messages, :files)
 
-    # Where a response came from: the request that got it (see Observer::Call#request_id) and the model that answered.
+    # Where a response came from: the request that got it (see OuterLoopAgent::Call#request_id) and the model that
+    # answered.
     Origin = Data.define(:request_id, :model)
 
     # purpose, harness (the harness type), handed_off (squish! sent the call here), and apprentice (an apprentice's
-    # shadow run) are only told to the observer. call_id names the call; each request gets its own id under it (see
-    # Observer::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
+    # shadow run) are only told to the outer-loop agent. call_id names the call; each request gets its own id under it
+    # (see OuterLoopAgent::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
     def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false)
       @label = label
       @purpose = purpose
@@ -75,16 +76,16 @@ module Squishling
       Conversation.new(step, instructions, schema, [], files)
     end
 
-    # One request in the conversation: the message goes in, and the adapter's answer is kept in it so the next
-    # message continues from there. A request that fails leaves the conversation as it was.
-    # The adapter raises ConfigurationError for setup mistakes (never retried) and LLMError for failures worth another
-    # attempt, which moves on to the next attempt of the escalation (or propagates from the last one).
-    # The request runs inside the configured observer (see Observer), on this thread: for samples, the worker's.
-    # role is nil for an escalation attempt, :sample (with its name) or :judge; attempt counts in attempts.
-    # reask is whether this message is a retry in the same chat (see ModelPath::Step#request_params).
+    # One request in the conversation: the message goes in, and the adapter's answer is kept in it so the next message
+    # continues from there. A request that fails leaves the conversation as it was. The adapter raises
+    # ConfigurationError for setup mistakes (never retried) and LLMError for failures worth another attempt, which moves
+    # on to the next attempt of the escalation (or propagates from the last one). The request runs inside the configured
+    # outer-loop agent (see OuterLoopAgent), on this thread: for samples, the worker's. role is nil for an escalation
+    # attempt, :sample (with its name) or :judge; attempt counts in attempts. reask is whether this message is a retry
+    # in the same chat (see ModelPath::Step#request_params).
     def ask(chat, message, step, attempt:, attempts:, role: nil, sample: nil, reask: false)
       call = call_info(step, :chat, role:, sample:, attempt:, attempts:)
-      response = Observer.around(call) { complete(chat, message, step, reask) }
+      response = OuterLoopAgent.around(call) { complete(chat, message, step, reask) }
       @requests_lock.synchronize { @request_ids[response] = call.request_id }
       response
     end
@@ -92,7 +93,7 @@ module Squishling
     # The Origin of a response #ask returned.
     def origin_of(response)
       request_id = @requests_lock.synchronize { @request_ids[response] }
-      Origin.new(request_id:, model: Observer.usage(response).model)
+      Origin.new(request_id:, model: OuterLoopAgent.usage(response).model)
     end
 
     # Whether the step's adapter can make System One judgments (judges with type: :judgment).
@@ -107,10 +108,10 @@ module Squishling
       @tally.add(adapter_for(step).judge(input, questions:, step:, label: @label))
     end
 
-    # #judge inside the configured observer (see Observer), attempt counting in attempts.
-    def observed_judgment(input, questions:, step:, attempt:, attempts:)
+    # #judge inside the configured outer-loop agent (see OuterLoopAgent), attempt counting in attempts.
+    def wrapped_judgment(input, questions:, step:, attempt:, attempts:)
       call = call_info(step, :judgment, role: :judge, attempt:, attempts:)
-      Observer.around(call) { judge(input, questions:, step:) }
+      OuterLoopAgent.around(call) { judge(input, questions:, step:) }
     end
 
     private
@@ -206,8 +207,8 @@ module Squishling
     end
 
     def call_info(step, request, attempt:, attempts:, role: nil, sample: nil)
-      Observer::Call.new(label: @label, purpose: @purpose, harness: @harness, handed_off: @handed_off, role:, sample:,
-        attempt:, attempts:, model: step.model, provider: step.provider, adapter: step.adapter, request:,
+      OuterLoopAgent::Call.new(label: @label, purpose: @purpose, harness: @harness, handed_off: @handed_off, role:,
+        sample:, attempt:, attempts:, model: step.model, provider: step.provider, adapter: step.adapter, request:,
         call_id: @call_id, request_id: next_request_id, apprentice: @apprentice)
     end
 

@@ -1,17 +1,17 @@
 # frozen_string_literal: true
 
 module Squishling
-  module Observers
-    # Declares each request's workload and template to Coolhand (Coolhand.with_context), so Coolhand files the
-    # logged call under them instead of matching it to a template. The workload is the squished method
-    # ("Class#method", described as that, plus "(rescue)" when squish! handed the call over); the template is the
-    # call's place in it: "Class#method/squish:L2" (an escalation attempt), "/sample:a", or "/judge". The model
-    # isn't in the key: it's on the log, and the place is the stable identity.
-    # With coolhand 0.12.0+ (Coolhand.with_context(client_unique_id:)), each log also carries the
-    # request's id (Observer::Call#request_id), and an apprentice's review (see Apprentice) is sent as feedback on the
-    # request that produced the LLM's result: the Ruby result as the revised output when they differ. Each message of a
-    # rejected response (see #invalid_output) is sent as disliking feedback on its request too.
-    # Used automatically when the coolhand gem is loaded and configured (see Observer.resolve). See docs/coolhand.md.
+  module OuterLoopAgents
+    # Declares each request's workload and template to Coolhand (Coolhand.with_context), so Coolhand files the logged
+    # call under them instead of matching it to a template. The workload is the squished method ("Class#method",
+    # described as that, plus "(rescue)" when squish! handed the call over); the template is the call's place in it:
+    # "Class#method/squish:L2" (an escalation attempt), "/sample:a", or "/judge". The model isn't in the key: it's on
+    # the log, and the place is the stable identity. With coolhand 0.12.0+ (Coolhand.with_context(client_unique_id:)),
+    # each log also carries the request's id (OuterLoopAgent::Call#request_id), and an apprentice's review (see
+    # Apprentice) is sent as feedback on the request that produced the LLM's result: the Ruby result as the revised
+    # output when they differ. Each message of a rejected response (see #invalid_output) is sent as disliking feedback
+    # on its request too. Used automatically when the coolhand gem is loaded and configured (see
+    # OuterLoopAgent.resolve). See docs/coolhand.md.
     class Coolhand
       REPORTER = "squishling"
 
@@ -30,7 +30,8 @@ module Squishling
 
         configuration.enabled != false && !configuration.api_key.to_s.strip.empty?
       rescue StandardError
-        false # nobody asked for this observer, so a Coolhand that can't say whether it's set up isn't ours to break
+        # Nobody asked for this outer-loop agent, so a Coolhand that can't say whether it's set up isn't ours to break.
+        false
       end
 
       # Whether the coolhand gem can tag a log with Squishling's id for the request, which feedback then names.
@@ -52,10 +53,11 @@ module Squishling
         self.class.send(:load_library) unless defined?(::Coolhand)
         return if ::Coolhand.respond_to?(:with_context)
 
-        raise ConfigurationError, "observer :coolhand needs a coolhand gem version with Coolhand.with_context " \
-                                  "(declared workloads); upgrade the coolhand gem"
+        raise ConfigurationError, "outer_loop_agent :coolhand needs a coolhand gem version with " \
+                                  "Coolhand.with_context (declared workloads); upgrade the coolhand gem"
       rescue LoadError
-        raise ConfigurationError, "observer :coolhand needs the coolhand gem; add `gem \"coolhand\"` to your Gemfile"
+        raise ConfigurationError,
+          "outer_loop_agent :coolhand needs the coolhand gem; add `gem \"coolhand\"` to your Gemfile"
       end
 
       def around(call, &)
@@ -96,17 +98,16 @@ module Squishling
         ::Coolhand.feedback_service.create_feedback(feedback)
       end
 
-      # Sends each message of a rejected response (see Observer::Rejection) as a disliking feedback on the request that
-      # produced it, with the message as its explanation. The messages are the ones that went back to the model: the
-      # parse, schema, field validate: and squish_validate failures (the cap's "and N more" notice is skipped).
+      # Sends each message of a rejected response (see OuterLoopAgent::Rejection) as a disliking feedback on the request
+      # that produced it, with the message as its explanation. The messages are the ones that went back to the model:
+      # the parse, schema, field validate: and squish_validate failures (the cap's "and N more" notice is skipped).
       # Nothing is sent without a request id, with a coolhand gem that can't tag logs with client ids, or when
-      # config.coolhand_rejection_feedback is false.
-      # The feedback goes from a short-lived thread, in order: each one is an HTTP request, which the call shouldn't
-      # wait on (newer coolhand gems also hold feedback until its log has been delivered, up to a timeout; with 0.12
-      # it can arrive before the log it names, as the apprentice's does).
-      # The thread's own failures (finding the service included) are logged, never raised, since the call it belongs
-      # to is still running. A process that exits right after the call can lose feedback still waiting to be sent.
-      # The messages can quote text the model chose (see Observer::Rejection), which Coolhand already holds in the
+      # config.coolhand_rejection_feedback is false. The feedback goes from a short-lived thread, in order: each one is
+      # an HTTP request, which the call shouldn't wait on (newer coolhand gems also hold feedback until its log has been
+      # delivered, up to a timeout; with 0.12 it can arrive before the log it names, as the apprentice's does). The
+      # thread's own failures (finding the service included) are logged, never raised, since the call it belongs to is
+      # still running. A process that exits right after the call can lose feedback still waiting to be sent. The
+      # messages can quote text the model chose (see OuterLoopAgent::Rejection), which Coolhand already holds in the
       # logged response.
       def invalid_output(rejection)
         return if rejection.request_id.nil? || !Squishling.config.coolhand_rejection_feedback

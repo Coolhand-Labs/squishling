@@ -21,14 +21,14 @@ module Squishling
           finish_reason: response.finish_reason)
       end
 
-      # Tells the observer which request's reply was rejected, and why (see Observer::Rejection): the error's messages,
-      # never the reply. Before the call retries, escalates or raises, so every rejected reply is reported.
-      # path is the stage the attempt belongs to: its step names the model when the response doesn't carry one.
-      # place is the role: and sample: of the attempt, as in Observer::Call.
+      # Tells the outer-loop agent which request's reply was rejected, and why (see OuterLoopAgent::Rejection): the
+      # error's messages, never the reply. Before the call retries, escalates or raises, so every rejected reply is
+      # reported. path is the stage the attempt belongs to: its step names the model when the response doesn't carry
+      # one. place is the role: and sample: of the attempt, as in OuterLoopAgent::Call.
       def report_rejection(response, error, path, attempt, **place)
         origin = @client.origin_of(response)
         model = origin.model || path[attempt - 1].model
-        Observer.rejected(Observer::Rejection.new(label:, call_id:, request_id: origin.request_id,
+        OuterLoopAgent.rejected(OuterLoopAgent::Rejection.new(label:, call_id:, request_id: origin.request_id,
           role: place[:role], sample: place[:sample], attempt:, attempts: path.size, model:,
           errors: error.error_details, apprentice: @definition.apprentice_run))
       end
