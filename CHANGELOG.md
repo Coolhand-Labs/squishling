@@ -99,10 +99,11 @@ rejected responses.
   (on by default; set `config.coolhand_rejection_feedback = false` to opt out). The messages can quote key names the
   model chose, or any value your own `squish_validate` or `validate:` messages interpolate, so keep those messages to
   the field and the constraint, never the value; an explanation is cut to 1,000 characters. (#141)
-- A schema error that quotes a key the model chose is now kept to one line, a quoted key or path is cut to 100
-  characters, and the whole message to 500, before it reaches the re-ask, `InvalidOutputError#message`, an observer's
-  `invalid_output`, or Coolhand: control and invisible characters (a newline, a bidi override) become a space. A
-  normal message is unchanged. Messages from your own `squish_validate` and `validate:` are never touched. (#131)
+- A schema error that quotes a key the model chose now shows the JSON pointer to it on one line and cut to 100
+  characters (control and invisible characters, such as a newline or a bidi override, become a space), before it reaches
+  the re-ask, `InvalidOutputError#message`, an observer's `invalid_output`, or Coolhand. The rest of the message, the
+  schema's own text such as an enum's values, is left whole, and a normal message is unchanged. Messages from your own
+  `squish_validate` and `validate:` are never touched. (#131)
 - **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
   (`Configuration::DEFAULT_CACHE` is `{ scope: :system }`). With the RubyLLM adapter on Anthropic Claude, each call used
   to write "system prompt + this call's data", which a later call with different data never read; now it writes the

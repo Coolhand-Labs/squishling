@@ -84,8 +84,11 @@ module Squishling
       source&.weakref_alive? ? source.squishling_field_validators : {}
     end
 
+    # How much of a JSON pointer an error message keeps: the pointer can hold a key the model chose.
+    POINTER_LIMIT = 100
+
     def validate(data)
-      errors = @validator.validate(data).map { |error| error["error"] }
+      errors = @validator.validate(data).map { |error| readable(error) }
       # A raw Hash schema's type can be a union that includes "object" (a bare `properties` is refused at build);
       # the typed result is built from a Hash, so anything else is invalid output rather than a NoMethodError.
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
@@ -96,6 +99,22 @@ module Squishling
     end
 
     private
+
+    # The error's message, with the JSON pointer it quotes (`/h/key`, which can hold a key the model chose, even a
+    # long one or one with a newline, a bidi override, or a backtick in it) kept to one line and POINTER_LIMIT
+    # characters. The rest of the message is the schema's own text (an enum's values, the required fields), so it is
+    # left whole: the model needs it to fix its answer.
+    def readable(error)
+      message = error["error"]
+      pointer = error["data_pointer"].to_s
+      return message if pointer.empty?
+
+      safe = pointer.gsub(/[[:space:]\p{Cc}\p{Cf}]+/, " ")
+      safe = "#{safe[0, POINTER_LIMIT - 1]}…" if safe.length > POINTER_LIMIT
+      return message if safe == pointer
+
+      message.include?(pointer) ? message.gsub(pointer) { safe } : "schema error at `#{safe}`"
+    end
 
     # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
     def validators_source_of(schema_class)
