@@ -7,8 +7,14 @@ module Squishling
   # public API.
   module Payload
     SENDABLE = (Image::MEDIA_TYPES.keys + Document::MEDIA_TYPES.keys).freeze
-    # A Hash key that may appear in an error's path as it is. Others (a name, an MRN, an email: data) are masked.
+    # A Hash key that may appear in an error's path as it is, when it is a Symbol (a name the developer chose) shaped
+    # like an identifier. Every String key is data to Squishling (a name, an MRN, an email) and is masked as [key].
     SAFE_KEY = /\A[A-Za-z_][A-Za-z0-9_-]{0,63}\z/
+
+    # A Hash key that began as a Symbol. Hash keys are Strings once normalized (JSON keys are), so this String marks the
+    # ones the developer named in code, which an error's path may quote (see .join). It is equal to the String of the
+    # same text, so a Hash behaves as it would with a plain String key.
+    class ChosenKey < String; end
 
     module_function
 
@@ -97,10 +103,20 @@ module Squishling
       "#{file.bytesize} bytes is over max_file_bytes (#{max})" if max && file.bytesize && file.bytesize > max
     end
 
-    # path extended by a Hash key, for an error message. A key that isn't a plain identifier is masked, since a Hash
-    # keyed by data (an MRN, a name) would put that data in the message.
+    # The String a Hash key becomes once normalized: a Symbol's name stays marked as a ChosenKey, anything else is
+    # its to_s, unmarked.
+    def key_name(key)
+      return key if key.is_a?(ChosenKey)
+
+      key.is_a?(Symbol) ? ChosenKey.new(key.name).freeze : key.to_s
+    end
+
+    # path extended by a Hash key, for an error message. Only a Symbol key (or a ChosenKey: one that began as a Symbol)
+    # shaped like an identifier is quoted. Every other key is masked as [key], since a Hash keyed by data (an MRN, a
+    # name, even a plain "jane_doe") would put that data in the message, and error trackers collect messages.
     def join(path, key)
-      return path ? "#{path}.#{key}" : key.to_s if SAFE_KEY.match?(key.to_s)
+      quotable = (key.is_a?(Symbol) || key.is_a?(ChosenKey)) && SAFE_KEY.match?(key)
+      return path ? "#{path}.#{key}" : key.to_s if quotable
 
       "#{path}[key]"
     end

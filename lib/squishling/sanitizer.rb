@@ -8,7 +8,9 @@ module Squishling
   # convert a file, or return the node as it was; a returned File, Struct, and so on is read like any input. reject.call
   # records a problem and goes on, so every one is reported together in an InputRejectedError, raised after the pass,
   # before the next pass or any request. Exceptions it raises are the developer's own and propagate as-is, so nothing
-  # is sent. Hash keys are not offered. Internal: not part of the public API.
+  # is sent. Hash keys are not offered, on purpose: they are schema (names the developer chose), not data, so a
+  # sanitizer can't redact one, and a key holding an identifier would reach the model as it is. An error's path quotes
+  # only a Symbol key and masks every String key (see Payload.join). Internal: not part of the public API.
   class Sanitizer
     KEYWORDS = %i[value path reject].freeze
     DEFAULT_REJECTION = "rejected by the sanitizer"
@@ -47,8 +49,8 @@ module Squishling
       result
     end
 
-    # path is where the node is, as the sanitizer is told it; safe is the same for an error message, with any Hash key
-    # that isn't a plain identifier masked (see Payload.join).
+    # path is where the node is, as the sanitizer is told it; safe is the same for an error message, with every Hash key
+    # that isn't a Symbol masked (see Payload.join).
     def visit(hook, node, path, safe, rejections)
       replaced = replace(hook, node, path, safe, rejections)
       case replaced

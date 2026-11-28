@@ -480,6 +480,28 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         }
     end
 
+    it "masks every String Hash key, even one shaped like an identifier, and quotes a Symbol key" do
+      expect { sent_request(patients: { "MRN12345" => StringIO.new(""), jane_doe: StringIO.new("") }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.patients[key]"])
+          expect(error.message).not_to include("MRN12345")
+        }
+      expect { sent_request(patients: { jane_doe: { "jane_doe" => StringIO.new("") } }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.patients.jane_doe[key]"])
+          expect(error.message).to include("arguments.patients.jane_doe[key]")
+        }
+    end
+
+    it "masks a String key in the serializer's path too, and quotes a Struct member" do
+      record = Struct.new(:chart).new({ "jane_doe" => Squishling::Document.new(data: "abc", media_type: "image/tiff") })
+
+      expect { sent_request(record:) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.record.chart[key]"])
+        expect(error.message).not_to include("jane_doe")
+      }
+    end
+
     it "refuses a binary String that is neither a known file nor text, without quoting it" do
       expect { sent_request(blob: "\xFF\xFE\x00junk".b) }
         .to raise_error(Squishling::InputRejectedError, /arguments\.blob: a binary String is neither/)

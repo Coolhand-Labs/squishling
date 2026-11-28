@@ -269,6 +269,28 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
       expect(fake.requests).to be_empty
     end
 
+    it "masks every String Hash key in a rejection's path, and quotes a Symbol key" do
+      klass.squish_sanitize { |value:, reject:, **| value == "x" ? reject.call("no") : value }
+
+      expect { sent_request(chart: { "jane_doe" => "x", mrn: { "MRN12345" => "x" } }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.mrn[key]"])
+          expect(error.message).not_to include("jane_doe", "MRN12345")
+        }
+    end
+
+    it "masks a String key the sanitizer returns, and quotes a Symbol one" do
+      klass.squish_sanitize do |value:, reject:, **|
+        next { "jane_doe" => "x", chosen: "x" } if value == { "seed" => 1 }
+
+        value == "x" ? reject.call("no") : value
+      end
+
+      expect { sent_request(chart: { "seed" => 1 }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.chosen"])
+      }
+    end
+
     it "is not absorbed by squish_fallback" do
       klass.squish_sanitize { |value:, reject:, **| reject.call("no") if value == "x" || value }
       klass.squish_fallback { |*| { total: 0 } }
