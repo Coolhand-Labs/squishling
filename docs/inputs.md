@@ -133,8 +133,8 @@ process as input. The squawk report's `input`, a judge, and escalation all build
   is sent.)
 - What the model returns: a rejected output is forwarded to the next escalation step as the model wrote it.
 - Your own `squish_validate` and field `validate:` code, which get the raw input as keywords. A message they return goes
-  back to the model in the re-ask, into `InvalidOutputError#message`, and, with the Coolhand observer, to Coolhand as
-  feedback, so a message that interpolates an input value carries it past the sanitizer. Keep those messages to the
+  back to the model in the re-ask, into `InvalidOutputError#message`, and to any observer that defines
+  `invalid_output` (the Coolhand observer sends it to Coolhand as feedback by default), so a message that interpolates an input value carries it past the sanitizer. Keep those messages to the
   field and the constraint, never the value.
 
 A sanitizer is a place to enforce a policy, not a compliance program: whether a provider may receive health data at all

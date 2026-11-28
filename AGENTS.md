@@ -117,7 +117,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   Coolhand by default). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
-  `model_derived?`, and the developer's own `squish_validate` and field `validate:` messages).
+  `model_derived?` (a `Detail` keeps one to a single line, a quoted key to 100 characters, the message to 500), and
+  the developer's own `squish_validate` and field `validate:` messages).
   A provider's or transport's own message is the same: ours carry the error class and HTTP status (a 400's
   `RequestRejectedError` adds the body's status and code when they are plain tokens, as `provider_status` and
   `provider_code`). The cause chain is covered too, since error trackers walk it: only adapters set `cause`, and an

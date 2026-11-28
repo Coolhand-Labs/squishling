@@ -228,6 +228,26 @@ RSpec.describe "Squishling failure handling" do
       e
     end
 
+    it "keeps a key the model chose to one line and 100 characters in what the error and the re-ask carry" do
+      klass.output_schema { string :label }
+      hostile = "evil\nkey\u202E#{'k' * 300}"
+      error = failure_from({ "label" => "a", hostile => 1 }, { "label" => "a", hostile => 1 })
+
+      message = error.error_details.first.message
+      expect(message).to match(%r{\Aobject property at `/evil key k{80,}…` is a disallowed additional property\z})
+      expect(message).not_to match(/[\n\u202E]/)
+      expect(message.length).to be < 200
+    end
+
+    it "cuts a message that quotes a key with a backtick in it, so a key can't make one without a limit" do
+      detail = Squishling::InvalidOutputError::Detail.new("object property at `/a`#{'b' * 2_000}` is bad", :schema)
+
+      expect(detail.message.length).to eq(Squishling::InvalidOutputError::Detail::MESSAGE_LIMIT)
+      expect(Squishling::InvalidOutputError::Detail.new("x\n  y", :validator).message).to eq("x\n  y")
+      expect(Squishling::InvalidOutputError::Detail.new("value at `/a` is not an integer", :schema).message)
+        .to eq("value at `/a` is not an integer")
+    end
+
     it "freezes the messages, so an observer can't change what the model is told next" do
       error = failure_from({ "label" => 1 })
 

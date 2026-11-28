@@ -66,7 +66,8 @@ module Squishling
     CUTOFF_NOTE = "cut off at the output token limit"
 
     # One entry of #error_details: the message and where it came from.
-    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property)
+    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property), which
+    #                is kept to one line and cut to MODEL_TEXT_LIMIT characters (see .tidy)
     #   :validator   your own squish_validate or field validate: message, verbatim (so it holds model values only if you
     #                interpolate them)
     #   :parse       a message about a response or return value that didn't parse (not valid JSON, empty,
@@ -76,11 +77,24 @@ module Squishling
       # One detail per message, all from the same source.
       def self.from(messages, source) = messages.map { |message| new(message, source) }
 
+      # A schema error that quotes a key the model chose, made safe for the places it goes (the re-ask, the error, an
+      # observer, a log): control and invisible characters (a newline, a bidi override) become one space, a quoted
+      # path or key is cut to MODEL_TEXT_LIMIT characters, and the whole message to MESSAGE_LIMIT. A normal message
+      # ("value at `/a` is not an integer") is unchanged.
+      def self.tidy(message)
+        text = message.gsub(/[[:space:]\p{Cc}\p{Cf}]+/, " ")
+        text = text.gsub(/`([^`]*)`/) { "`#{shorten(Regexp.last_match(1), Detail::MODEL_TEXT_LIMIT)}`" }
+        shorten(text, Detail::MESSAGE_LIMIT)
+      end
+
+      def self.shorten(text, limit) = text.length > limit ? "#{text[0, limit - 1]}…" : text
+
       def initialize(message:, source:)
         unless Detail::SOURCES.include?(source)
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
+        message = Detail.tidy(message.to_s) if source == :schema
         # Frozen: the same String goes to the observer, the re-ask message, and InvalidOutputError#errors.
         super(message: -message.to_s, source:)
       end
@@ -90,6 +104,9 @@ module Squishling
       def model_derived? = source == :schema
     end
     Detail::SOURCES = %i[schema validator parse squishling].freeze
+    # How much of a key the model chose a :schema message keeps, and how long the whole message can be.
+    Detail::MODEL_TEXT_LIMIT = 100
+    Detail::MESSAGE_LIMIT = 500
 
     # models: the model ids tried, one per attempt (nil entries mean the adapter's default model). finish_reason: why
     # the provider stopped on the last attempt (a Symbol such as :stop or :max_tokens; nil when unknown or not from

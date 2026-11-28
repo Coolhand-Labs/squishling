@@ -115,7 +115,7 @@ raised.
 
 When the process exits, feedback still waiting gets a few seconds to be sent, so a short-lived script that exits
 right after a call can still lose some. The messages are what went back to the model, so they can quote a key
-name the model chose, or whatever your own `validate:` and `squish_validate` messages interpolate. Coolhand already
+name the model chose (kept to one line and cut to 100 characters), or whatever your own `validate:` and `squish_validate` messages interpolate. Coolhand already
 holds the full response in its log of the request, but if you don't want the messages there, turn it off:
 
 ```ruby

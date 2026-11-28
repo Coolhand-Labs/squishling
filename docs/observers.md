@@ -173,8 +173,13 @@ escalates or raises. The `Squishling::Observer::Rejection` (a `Data`) has:
 - `label`, `call_id`, `request_id`: the method, the call, and the request whose response was rejected.
 - `role`, `sample`, `attempt`, `attempts`, `model`, `apprentice`: where the request sat, as in [the call](#the-call).
 - `errors`: the `InvalidOutputError::Detail` list (`message`, `source`) that goes back to the model: parse, schema,
-  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose, and your own `validate:` and
-  `squish_validate` messages can interpolate the values they checked.
+  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose
+  (kept to one line and cut to 100 characters), and your own `validate:` and `squish_validate` messages can
+  interpolate the values they checked.
+
+Every observer that defines the hook gets these messages, whatever it does with them, and so do the re-ask the model
+receives and `InvalidOutputError#message`; the sanitizer doesn't see them (they are built from the raw input). Keep
+your own messages to the field and the constraint, never the value.
 
 It carries messages, never the response. The [Coolhand observer](coolhand.md#validation-feedback) uses it to send each
 message as feedback on the request. An exception it raises propagates, like any observer's.
