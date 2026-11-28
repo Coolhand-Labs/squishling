@@ -51,6 +51,8 @@ module Squishling
     attr_reader :json_schema
     # The Data class results are built as, or nil when the schema isn't an object with properties.
     attr_reader :result_class
+    # field name (Symbol) => rule, from the `validate:` options of the output_schema's fields (see FieldValidation).
+    attr_reader :field_validators
 
     def initialize(raw)
       hash = self.class.jsonify(to_hash(raw))
@@ -69,6 +71,7 @@ module Squishling
         "strict" => true
       }.compact
       @validator = validator_for(@json_schema)
+      @field_validators = field_validators_of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@json_schema)
     end
@@ -85,6 +88,11 @@ module Squishling
     end
 
     private
+
+    # The validate: rules of a schema class that extends FieldValidation (an instance's class counts), else none.
+    def field_validators_of(schema_class)
+      schema_class.respond_to?(:squishling_field_validators) ? schema_class.squishling_field_validators : {}
+    end
 
     # The json_schemer validator, with every $ref resolved now, so one that points nowhere (a remote URI, a missing
     # $defs entry) fails at build and in Squishling.verify, not on the first response.

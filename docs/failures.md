@@ -85,7 +85,7 @@ webhook, HTML, a markdown renderer) can escape only what needs it:
 | `source` | Where the message came from | `model_derived?` |
 |---|---|---|
 | `:schema` | A JSON Schema error. It can name a key the model chose. | `true` |
-| `:validator` | Your own [`squish_validate`](#output-checks-squish_validate) message, verbatim. Never flagged, so escape it too if you interpolate result values into it. | `false` |
+| `:validator` | Your own [`squish_validate`](#output-checks-squish_validate) message, or a field's [`validate:` rule](schemas.md#rules-for-one-field-validate) message (prefixed with the field name), verbatim. Never flagged, so escape it too if you interpolate result values into it. | `false` |
 | `:parse` | A message about a response or return value that didn't parse (not valid JSON, empty, a value JSON can't represent). | `false` |
 | `:squishling` | Other text Squishling or a [custom harness](harnesses.md#when-the-harness-fails) wrote, such as the "... and N more errors" notice. | `false` |
 

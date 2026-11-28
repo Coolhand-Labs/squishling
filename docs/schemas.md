@@ -43,7 +43,7 @@ and isn't enforced; validation is by type and shape only.
 **Best practice:** put per-field guidance here rather than in the `purpose`. The description travels with the
 field in the schema the model fills in, so the instruction sits right where the value goes and next to the type
 or `enum` it explains. The purpose can then stay short and about the goal. For rules that must hold, use an
-`enum` or `squish_validate`; a description is a request, not a guarantee.
+`enum`, a field's [`validate:`](#rules-for-one-field-validate), or `squish_validate`; a description is a request, not a guarantee.
 
 ```ruby
 output_schema do
@@ -51,6 +51,41 @@ output_schema do
   optional(:regex, description: "The proposed regex source, without delimiters or flags.") { string }
 end
 ```
+
+### Rules for one field (`validate:`)
+
+A rule that governs one field can sit on the field, so the prompt and the check can't drift apart. `validate:` takes
+a callable that gets the field's value and the method's inputs as keywords, and returns what
+[`squish_validate`](failures.md#output-checks-squish_validate) accepts: `nil` or `true` to pass, `false`, a String, or
+an Array of Strings. If the rule also responds to `#description`, that text is appended to the field's `description:`,
+so the model reads the rule it will be held to.
+
+```ruby
+output_schema do
+  optional(:system_prompt_pattern,
+           description: "Regex for the system prompt, or null if there is none.",
+           validate: Regex::PatternRule.new) { string }   # PatternRule#description: "At most 2000 characters, one line."
+  string :source_file, validate: ->(value, files:, **) { "must be one of the offered files" unless files.any? { _1[:path] == value } }
+end
+```
+
+- It runs after the schema check, before `squish_validate`. Every failing field is reported in one re-ask, each message
+  prefixed with the field name (`source_file: must be one of the offered files`), as
+  [`InvalidOutputError#error_details`](failures.md) entries with source `:validator`. Keep messages to the field and
+  the constraint, never the model's value.
+- Put the field's description in `description:` (not in a `description` set inside its block): when the rule has its
+  own description, the keyword is the one that is kept and extended.
+- A field the model left `null` (an `optional` one) isn't checked.
+- A Proc runs against the instance, like `squish_validate`; any other callable is called directly. Both get all of
+  the method's inputs as keywords, so a lambda needs `**` (or every input named).
+- Like `squish_validate`, it doesn't run on a value the Ruby implementation or a `squish_fallback` returns. A rule is a
+  plain callable, so a method can call the same one itself.
+- It works only on the schema's own top-level fields, not inside a nested `object`, array items, or a `given` block,
+  and not on `raw`. A `validate:` there, on an unnamed field, or with something that isn't callable raises
+  `ConfigurationError` when the class is defined. Use `squish_validate` for those and for rules that span fields. A
+  prebuilt `Schematist::Schema` class opts in with `extend Squishling::FieldValidation`; a raw Hash schema can't carry
+  rules.
+- `Squishling.verify` checks that each rule is callable and that a Proc's required keywords are inputs of the method.
 
 ## Strict schemas only
 
@@ -132,6 +167,7 @@ Every response is validated against the full schema, so some contracts are alrea
 
 - **A non-`optional` field can't be `null`.** `string :reason` rejects `"reason": null`. Make a field `optional` only
   when "not provided" is a real answer.
+- **Per-field rules** declared with [`validate:`](#rules-for-one-field-validate) are checked locally.
 - **Constraints** such as `enum`, `min_length`, `pattern`, `minimum`, and `min_items` are checked locally, even where
   a provider's strict mode ignores them.
 
@@ -153,5 +189,6 @@ Output that breaks a rule is rejected like any other invalid output: the call mo
 up front, so state them in the `description:` of the field they govern (here `status`) or in your purpose. A
 description declared inside a `given` block is local-only too, so it is never sent.
 
-For anything a schema can't express (sums, lookups against your data), use
+For a rule about one field that a schema can't express, use
+[`validate:`](#rules-for-one-field-validate) on it. For anything that spans fields (sums, lookups against your data), use
 [`squish_validate`](failures.md#output-checks-squish_validate).
