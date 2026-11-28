@@ -41,6 +41,31 @@ RSpec.describe Squishling::Observers::Coolhand do
     end
   end
 
+  let(:feedback) { [] }
+  let(:flushed) { [] }
+
+  # The coolhand gem with client ids: with_context takes client_unique_id:, and feedback is recorded (in feedback).
+  let(:coolhand_with_ids) do
+    log = declared
+    sent = feedback
+    config = settings
+    service = Object.new.tap { |object| object.define_singleton_method(:create_feedback) { |hash| sent << hash } }
+    flushes = flushed
+    Module.new do
+      define_singleton_method(:flush) do |**|
+        flushes << :called
+        true
+      end
+      define_singleton_method(:with_context) do |reporter: nil, workload: nil, template: nil, client_unique_id: nil,
+                                                 &block|
+        log << [{ reporter:, workload:, template:, client_unique_id: }.compact, Thread.current]
+        block.call
+      end
+      define_singleton_method(:configuration) { config }
+      define_singleton_method(:feedback_service) { service }
+    end
+  end
+
   def contexts
     declared.map(&:first)
   end
@@ -220,31 +245,6 @@ RSpec.describe Squishling::Observers::Coolhand do
   end
 
   describe "apprentice mode" do
-    let(:feedback) { [] }
-    let(:flushed) { [] }
-
-    # The coolhand gem with client ids: with_context takes client_unique_id:, and feedback is recorded.
-    let(:coolhand_with_ids) do
-      log = declared
-      sent = feedback
-      config = settings
-      service = Object.new.tap { |object| object.define_singleton_method(:create_feedback) { |hash| sent << hash } }
-      flushes = flushed
-      Module.new do
-        define_singleton_method(:flush) do |**|
-          flushes << :called
-          true
-        end
-        define_singleton_method(:with_context) do |reporter: nil, workload: nil, template: nil, client_unique_id: nil,
-                                                   &block|
-          log << [{ reporter:, workload:, template:, client_unique_id: }.compact, Thread.current]
-          block.call
-        end
-        define_singleton_method(:configuration) { config }
-        define_singleton_method(:feedback_service) { service }
-      end
-    end
-
     before do
       klass.class_eval { def call(text:) = { priority: text.include?("down") ? "high" : "low", team: "api" } }
       klass.squishling(apprentice_mode: true)
@@ -317,6 +317,138 @@ RSpec.describe Squishling::Observers::Coolhand do
 
       expect(sole(contexts)).not_to have_key(:client_unique_id)
       expect(feedback).to be_empty
+    end
+  end
+
+  describe "rejected output" do
+    let(:feedback) { Queue.new }
+    let(:good) { { "priority" => "high" } }
+    let(:wrong) { { "priority" => 1 } }
+    let(:log) { StringIO.new }
+
+    # Runs the block, then waits for the feedback threads it started, so what was (not) sent can be asserted.
+    def settled
+      before = Thread.list
+      yield
+      (Thread.list - before).each { |thread| thread.join(2) }
+      Array.new(feedback.size) { feedback.pop }
+    end
+
+    def feedback_service(&create)
+      Object.new.tap { |service| service.define_singleton_method(:create_feedback, &create) }
+    end
+
+    before do
+      stub_const("Coolhand", coolhand_with_ids)
+      Squishling.configure { |c| c.logger = Logger.new(log) }
+      klass.output_schema { string :priority, validate: ->(value, **) { "must not be #{value}" if value == "low" } }
+      klass.squish_validate { |result| ["team #{result.priority} is unknown", "try again"] if result.priority == "mid" }
+    end
+
+    it "dislikes the rejected request once per message, with the message as the explanation" do
+      stub_llm({ "priority" => "low" }, { "priority" => "mid" }, good)
+      klass.squishling(escalation: [{ model: "test-model", attempts: 3 }])
+
+      sent = settled { klass.call(text: "x") }
+
+      ids = contexts.map { |context| context[:client_unique_id] }
+      by_request = sent.group_by { |hash| hash[:client_unique_id] }
+      expect(by_request.keys).to contain_exactly(ids[0], ids[1])
+      expect(by_request[ids[0]]).to eq([{
+        client_unique_id: ids[0], sentiment: "dislike", creator_unique_id: "squishling",
+        explanation: "TicketTriage#call output rejected (validator): priority: must not be low"
+      }])
+      expect(by_request[ids[1]].map { |hash| hash[:explanation] }).to eq([
+        "TicketTriage#call output rejected (validator): team mid is unknown",
+        "TicketTriage#call output rejected (validator): try again"
+      ])
+    end
+
+    it "reports schema and parse failures too, and skips the cap's notice" do
+      klass.squishling(escalation: [{ model: "test-model", attempts: 3 }])
+      stub_llm(wrong, "not json", good)
+
+      sent = settled { klass.call(text: "x") }
+
+      expect(sent.map { |hash| hash[:explanation][/\((\w+)\)/, 1] }).to contain_exactly("schema", "parse")
+    end
+
+    it "says which kind of request a rejected reply answered" do
+      klass.squishling(harness: :squishsum, escalation: [{ model: "test-model", attempts: 2 }])
+      stub_llm_chats([wrong, good], [good])
+
+      sent = settled { klass.call(text: "x") }
+
+      expect(sent.map { |hash| hash[:explanation] }).to eq(["TicketTriage#call sample a output rejected (schema): " \
+                                                            "value at `/priority` is not a string"])
+    end
+
+    it "cuts a long explanation" do
+      klass.squish_validate { |_| "x" * 5_000 }
+      stub_llm(good, good)
+      klass.squishling(escalation: [{ model: "test-model", attempts: 2 }])
+
+      sent = settled { expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) }
+
+      expect(sent.map { |hash| hash[:explanation].length }).to eq([1_000, 1_000])
+    end
+
+    it "sends nothing when coolhand_rejection_feedback is false" do
+      Squishling.configure { |c| c.coolhand_rejection_feedback = false }
+      stub_llm(wrong, good)
+      expect(Thread).not_to receive(:new)
+
+      klass.call(text: "x")
+    end
+
+    it "sends nothing with a gem that can't tag logs with client ids" do
+      sent = feedback
+      coolhand.define_singleton_method(:feedback_service) { feedback_service { |hash| sent << hash } }
+      stub_const("Coolhand", coolhand)
+      stub_llm(wrong, good)
+      expect(Thread).not_to receive(:new)
+
+      klass.call(text: "x")
+    end
+
+    it "sends nothing for a rejection without a request id" do
+      rejection = Squishling::Observer::Rejection.new(label: "TicketTriage#call", call_id: nil, request_id: nil,
+        role: nil, sample: nil, attempt: 1, attempts: 1, model: nil, apprentice: false,
+        errors: [Squishling::InvalidOutputError::Detail.new("bad", :schema)])
+      expect(Thread).not_to receive(:new)
+
+      described_class.new.invalid_output(rejection)
+    end
+
+    it "doesn't make the call wait for Coolhand" do
+      gate = Queue.new
+      service = feedback_service { |_hash| gate.pop }
+      coolhand_with_ids.define_singleton_method(:feedback_service) { service }
+      stub_llm(wrong, good)
+      before = Thread.list
+
+      expect(klass.call(text: "x").priority).to eq("high")
+
+      threads = Thread.list - before
+      expect(threads).not_to be_empty
+      expect(threads).to all(be_alive)
+      gate << :go
+      threads.each { |thread| thread.join(2) }
+    end
+
+    it "logs a feedback that couldn't be sent, and never raises it into the call" do
+      coolhand_with_ids.define_singleton_method(:feedback_service) { raise "no client" }
+      stub_llm(wrong, good)
+
+      settled { expect(klass.call(text: "x").priority).to eq("high") }
+
+      expect(log.string).to include("Coolhand feedback was not sent (RuntimeError)")
+      expect(log.string).not_to include("no client")
+    end
+
+    it "rejects a non-boolean setting" do
+      expect { Squishling.configure { |c| c.coolhand_rejection_feedback = nil } }
+        .to raise_error(Squishling::ConfigurationError, /coolhand_rejection_feedback/)
     end
   end
 end

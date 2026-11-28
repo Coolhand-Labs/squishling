@@ -84,6 +84,83 @@ RSpec.describe Squishling::Observer do
     end
   end
 
+  describe "an observer that takes rejected output" do
+    let(:rejections) { [] }
+    let(:watcher) do
+      log = rejections
+      Object.new.tap do |observer|
+        observer.define_singleton_method(:around) { |_call, &block| block.call }
+        observer.define_singleton_method(:invalid_output) { |rejection| log << rejection }
+      end
+    end
+
+    before { Squishling.configure { |c| c.observer = watcher } }
+
+    it "is told each rejected response with its request and the messages, not the response" do
+      stub_llm({ "priority" => "super-secret", "team" => 1 }, high)
+
+      klass.call(text: "x")
+
+      expect(rejections.size).to eq(1)
+      rejection = rejections.first
+      expect(rejection).to have_attributes(label: "TicketTriage#call", role: nil, sample: nil, attempt: 1, attempts: 2,
+        model: "claude-haiku-4-5")
+      expect(rejection.request_id).to eq("#{rejection.call_id}.1")
+      expect(rejection.errors).to all(be_a(Squishling::InvalidOutputError::Detail))
+      expect(rejection.errors.map(&:source)).to eq([:schema])
+      expect(rejection.errors.map(&:message).join).not_to include("super-secret")
+      expect(rejection.to_h.values.join).not_to include("super-secret")
+    end
+
+    it "is told of every rejection, including the last one before the error is raised" do
+      stub_llm(bad, bad)
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+
+      expect(rejections.map(&:attempt)).to eq([1, 2])
+      expect(rejections.map(&:request_id)).to eq(rejections.map { |r| "#{r.call_id}.#{r.attempt}" })
+    end
+
+    it "reports the messages of a squish_validate check and a field validate: rule" do
+      klass.output_schema { string :priority, validate: ->(value, **) { "must not be #{value}" if value == "low" } }
+      klass.squish_validate { |result| "team #{result.priority} is unknown" if result.priority == "high" }
+      stub_llm({ "priority" => "low" }, { "priority" => "high" }, { "priority" => "mid" })
+
+      klass.squishling(escalation: [{ model: "test-model", attempts: 3 }])
+      klass.call(text: "x")
+
+      expect(rejections.map { |r| r.errors.map { |e| [e.source, e.message] } }).to eq([
+        [[:validator, "priority: must not be low"]],
+        [[:validator, "team high is unknown"]]
+      ])
+    end
+
+    it "says nothing for a response that passes or a request that failed" do
+      stub_llm(Squishling::LLMError.new("rate limited"), high)
+
+      klass.call(text: "x")
+
+      expect(rejections).to be_empty
+    end
+
+    it "names the sample of a squishsum harness" do
+      klass.squishling(harness: :squishsum, escalation: [{ model: "test-model", attempts: 2 }])
+      stub_llm_chats([bad, high], [high])
+
+      klass.call(text: "x")
+
+      expect(rejections.size).to eq(1)
+      expect(rejections.first).to have_attributes(role: :sample, sample: "a", attempt: 1, attempts: 2)
+    end
+
+    it "is not needed: an observer without it still works" do
+      Squishling.configure { |c| c.observer = recorder }
+      stub_llm(bad, high)
+
+      expect(klass.call(text: "x").priority).to eq("high")
+    end
+  end
+
   describe "a custom observer" do
     before { Squishling.configure { |c| c.observer = recorder } }
 

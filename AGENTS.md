@@ -219,8 +219,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   may derive from an input): the observer's return value is ignored and the real response goes to Squishling's own
   caller, so output still leaves only through `InvalidOutputError#raw`, `squawk`, and an apprentice's `report:`. The
   `Call` also holds `call_id`/`request_id`/`apprentice`, and an observer's optional `apprentice(review)` gets the Ruby
-  result (see the apprentice bullet), never the model's output. An observer's own exceptions
-  propagate unwrapped. With `observer` nil, the Coolhand observer is used when the `coolhand` gem is loaded and
+  result (see the apprentice bullet), never the model's output. An optional `invalid_output(rejection)` gets an
+  `Observer::Rejection` for each response that failed the output check (request id, where it sat, and the
+  `InvalidOutputError::Detail` messages that went back to the model, never the response; a `model_derived?` message
+  can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand observer
+  sends each message as `dislike` feedback from a background thread, unless `config.coolhand_rejection_feedback` is
+  false (default true: Coolhand already receives the logged response, but these messages are a second copy of what it
+  can quote).
+  An observer's own exceptions propagate unwrapped. With `observer` nil, the Coolhand observer is used when the `coolhand` gem is loaded and
   configured (no gem dependency, and it must never break a call it can't declare).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
@@ -276,11 +282,11 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `report:`) of `squishling` and
 `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
-`apprentice_runner`, `apprentice_enabled`,
+`apprentice_runner`, `apprentice_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `observer`, `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::Observer::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
-(with `cache_read_tokens`/`cache_write_tokens`),
+(with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an observer's optional `invalid_output`),
 `Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,

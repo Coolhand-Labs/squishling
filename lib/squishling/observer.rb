@@ -6,7 +6,8 @@ module Squishling
   # around(call), which yields once to make the request. See docs/observers.md.
   #
   # Observers get call metadata (Call) and, back from the yield, the request's token Usage: never the model's
-  # output or the method's inputs.
+  # output or the method's inputs. One that also responds to invalid_output is told the messages of each rejected
+  # response (Rejection), which can quote text the model chose, but never the response itself.
   module Observer
     # What an observer is told about one provider request. handed_off is true when squish! or squish_rescue sent the
     # call to the LLM (typically from a rescue) and false when squish_when or a missing implementation did. role is
@@ -31,6 +32,14 @@ module Squishling
         super
       end
     end
+
+    # What an observer that responds to invalid_output is told about one rejected response: the request that produced
+    # it (request_id), where it sat (role, sample, attempt and
+    # attempts, as in Call), and errors, the InvalidOutputError::Detail list that went into the re-ask. Messages only:
+    # never the response (a Detail with model_derived? true can quote a key name the model chose). apprentice is true
+    # for a reply to an apprentice's shadow run (see Call#apprentice).
+    Rejection = Data.define(:label, :call_id, :request_id, :role, :sample, :attempt, :attempts, :model, :errors,
+      :apprentice)
 
     BUILT_IN = %i[coolhand].freeze
 
@@ -106,6 +115,14 @@ module Squishling
     def review(review)
       observer = resolve(Squishling.config.observer)
       observer.apprentice(review) if observer.respond_to?(:apprentice)
+    end
+
+    # Tells the resolved observer about a response that failed the output check (see Rejection), when it takes them
+    # (responds to invalid_output). Called on the thread that checked the response, before the failure is retried or
+    # raised. Its exceptions are its own and propagate.
+    def rejected(rejection)
+      observer = resolve(Squishling.config.observer)
+      observer.invalid_output(rejection) if observer.respond_to?(:invalid_output)
     end
 
     # An Adapter::Response carries its token counts in a Hash; a judgment (see Adapter::Base#judge) may carry them in
