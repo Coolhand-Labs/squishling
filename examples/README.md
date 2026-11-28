@@ -40,21 +40,21 @@ Failure handling (empty or malformed responses, provider errors, escalation, `sq
 offline specs in `spec/failure_handling_spec.rb`, `spec/escalation_spec.rb`, and `spec/contracts_spec.rb`, because a
 live model can't be made to fail on demand.
 
-## Coolhand observer
+## Coolhand outer-loop agent
 
-`coolhand_example.rb` checks Squishling's [Coolhand observer](../docs/coolhand.md) against the real `coolhand` gem
+`coolhand_example.rb` checks Squishling's [Coolhand outer-loop agent](../docs/coolhand.md) against the real `coolhand` gem
 (0.9.0 or newer, the first with `Coolhand.with_context`) and real provider requests. It runs the same small
 requests as the scripts above, but Coolhand's log requests go to a throwaway server on `127.0.0.1` instead of
 coolhandlabs.com, so no Coolhand account is needed and each scenario can read back exactly what Coolhand received.
 
 | Scenario | Exercises |
 |---|---|
-| a call is declared to Coolhand with no observer configured | auto-detection: `reporter`, the `Class#method` workload and its purpose, the `squish:L1` template |
+| a call is declared to Coolhand with no outer-loop agent configured | auto-detection: `reporter`, the `Class#method` workload and its purpose, the `squish:L1` template |
 | an escalation declares each level as its own template | `squish:L1` and `squish:L2` after a `squish_validate` rejection |
-| squishsum declares each sample, from the worker threads that make the requests | `sample:a` and `sample:b`, declared by an observer that runs on the worker threads |
+| squishsum declares each sample, from the worker threads that make the requests | `sample:a` and `sample:b`, declared by an outer-loop agent that runs on the worker threads |
 | a judge is declared as its own template | `judge`, alongside both samples |
-| observer = false stops declaring, and Coolhand still captures the call | opting out |
-| a custom observer gets the request's token usage, and replaces Coolhand's | `Observer::Usage` from a real provider |
+| outer_loop_agent = false stops declaring, and Coolhand still captures the call | opting out |
+| a custom outer-loop agent gets the request's token usage, and replaces Coolhand's | `OuterLoopAgent::Usage` from a real provider |
 
 It takes `--provider openai` (default) or `--provider anthropic`, plus the usual `--api-key` and `--model`, and makes
 about 10 small requests. Like the other scripts, it expects the model to answer validly and the samples to agree, so a

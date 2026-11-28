@@ -25,12 +25,12 @@ RSpec.describe Squishling::CallId do
 
   before do
     log = events
-    observer = Object.new
-    observer.define_singleton_method(:around) do |call, &block|
+    agent = Object.new
+    agent.define_singleton_method(:around) do |call, &block|
       log << call
       block.call
     end
-    Squishling.configure { |config| config.observer = observer }
+    Squishling.configure { |config| config.outer_loop_agent = agent }
   end
 
   describe "a call inside the block" do

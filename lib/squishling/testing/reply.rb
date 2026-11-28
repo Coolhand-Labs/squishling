@@ -2,8 +2,8 @@
 
 module Squishling
   module Testing
-    # A scripted answer with more than content: the model id the provider reports and its token counts, so the
-    # squawk and observer usage paths are covered. usage is a Hash such as { input_tokens: 12, output_tokens: 30 }.
+    # A scripted answer with more than content: the model id the provider reports and its token counts, so the squawk
+    # and outer-loop agent usage paths are covered. usage is a Hash such as { input_tokens: 12, output_tokens: 30 }.
     class Reply
       attr_reader :content, :model, :usage
 

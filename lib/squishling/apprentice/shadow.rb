@@ -126,9 +126,9 @@ module Squishling
           ruby: Schema.plain(@ruby), match:, error: error&.class))
       end
 
-      # The observer hears the review when it takes them (see Observer.review).
+      # The outer-loop agent hears the review when it takes them (see OuterLoopAgent.review).
       def review(review)
-        Observer.review(review)
+        OuterLoopAgent.review(review)
       end
 
       def log(match, error)

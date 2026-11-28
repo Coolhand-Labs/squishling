@@ -65,10 +65,10 @@ module Squishling
     # them. Also settable per class and per method.
     attr_reader :squawk_on
 
-    # Optional around-style hook wrapped around every provider request (see Observer): an object responding to
-    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand observer when the coolhand gem is
+    # Optional around-style hook wrapped around every provider request (see OuterLoopAgent): an object responding to
+    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand outer-loop agent when the coolhand gem is
     # loaded and configured, and nothing otherwise; false never wraps.
-    attr_reader :observer
+    attr_reader :outer_loop_agent
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
     # (ruby:, llm:, match:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
@@ -83,9 +83,9 @@ module Squishling
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
 
-    # Whether the Coolhand observer sends a disliking feedback for each message of every rejected response (see
-    # Observers::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
-    # It changes nothing for other observers, which are told of rejections whatever it says.
+    # Whether the Coolhand outer-loop agent sends a disliking feedback for each message of every rejected response (see
+    # OuterLoopAgents::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
+    # It changes nothing for other outer-loop agents, which are told of rejections whatever it says.
     attr_reader :coolhand_rejection_feedback
 
     # Squishling::Testing only: a callable told every apprentice report (with the report hook's keywords), after the
@@ -119,7 +119,7 @@ module Squishling
       @adapter_override = nil
       @detected_adapter = nil
       @adapter_lock = Mutex.new
-      @observer = nil
+      @outer_loop_agent = nil
       @default_model = nil
       @default_escalation = nil
       @default_model_path = nil
@@ -240,11 +240,11 @@ module Squishling
       @apprentice_runner = Apprentice.validate_runner(runner, "Squishling.configure:")
     end
 
-    def observer=(observer)
-      Observer.validate(observer, "Squishling.configure")
-      # A named observer is built now, so a missing gem fails at setup rather than on the first request.
-      Observer.resolve(observer) if observer.is_a?(Symbol)
-      @observer = observer
+    def outer_loop_agent=(agent)
+      OuterLoopAgent.validate(agent, "Squishling.configure")
+      # A named outer-loop agent is built now, so a missing gem fails at setup rather than on the first request.
+      OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+      @outer_loop_agent = agent
     end
 
     def default_params=(params)

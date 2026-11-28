@@ -475,15 +475,15 @@ RSpec.describe Squishling::Adapter do
         .to eq(%i[label model provider instructions messages schema params cache adapter])
     end
 
-    it "tells the observer the model and tokens the adapter reported, nothing else" do
+    it "tells the outer-loop agent the model and tokens the adapter reported, nothing else" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &block| seen << block.call }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| seen << block.call }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
 
       klass.call(text: "x")
 
-      expect(seen).to eq([Squishling::Observer::Usage.new(input_tokens: 1, output_tokens: 2, model: "echo-1")])
+      expect(seen).to eq([Squishling::OuterLoopAgent::Usage.new(input_tokens: 1, output_tokens: 2, model: "echo-1")])
     end
 
     it "reports the adapter's tokens as squawk usage" do

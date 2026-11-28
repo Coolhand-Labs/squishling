@@ -6,7 +6,7 @@ require_relative "testing/errors"
 require_relative "testing/reply"
 require_relative "testing/script"
 require_relative "testing/request"
-require_relative "testing/observer"
+require_relative "testing/outer_loop_agent"
 require_relative "testing/adapter"
 require_relative "testing/state"
 require_relative "testing/apprentice_capture"
@@ -35,7 +35,7 @@ module Squishling
       # later.
       def install(adapter = Adapter.new)
         yield adapter.script if block_given?
-        State.set(:observer, Observer.new(chained_observer(Squishling.config.observer)))
+        State.set(:outer_loop_agent, OuterLoopAgent.new(chained_outer_loop_agent(Squishling.config.outer_loop_agent)))
         route_all_to(adapter)
         adapter
       end
@@ -150,9 +150,9 @@ module Squishling
         config.apprentice_listener, config.apprentice_enabled = previous
       end
 
-      # Puts back what the helpers changed (the adapter, observer, and apprentice_enabled) and clears the stubs, after
-      # waiting for any apprentice shadow runs still pending on a background runner (see Apprentice.drain). The mixins
-      # do this after every test; call it yourself with a custom setup.
+      # Puts back what the helpers changed (the adapter, outer-loop agent, and apprentice_enabled) and clears the stubs,
+      # after waiting for any apprentice shadow runs still pending on a background runner (see Apprentice.drain). The
+      # mixins do this after every test; call it yourself with a custom setup.
       def reset!
         # Raises a background run's UnscriptedRequestError, failing the test.
         drained = Squishling::Apprentice.drain(timeout: 5)
@@ -182,13 +182,13 @@ module Squishling
         State.set(:adapter_override, adapter)
       end
 
-      # An observer the app configured itself (an object, or :coolhand) is kept in the chain; the default Coolhand
-      # auto-detection, and our own observer from an earlier install, are not.
-      def chained_observer(observer)
-        return observer.previous if observer.is_a?(Observer)
-        return Squishling::Observer.resolve(observer) if observer.is_a?(Symbol)
+      # An outer-loop agent the app configured itself (an object, or :coolhand) is kept in the chain; the default
+      # Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
+      def chained_outer_loop_agent(agent)
+        return agent.previous if agent.is_a?(OuterLoopAgent)
+        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
 
-        observer if observer.respond_to?(:around)
+        agent if agent.respond_to?(:around)
       end
     end
   end

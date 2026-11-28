@@ -515,17 +515,17 @@ RSpec.describe "Squishling apprentice mode" do
     end
   end
 
-  describe "an observer that takes reviews" do
+  describe "an outer-loop agent that takes reviews" do
     let(:reviews) { [] }
-    let(:observer) do
+    let(:agent) do
       log = reviews
-      Object.new.tap do |observer|
-        observer.define_singleton_method(:around) { |_call, &block| block.call }
-        observer.define_singleton_method(:apprentice) { |review| log << review }
+      Object.new.tap do |agent|
+        agent.define_singleton_method(:around) { |_call, &block| block.call }
+        agent.define_singleton_method(:apprentice) { |review| log << review }
       end
     end
 
-    before { Squishling.configure { |c| c.observer = observer } }
+    before { Squishling.configure { |c| c.outer_loop_agent = agent } }
 
     it "is told the Ruby result and the verdict, never the model's output" do
       stub_llm({ "priority" => "low" })
@@ -572,7 +572,7 @@ RSpec.describe "Squishling apprentice mode" do
       stub_llm_chats([low], [high], [{ "verdict" => "b", "reason" => "outage" }])
       observed = []
       Squishling.configure do |c|
-        c.observer = Object.new.tap do |o|
+        c.outer_loop_agent = Object.new.tap do |o|
           o.define_singleton_method(:around) { |call, &block| block.call.tap { observed << call } }
         end
       end
