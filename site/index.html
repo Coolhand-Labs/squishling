@@ -251,9 +251,9 @@
     <li>📄 <strong>Files as plain inputs:</strong> pass a blob, upload, <code>File</code>, or <code>Pathname</code> and the model reads the image, PDF, or text (HL7, FHIR, CSV), with no wrapping step</li>
     <li>🧼 <strong>Sanitize everything sent:</strong> <code>squish_sanitize</code> sees every part of the input before any request, so you can redact, convert a fax's TIFF or an iPhone's HEIC, or refuse the call</li>
     <li>🛡️ <strong>No accidental data leaks:</strong> an argument that isn't plain data, such as an ActiveRecord model, is now refused instead of sent with every attribute. Pass a Hash or define <code>to_squishling</code></li>
-    <li>🩹 <strong>Let the LLM recover declared errors:</strong> <code>squish_rescue</code> hands a call to the model when your Ruby raises an error you named, once per class, thanks to <a href="https://github.com/agrberg">@agrberg</a></li>
+    <li>🩹 <strong>Let the LLM recover declared errors:</strong> <code>squish_rescue</code> hands a call to the model when your Ruby raises an error you named, once per class (<a href="https://github.com/agrberg">@agrberg</a>)</li>
     <li>🧑‍🎓 <strong>Apprentice mode and your own call ids:</strong> run the LLM alongside your Ruby and compare the two results, and name each call with <code>Squishling.with_call_id</code> so feedback lands on the request that answered</li>
-    <li>🛠️ <strong>Squishsum and judges handle any output shape:</strong> when two samples disagree on a String or Array schema, you now get a <code>DisagreementError</code> (and your <code>squish_fallback</code>) instead of a crash, thanks to <a href="https://github.com/yorzi">@yorzi</a></li>
+    <li>🛠️ <strong>Squishsum and judges handle any output shape:</strong> when two samples disagree on a String or Array schema, you now get a <code>DisagreementError</code> (and your <code>squish_fallback</code>) instead of a crash (<a href="https://github.com/yorzi">@yorzi</a>)</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.8.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
