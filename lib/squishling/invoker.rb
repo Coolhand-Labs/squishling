@@ -80,7 +80,7 @@ module Squishling
       Built.new(prompt:, payload: body, purpose:)
     end
 
-    # The id of the call #call made (see Observer::Call#call_id), or nil before it started.
+    # The id of the call #call made (see OuterLoopAgent::Call#call_id), or nil before it started.
     def call_id
       @run&.call_id
     end

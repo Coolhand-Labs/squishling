@@ -20,7 +20,7 @@ module Squishling
       attr_reader :size, :max_queue
 
       # name: says what the runs are, in its threads' names and its log lines ("apprentice run dropped: ..."); the
-      # Coolhand observer's feedback queue is one too (see Observers::Coolhand.feedback_runner).
+      # Coolhand outer-loop agent's feedback queue is one too (see OuterLoopAgents::Coolhand.feedback_runner).
       def initialize(size: 2, max_queue: 100, name: "apprentice")
         @size = positive!(size, :size)
         @max_queue = positive!(max_queue, :max_queue)

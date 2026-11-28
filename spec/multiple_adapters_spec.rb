@@ -129,14 +129,14 @@ RSpec.describe "multiple adapters" do
       expect(local.chats.map(&:model)).to eq(%w[m])
     end
 
-    it "tells an observer which adapter each request went to" do
+    it "tells an outer-loop agent which adapter each request went to" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) do |call, &block|
+      agent = Object.new
+      agent.define_singleton_method(:around) do |call, &block|
         seen << call.adapter
         block.call
       end
-      Squishling.config.observer = observer
+      Squishling.config.outer_loop_agent = agent
       answer(apple, bad)
       answer(claude, bad)
       answer(local, high)

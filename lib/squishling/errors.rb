@@ -82,7 +82,7 @@ module Squishling
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
-        # Frozen: the same String goes to the observer, the re-ask message, and InvalidOutputError#errors.
+        # Frozen: the same String goes to the outer-loop agent, the re-ask message, and InvalidOutputError#errors.
         super(message: -message.to_s, source:)
       end
 

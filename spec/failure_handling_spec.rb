@@ -249,7 +249,7 @@ RSpec.describe "Squishling failure handling" do
       expect(message.length).to be < 200
     end
 
-    it "freezes the messages, so an observer can't change what the model is told next" do
+    it "freezes the messages, so an outer-loop agent can't change what the model is told next" do
       error = failure_from({ "label" => 1 })
 
       expect(error.error_details.map(&:message)).to all(be_frozen)

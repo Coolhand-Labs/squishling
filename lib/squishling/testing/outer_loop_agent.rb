@@ -2,10 +2,10 @@
 
 module Squishling
   module Testing
-    # Tells the test adapter which request it is answering. An Adapter::Request carries no role, sample, or attempt,
-    # but the Observer::Call that wraps it does, on the thread that makes the request: this observer keeps it where
-    # Adapter#complete can read it, and passes the request on to any observer the app configured.
-    class Observer
+    # Tells the test adapter which request it is answering. An Adapter::Request carries no role, sample, or attempt, but
+    # the OuterLoopAgent::Call that wraps it does, on the thread that makes the request: this outer-loop agent keeps it
+    # where Adapter#complete can read it, and passes the request on to any outer-loop agent the app configured.
+    class OuterLoopAgent
       KEY = :squishling_testing_call
 
       # The call being made on this thread, or nil outside a request.
@@ -27,12 +27,13 @@ module Squishling
         Thread.current[KEY] = outer
       end
 
-      # An apprentice's review goes on to the app's observer, when it takes them (see Squishling::Observer.review).
+      # An apprentice's review goes on to the app's outer-loop agent, when it takes them (see
+      # Squishling::OuterLoopAgent.review).
       def apprentice(review)
         @previous.apprentice(review) if @previous.respond_to?(:apprentice)
       end
 
-      # So does a rejected reply (see Squishling::Observer.rejected).
+      # So does a rejected reply (see Squishling::OuterLoopAgent.rejected).
       def invalid_output(rejection)
         @previous.invalid_output(rejection) if @previous.respond_to?(:invalid_output)
       end

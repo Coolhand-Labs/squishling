@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Squishling::Observers::Coolhand do
+RSpec.describe Squishling::OuterLoopAgents::Coolhand do
   # The one item of a list that should hold exactly one.
   def sole(list)
     expect(list.size).to eq(1)
@@ -70,7 +70,7 @@ RSpec.describe Squishling::Observers::Coolhand do
     declared.map(&:first)
   end
 
-  describe "when Coolhand is configured and no observer is declared" do
+  describe "when Coolhand is configured and no outer-loop agent is declared" do
     before { stub_const("Coolhand", coolhand) }
 
     it "declares the workload and the escalation level of each attempt" do
@@ -112,7 +112,7 @@ RSpec.describe Squishling::Observers::Coolhand do
     end
 
     it "yields once and returns the block's value from Coolhand.with_context" do
-      call = Squishling::Observer::Call.new(label: "A#b", purpose: "p", harness: :escalation, handed_off: false,
+      call = Squishling::OuterLoopAgent::Call.new(label: "A#b", purpose: "p", harness: :escalation, handed_off: false,
         role: nil, sample: nil, attempt: 1, attempts: 1, model: "m", provider: nil, request: :chat)
 
       expect(described_class.new.around(call) { :response }).to eq(:response)
@@ -157,8 +157,8 @@ RSpec.describe Squishling::Observers::Coolhand do
       expect(contexts.last[:template]).to eq(key: "TicketTriage#call/judge", name: "TicketTriage#call · judge")
     end
 
-    it "doesn't declare when observer is false" do
-      Squishling.configure { |c| c.observer = false }
+    it "doesn't declare when outer-loop agent is false" do
+      Squishling.configure { |c| c.outer_loop_agent = false }
       stub_llm(high)
 
       klass.call(text: "x")
@@ -216,11 +216,11 @@ RSpec.describe Squishling::Observers::Coolhand do
     end
   end
 
-  describe "observer = :coolhand" do
+  describe "outer_loop_agent = :coolhand" do
     it "declares even without an api key" do
       stub_const("Coolhand", coolhand)
       settings.api_key = nil
-      Squishling.configure { |c| c.observer = :coolhand }
+      Squishling.configure { |c| c.outer_loop_agent = :coolhand }
       stub_llm(high)
 
       klass.call(text: "x")
@@ -232,14 +232,14 @@ RSpec.describe Squishling::Observers::Coolhand do
       hide_const("Coolhand")
       allow(described_class).to receive(:load_library).and_raise(LoadError)
 
-      expect { Squishling.configure { |c| c.observer = :coolhand } }
+      expect { Squishling.configure { |c| c.outer_loop_agent = :coolhand } }
         .to raise_error(Squishling::ConfigurationError, /needs the coolhand gem/)
     end
 
     it "raises a clear ConfigurationError at setup when the gem can't declare workloads" do
       stub_const("Coolhand", Module.new)
 
-      expect { Squishling.configure { |c| c.observer = :coolhand } }
+      expect { Squishling.configure { |c| c.outer_loop_agent = :coolhand } }
         .to raise_error(Squishling::ConfigurationError, /Coolhand\.with_context/)
     end
   end
@@ -412,7 +412,7 @@ RSpec.describe Squishling::Observers::Coolhand do
     end
 
     it "sends nothing for a rejection without a request id" do
-      rejection = Squishling::Observer::Rejection.new(label: "TicketTriage#call", call_id: nil, request_id: nil,
+      rejection = Squishling::OuterLoopAgent::Rejection.new(label: "TicketTriage#call", call_id: nil, request_id: nil,
         role: nil, sample: nil, attempt: 1, attempts: 1, model: nil, apprentice: false,
         errors: [Squishling::InvalidOutputError::Detail.new("bad", :schema)])
       expect(described_class).not_to receive(:feedback_runner)
@@ -439,7 +439,7 @@ RSpec.describe Squishling::Observers::Coolhand do
       gate = Queue.new
       service = feedback_service { |_hash| gate.pop }
       coolhand_with_ids.define_singleton_method(:feedback_service) { service }
-      rejection = Squishling::Observer::Rejection.new(label: "TicketTriage#call", call_id: "c", request_id: "c.1",
+      rejection = Squishling::OuterLoopAgent::Rejection.new(label: "TicketTriage#call", call_id: "c", request_id: "c.1",
         role: nil, sample: nil, attempt: 1, attempts: 1, model: nil, apprentice: false,
         errors: [Squishling::InvalidOutputError::Detail.new("bad", :validator)])
 

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Live tests: Squishling's Coolhand observer against a small provider model and a real coolhand gem (0.9.0+).
+# Live tests: Squishling's Coolhand outer-loop agent against a small provider model and a real coolhand gem (0.9.0+).
 # Run: bundle exec ruby examples/coolhand_example.rb [--provider openai|anthropic] [--api-key KEY] [--model MODEL]
 # Key: --api-key, else OPENAI_API_KEY (ANTHROPIC_API_KEY for --provider anthropic), else exits 1.
 #
@@ -138,7 +138,7 @@ module CoolhandExample
 end
 
 CoolhandExample::SCENARIOS = [
-  LiveHarness::Scenario.new("a call is declared to Coolhand with no observer configured", lambda do
+  LiveHarness::Scenario.new("a call is declared to Coolhand with no outer-loop agent configured", lambda do
     CoolhandExample.capture.clear
     CoolhandExample.define("Auto", model: CoolhandExample.model).call(review: CoolhandExample::REVIEW)
 
@@ -193,9 +193,9 @@ CoolhandExample::SCENARIOS = [
     LiveHarness.check(templates == expected, "templates were #{templates.inspect}")
     "sample:a, sample:b, judge"
   end),
-  LiveHarness::Scenario.new("observer = false stops declaring, and Coolhand still captures the call", lambda do
+  LiveHarness::Scenario.new("outer_loop_agent = false stops declaring, and Coolhand still captures the call", lambda do
     CoolhandExample.capture.clear
-    Squishling.configure { |config| config.observer = false }
+    Squishling.configure { |config| config.outer_loop_agent = false }
     CoolhandExample.define("Silenced", model: CoolhandExample.model).call(review: CoolhandExample::REVIEW)
     Coolhand.flush
 
@@ -203,14 +203,14 @@ CoolhandExample::SCENARIOS = [
     LiveHarness.check(logs.size == 1, "expected the one captured request, got #{logs.size}")
     LiveHarness.check(logs.first["declared"].nil?, "expected no declared identity, got #{logs.first['declared']}")
   ensure
-    Squishling.configure { |config| config.observer = nil }
+    Squishling.configure { |config| config.outer_loop_agent = nil }
   end),
-  LiveHarness::Scenario.new("a custom observer gets the request's token usage, and replaces Coolhand's", lambda do
+  LiveHarness::Scenario.new("a custom outer-loop agent gets the request's usage, and replaces Coolhand's", lambda do
     CoolhandExample.capture.clear
     usages = []
-    observer = Object.new
-    observer.define_singleton_method(:around) { |_call, &block| usages << block.call }
-    Squishling.configure { |config| config.observer = observer }
+    agent = Object.new
+    agent.define_singleton_method(:around) { |_call, &block| usages << block.call }
+    Squishling.configure { |config| config.outer_loop_agent = agent }
     CoolhandExample.define("Metered", model: CoolhandExample.model).call(review: CoolhandExample::REVIEW)
 
     usage = usages.first
@@ -219,10 +219,10 @@ CoolhandExample::SCENARIOS = [
       "usage was #{usage.inspect}")
     LiveHarness.check(usage.model.is_a?(String), "model was #{usage.model.inspect}")
     LiveHarness.check(CoolhandExample.capture.logs.size == 1, "expected the one captured request")
-    LiveHarness.check(CoolhandExample.declared.empty?, "Coolhand declarations should come from its own observer only")
+    LiveHarness.check(CoolhandExample.declared.empty?, "Coolhand declarations should come from its own agent only")
     "in=#{usage.input_tokens} out=#{usage.output_tokens} #{usage.model}"
   ensure
-    Squishling.configure { |config| config.observer = nil }
+    Squishling.configure { |config| config.outer_loop_agent = nil }
   end)
 ].freeze
 

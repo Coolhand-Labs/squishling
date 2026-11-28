@@ -13,8 +13,8 @@ Files and PDFs as plain inputs, a sanitizer over everything sent, a way to decla
 apprentice mode to measure a model against your Ruby, field-level validation rules, rejected-response feedback in
 Coolhand, and caller-supplied call ids. Read **Changed** before upgrading: an argument that isn't plain data is now
 refused rather than serialized, a `Pathname` argument now reads the file, the `:ruby_llm` adapter needs ruby_llm 2.2, the
-default prompt-cache point moves to the end of the system prompt, and the Coolhand observer now sends feedback for
-rejected responses.
+default prompt-cache point moves to the end of the system prompt, the Coolhand outer-loop agent now sends feedback for
+rejected responses, and observers are renamed to outer-loop agents.
 
 ### Added
 
@@ -41,19 +41,19 @@ rejected responses.
   [Rescuing declared errors](docs/routing.md#rescuing-declared-errors-with-squish_rescue). (#126, thanks @agrberg)
 - Apprentice mode: `apprentice_mode:` (class or method, with `when:`, `compare:`, and `report:`) returns the validated
   Ruby result to the caller and runs the LLM path on the same inputs alongside it, on every call or a sample, then
-  compares the two typed results and hands them to a report hook and to observers. A failure of the shadow run goes to
+  compares the two typed results and hands them to a report hook and to outer-loop agents. A failure of the shadow run goes to
   the hook's `error:` and a log line, never to the caller. `config.apprentice_runner` (`:inline`, a `:thread` pool, or a
   callable) keeps the LLM off the caller's thread, and `config.apprentice_enabled = false` is a kill switch.
   `Squishling::Testing` gains `disable_apprentice!`/`without_apprentice`, `script.apprentice`,
   `requests_for(apprentice:)`, and `with_apprentice`. See [Apprentice mode](docs/apprentice.md). (#113)
-- Every call has a `call_id` and every request a `request_id` (`"<call_id>.<n>"`), on `Observer::Call`, `squawk`
-  metadata, and apprentice reports. With the `coolhand` gem the Coolhand observer tags each log with it and sends the
+- Every call has a `call_id` and every request a `request_id` (`"<call_id>.<n>"`), on `OuterLoopAgent::Call`, `squawk`
+  metadata, and apprentice reports. With the `coolhand` gem the Coolhand outer-loop agent tags each log with it and sends the
   Ruby result as feedback on the accepted request; with coolhand 0.13 or later that feedback waits for its own log
   when it was queued in the same process. (#113)
 - `Squishling.with_call_id("ticket-123") { ... }` gives the first squished call started in the block your id instead of
   a generated UUID, and `call_id:` on `squishling` and `squish` takes each call's id from an input or a Proc. The id is
-  validated up front, goes to observers, `squawk`, and reports, and never to the provider; `Squishling.verify` checks a
-  declared one. See [Observers](docs/observers.md). (#127)
+  validated up front, goes to outer-loop agents, `squawk`, and reports, and never to the provider; `Squishling.verify` checks a
+  declared one. See [Outer-loop agents](docs/outer-loop-agents.md). (#127)
 - The block of `with_call_id` is yielded a `CallId::Handle` with `call_id` and `accepted_request_id`, the request that
   answered the call (`nil` for a Ruby-only call or a fallback). After a retry or an escalation that is `.2` or higher, so
   send feedback to it, not to `.1`. A block, lambda, or method that takes no argument keeps working. (#129)
@@ -81,12 +81,12 @@ rejected responses.
   reads `request.cache` reads `request.cache[:scope]` (the OpenAI-compatible adapter and the separate Apple FM and
   Claude Code adapters ignore `cache`, as before). See
   [Prompt caching](docs/configuration.md#prompt-caching). (#140)
-- Observers may define `invalid_output(rejection)`: it is told of every response that fails the output check (a parse
-  error, the schema, a field `validate:` rule, or `squish_validate`) with an `Observer::Rejection` (`label`, `call_id`,
+- Outer-loop agents may define `invalid_output(rejection)`: it is told of every response that fails the output check (a parse
+  error, the schema, a field `validate:` rule, or `squish_validate`) with an `OuterLoopAgent::Rejection` (`label`, `call_id`,
   `request_id`, `role`, `sample`, `attempt`, `attempts`, `model`, `errors`, `apprentice`): the failure messages, never
   the response, before the call retries, escalates, or raises. `Squishling::Testing` forwards it. See
-  [Observers](docs/observers.md). (#141)
-- The Coolhand observer uses it to send one `dislike` feedback per failure message on the request that produced the
+  [Outer-loop agents](docs/outer-loop-agents.md). (#141)
+- The Coolhand outer-loop agent uses it to send one `dislike` feedback per failure message on the request that produced the
   rejected response, so Coolhand shows what the model got wrong. It is sent from one bounded background worker (at most
   100 rejections wait; a burst or a slow Coolhand drops the rest, logged), so the call doesn't wait on it, and it needs
   a coolhand gem that tags logs with client ids (0.12+; from 0.13 the feedback also waits for its log).
@@ -95,13 +95,21 @@ rejected responses.
 
 ### Changed
 
-- **Behavior change:** with the Coolhand observer active, a rejected response now sends `dislike` feedback to Coolhand
+- **Breaking:** observers are now outer-loop agents, with no deprecated aliases (observers shipped in 0.7.0, so update
+  these names when you upgrade). `config.observer` is `config.outer_loop_agent`; `Squishling::Observer` and its `Call`,
+  `Usage` and `Rejection` are `Squishling::OuterLoopAgent` and `OuterLoopAgent::Call`, `Usage` and `Rejection`;
+  `Squishling::Observers::Coolhand` is `Squishling::OuterLoopAgents::Coolhand`; and `Squishling::Testing::Observer` is
+  `Squishling::Testing::OuterLoopAgent`. The values are unchanged (`nil` auto-detects Coolhand, `false` turns it off,
+  `:coolhand`, or your own object), and so are the hooks an object defines (`around(call)`, `apprentice(review)`,
+  `invalid_output(rejection)`) and the contract: it sees metadata, usage, and rejection messages, never the inputs,
+  context, or output. `docs/observers.md` is now [`docs/outer-loop-agents.md`](docs/outer-loop-agents.md). (#143)
+- **Behavior change:** with the Coolhand outer-loop agent active, a rejected response now sends `dislike` feedback to Coolhand
   (on by default; set `config.coolhand_rejection_feedback = false` to opt out). The messages can quote key names the
   model chose, or any value your own `squish_validate` or `validate:` messages interpolate, so keep those messages to
   the field and the constraint, never the value; an explanation is cut to 1,000 characters. (#141)
 - A schema error that quotes a key the model chose now shows the JSON pointer to it on one line and cut to 100
   characters (whitespace, control and format characters, such as a newline or a bidi override, become a space), before
-  it reaches the re-ask, `InvalidOutputError#message`, an observer's `invalid_output`, or Coolhand. The rest of the
+  it reaches the re-ask, `InvalidOutputError#message`, an outer-loop agent's `invalid_output`, or Coolhand. The rest of the
   message, the schema's own text such as an enum's values, is left whole, and a normal message is unchanged. Messages
   from your own `squish_validate` and `validate:` are never touched. (#131)
 - **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
@@ -425,7 +433,7 @@ behavior that used to work, so read **Changed** before upgrading.
   that makes it, so a `:squishsum` sample's observer runs on its worker thread. It is told the request's `Observer::Call`
   and gets back only an `Observer::Usage` (token counts and model), never the response. An observer that yields twice
   or never raises `ConfigurationError`, and one that rescues the request's error has it raised again. See
-  [Observers](docs/observers.md). (#25, #40)
+  [Observers](docs/outer-loop-agents.md). (#25, #40)
 - A bundled Coolhand observer (`observer = :coolhand`) that declares each call's workload (`Class#method`) and template
   (`squish:L<n>`, `sample:a`, or `judge`) through `Coolhand.with_context`. The workload's description is
   `Class#method`, or `Class#method (rescue)` when a `squish!` call handed the call to the LLM (`Observer::Call#handed_off`),

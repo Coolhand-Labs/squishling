@@ -241,8 +241,8 @@ sees it right where the value goes, and the purpose stays short and about the go
   every class ahead of runtime, without a request
 - [Naming and collisions](docs/naming.md): the methods `include Squishling` adds and what happens when a name is taken
 - [Measuring token spend](docs/measuring-tokens.md): see what each squished path costs, with Coolhand Labs,
-  the `squawk` hook, your own observer, or OpenTelemetry
-- [Observers](docs/observers.md): wrap every provider request, and the built-in [Coolhand Labs](docs/coolhand.md) observer
+  the `squawk` hook, your own outer-loop agent, or OpenTelemetry
+- [Outer-loop agents](docs/outer-loop-agents.md): wrap every provider request, and the built-in [Coolhand Labs](docs/coolhand.md) outer-loop agent
   that files each call under its workload and template
 - [Testing](docs/testing.md): `require "squishling/testing"`: a scripted adapter, call assertions, result and error
   stubs, and schema-driven fixtures, for Minitest and RSpec

@@ -14,7 +14,7 @@ RSpec.configure { |config| config.include Squishling::Testing::RSpec }
 ```
 
 Both give your tests the helpers below and put back, after each test, whatever the helpers changed
-(`Squishling::Testing.reset!`). They touch only the adapter, observer, and stubs they installed (and only while they
+(`Squishling::Testing.reset!`). They touch only the adapter, outer-loop agent, and stubs they installed (and only while they
 still hold what the helpers set), so the rest of your `Squishling.configure` survives.
 
 The helpers change global state (`Squishling.config` and the stubbed classes), so tests that use them must not run
@@ -49,7 +49,7 @@ A reply is one of:
 | a `Hash` | answered with this object |
 | a `String` | returned this text (malformed or fenced JSON, truncated output) |
 | `nil` | returned nothing (a refusal or a cut-off) |
-| `Squishling::Testing::Reply.new(content, model: "m", usage: { input_tokens: 10, output_tokens: 3 })` | answered, and the provider reported this model and these token counts (`squawk`'s `metadata[:usage]`, the observer's `Usage`) |
+| `Squishling::Testing::Reply.new(content, model: "m", usage: { input_tokens: 10, output_tokens: 3 })` | answered, and the provider reported this model and these token counts (`squawk`'s `metadata[:usage]`, the outer-loop agent's `Usage`) |
 | an `Exception` | made the request raise it |
 | `.fail(intent)` | the provider failed: see below |
 
@@ -169,7 +169,7 @@ Both accept a squished class, a `Squishling::Schema`, or a schema Hash, and are 
 are returned, so a test that doesn't care about the content stays valid when the schema changes. A schema it can't
 satisfy on its own (a `pattern`, an unsatisfiable conditional) raises `SetupError` and asks for overrides.
 
-## `squawk` and observers
+## `squawk` and outer-loop agents
 
 ```ruby
 capture = with_squawk(capture_squawk) { Klass.call(text: "x") }
@@ -182,7 +182,7 @@ a job isn't run in tests. A `squawk:` set on a class or method still takes prece
 The capture also records the [report of a stopped call](failures.md#a-call-that-is-stopped) (`metadata[:stopped]` is
 `:budget` or `:disagreement`). `stub_error` replaces the method without running Squishling, so it reports nothing.
 
-An observer you configured *before* `fake_squishling` keeps working while the fake is installed (it is chained behind
+An outer-loop agent you configured *before* `fake_squishling` keeps working while the fake is installed (it is chained behind
 the fake's own). Configure it first: one assigned afterwards replaces the fake's, and then sample and judge scripts
 can't tell which request is which.
 
@@ -228,7 +228,7 @@ llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has a
 ## How it works
 
 `fake_squishling` assigns a `Squishling::Testing::Adapter` (a `Squishling::Adapter::Base`) as `config.adapter`
-(routing every name in `config.adapters` to it too), and an observer that tells it which role, sample, and attempt
+(routing every name in `config.adapters` to it too), and an outer-loop agent that tells it which role, sample, and attempt
 each request is. Because it sits behind the same interface as the real adapters, it needs no knowledge of RubyLLM or
 any provider, and it is covered by Squishling's own specs.
 Call `Squishling::Testing.install` and `.reset!` yourself if you use a test framework other than the two above.

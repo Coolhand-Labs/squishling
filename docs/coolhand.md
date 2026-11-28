@@ -1,6 +1,6 @@
 # Coolhand Labs
 
-Squishling ships an [observer](observers.md) for [Coolhand Labs](https://coolhandlabs.com/). With it, every LLM call a
+Squishling ships an [outer-loop agent](outer-loop-agents.md) for [Coolhand Labs](https://coolhandlabs.com/). With it, every LLM call a
 squished method makes is filed under a named **workload** and **template** in Coolhand. Squishling knows exactly
 where each call sits (which method, which escalation level, which sample, which judge), so it declares that for you.
 
@@ -8,16 +8,16 @@ where each call sits (which method, which escalation level, which sample, which 
 
 Add and configure the [`coolhand`](https://github.com/Coolhand-Labs/coolhand-ruby) gem as described in
 [Measuring token spend](measuring-tokens.md#coolhand-labs). **That's all.** Squishling defaults to the Coolhand
-observer whenever Coolhand is already available in your codebase: loaded, with an `api_key`, and not disabled
+outer-loop agent whenever Coolhand is already available in your codebase: loaded, with an `api_key`, and not disabled
 (`config.enabled = false`). Nothing is added to Squishling's dependencies, and nothing happens when the gem isn't
 there. It needs a version of the `coolhand` gem that has `Coolhand.with_context` (declared workloads); with an older
-one, the observer stays off.
+one, the outer-loop agent stays off.
 
-To turn it off, set `observer` to `false`:
+To turn it off, set `outer_loop_agent` to `false`:
 
 ```ruby
 Squishling.configure do |config|
-  config.observer = false # never declare, even though Coolhand is configured
+  config.outer_loop_agent = false # never declare, even though Coolhand is configured
 end
 ```
 
@@ -25,12 +25,12 @@ The other settings:
 
 ```ruby
 Squishling.configure do |config|
-  config.observer = :coolhand # always declare; raises ConfigurationError now if the gem is missing or too old
-  config.observer = nil       # the default: declare when Coolhand is loaded and configured
+  config.outer_loop_agent = :coolhand # always declare; raises ConfigurationError now if the gem is missing or too old
+  config.outer_loop_agent = nil       # the default: declare when Coolhand is loaded and configured
 end
 ```
 
-To report somewhere else, or as well, use any [other observer](observers.md). `config.observer` holds one.
+To report somewhere else, or as well, use any [other outer-loop agent](outer-loop-agents.md). `config.outer_loop_agent` holds one.
 
 ## What is declared
 
@@ -63,13 +63,13 @@ So `Parser#call/squish:L2` is the second attempt of `Parser#call`, e.g. `Parser#
   and name stay `Class#method` either way, so calls that went through `squish!` and calls that didn't share one
   workload.
 - With coolhand 0.12.0 or later (whose `Coolhand.with_context` takes `client_unique_id:`), each request is also tagged
-  with its [`request_id`](observers.md#the-call), so feedback can name it (see below).
-- `observer = :coolhand` loads the gem when it is assigned, so assign it after `coolhand` is available (the default
+  with its [`request_id`](outer-loop-agents.md#the-call), so feedback can name it (see below).
+- `outer_loop_agent = :coolhand` loads the gem when it is assigned, so assign it after `coolhand` is available (the default
   needs no ordering).
 
 ## Correlating with your own ids
 
-Give a call your own id (with `with_call_id`, or a [`call_id:` declaration](observers.md#declaring-the-call-id)), and Coolhand's `client_unique_id` for its requests is built from it (`"<id>.1"`, `"<id>.2"`, ...),
+Give a call your own id (with `with_call_id`, or a [`call_id:` declaration](outer-loop-agents.md#declaring-the-call-id)), and Coolhand's `client_unique_id` for its requests is built from it (`"<id>.1"`, `"<id>.2"`, ...),
 so you can send feedback against a request without storing Squishling's UUID:
 
 ```ruby
@@ -89,7 +89,7 @@ was retried or escalated. Feedback belongs on the accepted one: read it from the
 (`accepted_request_id`, `nil` when the call ran only Ruby or a fallback answered), or from a report's or review's
 `request_id` for an [apprentice](apprentice.md#identifying-the-request) shadow run.
 
-It needs coolhand 0.12.0 or later, and the id and reuse rules in [Observers](observers.md#supplying-your-own-call-id).
+It needs coolhand 0.12.0 or later, and the id and reuse rules in [Outer-loop agents](outer-loop-agents.md#supplying-your-own-call-id).
 
 ## Validation feedback
 
@@ -125,7 +125,7 @@ Squishling.configure do |config|
 end
 ```
 
-Other observers that respond to [`invalid_output`](observers.md#invalid-output) are told of rejections whatever this says.
+Other outer-loop agents that respond to [`invalid_output`](outer-loop-agents.md#invalid-output) are told of rejections whatever this says.
 
 ## Apprentice feedback
 

@@ -33,7 +33,7 @@ stays small, the debt you haven't taken on is cheaper than the code.
 |---|---|---|
 | [Coolhand Labs](#coolhand-labs) | Picking up your squishling calls automatically and measuring their cost and accuracy | The `coolhand` gem and an initializer |
 | [Custom: the `squawk` hook](#custom-the-squawk-hook) | Logging or metrics in your own stack, with no new dependency | A lambda and one config line |
-| [Your own observer](#your-own-observer) | Wrapping each request in your tracing or metrics tool, knowing which method, level, and sample it was | An object with `around(call)` |
+| [Your own outer-loop agent](#your-own-outer-loop-agent) | Wrapping each request in your tracing or metrics tool, knowing which method, level, and sample it was | An object with `around(call)` |
 | [OpenTelemetry](#opentelemetry) | Sending traces to Datadog, Langfuse, Arize, Braintrust, LangSmith, or any OTel backend | RubyLLM's tracer and an exporter |
 
 ### Coolhand Labs
@@ -84,14 +84,14 @@ Under a [harness](harnesses.md), including a [custom one](harnesses.md#custom-ha
 request reaches the hook too. `metadata[:role]` (`nil`, `:sample`, or `:judge`) and `metadata[:sample]` (`"a"`, `"b"`, ...)
 split the spend by what each request was for.
 
-### Your own observer
+### Your own outer-loop agent
 
-An [observer](observers.md) wraps each provider request and gets the request's token usage back from `yield`, so it
+An [outer-loop agent](outer-loop-agents.md) wraps each provider request and gets the request's token usage back from `yield`, so it
 can meter spend knowing which method, escalation level, sample, or judge made the request. Any object that responds to
 `around(call)` is one:
 
 ```ruby
-class SpendObserver
+class SpendAgent
   def around(call)
     usage = yield # input_tokens (not counting cached ones), output_tokens, cache_read_tokens, cache_write_tokens
                   # (each nil if unreported), and model; never the content
@@ -101,10 +101,10 @@ class SpendObserver
   end
 end
 
-Squishling.configure { |config| config.observer = SpendObserver.new }
+Squishling.configure { |config| config.outer_loop_agent = SpendAgent.new }
 ```
 
-An observer sees usage, never the model's output or your inputs. See [Observers](observers.md) for the `call` fields
+An outer-loop agent sees usage, never the model's output or your inputs. See [Outer-loop agents](outer-loop-agents.md) for the `call` fields
 and the rules.
 
 ### OpenTelemetry
@@ -126,7 +126,7 @@ RubyLLM::OpenTelemetry.enable       # starts tracing RubyLLM requests
 ```
 
 Spans don't say which squishling made the request. To attribute them, wrap the call in `RubyLLM.workflow("Name")`, or
-use an [observer](observers.md) that adds the label to the current span. RubyLLM's `config.instrumenter` also reports
+use an [outer-loop agent](outer-loop-agents.md) that adds the label to the current span. RubyLLM's `config.instrumenter` also reports
 a `usage.ruby_llm` event per request, with tokens and cost, if you would rather meter than trace.
 
 ## Privacy
@@ -143,7 +143,7 @@ route out of your process, and they see both sides:
   send them. That is the sanctioned route for model output; see
   [Observing every attempt](failures.md#observing-every-attempt-squawk). The examples above log only metadata.
 - **OpenTelemetry** with RubyLLM's tracer records usage and request settings, not message text.
-- **An observer** sees timing, token usage, and the call's metadata (method, model, level), never the model's output or
+- **An outer-loop agent** sees timing, token usage, and the call's metadata (method, model, level), never the model's output or
   your inputs.
 
 Check what your tool stores before pointing it at inputs that contain personal data.

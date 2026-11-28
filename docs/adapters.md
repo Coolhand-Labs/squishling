@@ -94,7 +94,7 @@ Each value takes anything `config.adapter` does and is built when assigned. A st
   vendor. Set `forward_rejected: false` on a step that shouldn't see it.
 - **A judge's adapter sees the full input**, like any judge's provider (see [the judge](harnesses.md#the-judge)).
   `type: :judgment` judges need an adapter with judgments; the check is on the judge's own adapter.
-- **Observers and tests** are told the name: `Observer::Call#adapter`, `Adapter::Request#adapter` (handed to your
+- **Outer-loop agents and tests** are told the name: `OuterLoopAgent::Call#adapter`, `Adapter::Request#adapter` (handed to your
   adapter, `nil` for the default), and `Testing::Request#adapter`.
 
 ## `:ruby_llm`
@@ -251,7 +251,7 @@ Squishling.register_adapter(:acme, AcmeAdapter)
 `Squishling::Adapter::Response.new(content:, model:, tokens:, finish_reason:)`. `content` is the model's output as a
 String, or a Hash if you parsed it; `nil` or empty counts as invalid output and is retried. `model` is the id the
 provider reports. `tokens` is a Hash (`:input_tokens`, which leaves out the tokens read from or written to the prompt cache, `:output_tokens`, `:cache_read_tokens`, `:cache_write_tokens`, and anything else you have); `{}` when
-unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [observer](observers.md)'s `Usage`, and the
+unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [outer-loop agent](outer-loop-agents.md)'s `Usage`, and the
 [token budget](failures.md#capping-a-calls-cost-token-budgets), which counts `:input_tokens`, `:cache_write_tokens` and
 `:output_tokens`, and `:cache_read_tokens` only with `budget_counts_cache_reads` (a response with none never exhausts a
 budget).
