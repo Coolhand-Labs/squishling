@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.8.0] - 2026-11-28
 
 Files and PDFs as plain inputs, a sanitizer over everything sent, a way to declare which Ruby errors the LLM recovers,
-apprentice mode to measure a model against your Ruby, field-level validation rules, and caller-supplied call ids. Read
-**Changed** before upgrading: an argument that isn't plain data is now refused rather than serialized, a `Pathname`
-argument now reads the file, the `:ruby_llm` adapter needs ruby_llm 2.2, and the default prompt-cache point moves to the
-end of the system prompt.
+apprentice mode to measure a model against your Ruby, field-level validation rules, rejected-response feedback in
+Coolhand, and caller-supplied call ids. Read **Changed** before upgrading: an argument that isn't plain data is now
+refused rather than serialized, a `Pathname` argument now reads the file, the `:ruby_llm` adapter needs ruby_llm 2.2, the
+default prompt-cache point moves to the end of the system prompt, and the Coolhand observer now sends feedback for
+rejected responses.
 
 ### Added
 
@@ -80,9 +81,23 @@ end of the system prompt.
   reads `request.cache` reads `request.cache[:scope]` (the OpenAI-compatible adapter and the separate Apple FM and
   Claude Code adapters ignore `cache`, as before). See
   [Prompt caching](docs/configuration.md#prompt-caching). (#140)
+- Observers may define `invalid_output(rejection)`: it is told of every response that fails the output check (a parse
+  error, the schema, a field `validate:` rule, or `squish_validate`) with an `Observer::Rejection` (`label`, `call_id`,
+  `request_id`, `role`, `sample`, `attempt`, `attempts`, `model`, `errors`, `apprentice`): the failure messages, never
+  the response, before the call retries, escalates, or raises. `Squishling::Testing` forwards it. See
+  [Observers](docs/observers.md). (#141)
+- The Coolhand observer uses it to send one `dislike` feedback per failure message on the request that produced the
+  rejected response, so Coolhand shows what the model got wrong. It is sent from a short-lived background thread, so the
+  call doesn't wait on it, and it needs a coolhand gem that tags logs with client ids (0.12+; from 0.13 the feedback
+  also waits for its log). `config.coolhand_rejection_feedback = false` turns it off. See
+  [Coolhand Labs](docs/coolhand.md). (#141)
 
 ### Changed
 
+- **Behavior change:** with the Coolhand observer active, a rejected response now sends `dislike` feedback to Coolhand
+  (on by default; set `config.coolhand_rejection_feedback = false` to opt out). The messages can quote key names the
+  model chose, or any value your own `squish_validate` or `validate:` messages interpolate, so keep those messages to
+  the field and the constraint, never the value; an explanation is cut to 1,000 characters. (#141)
 - **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
   (`Configuration::DEFAULT_CACHE` is `{ scope: :system }`). With the RubyLLM adapter on Anthropic Claude, each call used
   to write "system prompt + this call's data", which a later call with different data never read; now it writes the
