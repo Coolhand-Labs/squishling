@@ -162,8 +162,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   kind, deduped by content), and a file no adapter sends, or over `max_files`/`max_file_bytes`, is refused. Every
   refusal is one `InputRejectedError` listing each problem by path (only an identifier-shaped Symbol Hash
   key, a name the developer chose, is quoted; every String key is masked as `[key]`, and sanitizers are never offered
-  keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed by `squish_fallback`, and it
-  never carries values, bytes, file names, or URLs
+  keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed
+  by `squish_fallback`, and it never carries values, bytes, file names, or URLs
   (a sanitizer's own `reject.call` text is the developer's). A sanitizer's exceptions propagate, so nothing is sent.
   The Ruby path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
