@@ -12,7 +12,8 @@ module Squishling
 
     # A Hash key that began as a Symbol. Hash keys are Strings once normalized (JSON keys are), so this String marks the
     # ones the developer named in code, which an error's path may quote (see .join). It is equal to the String of the
-    # same text, so a Hash behaves as it would with a plain String key.
+    # same text, so a Hash behaves as it would with a plain String key. (A sanitizer sees these keys as this String
+    # subclass; what is sent is plain JSON.)
     class ChosenKey < String; end
 
     module_function
