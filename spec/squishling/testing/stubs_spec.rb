@@ -30,6 +30,31 @@ RSpec.describe Squishling::Testing::Stubs do
       expect(klass.new.call(text: "y")).to equal(result)
     end
 
+    it "stubs a result that is a bare value, false and nil included, for a boolean or nullable schema" do
+      boolean = Class.new do
+        include Squishling
+
+        purpose "Is it urgent?"
+        output_schema({ "type" => "boolean" })
+        def self.to_s = "Urgent"
+      end
+      nullable = Class.new do
+        include Squishling
+
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        def self.to_s = "Noter"
+      end
+
+      stub_squishling_result(boolean, false)
+      stub_squishling_result(nullable, nil)
+
+      expect(boolean.call).to be(false)
+      expect(nullable.call).to be_nil
+      expect { stub_squishling_result(boolean, true, extra: 1) }
+        .to raise_error(ArgumentError, /one value, or a Hash and keywords/)
+    end
+
     it "stands in for a Ruby-path result with squished: false" do
       stub_squishling_result(klass, { regex: "x", score: 1 }, squished: false)
 

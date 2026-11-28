@@ -170,6 +170,19 @@ rejected responses, and observers are renamed to outer-loop agents.
   as its `to_h` with symbol keys in `#raw`), and the judge is sent them. `Squishling::Testing.stub_error(...,
   :disagreement)` accepts them too. (#135, thanks @yorzi)
 
+- `squishsum`/`judged_squishsum` with a boolean or nullable output schema no longer raise `NoMethodError` when a sample
+  returns `false` or `nil`: a valid falsy result was mistaken for one still to be asked. In the same family,
+  `result(false)` and `result(nil)` now build a result (they built `{}`, which failed validation), and
+  `Testing.stub_result` takes a bare value, so a boolean or nullable result can be stubbed. On an object schema,
+  `result(nil)` and `result(false)` now say "value at root is not an object" where they said "missing required
+  properties", and `result(nil, name: "x")` raises. (#131)
+- A method's `sanitize:` is no longer dropped when a subclass, or the same class, declares the method again with
+  `squish`: the declarations' sanitizers add up, parent first. (#131)
+- An apprentice run whose LLM result is `nil` (a nullable schema) now reports its request id and model, so the Coolhand
+  feedback is sent for it too; two agreeing `false`/`nil`/`true` samples name the first sample's request as the
+  accepted one; and, with the `:thread` apprentice runner, the last run's Coolhand feedback is sent when the process
+  exits. (#131)
+
 ### Internal
 
 - Development dependencies: `ruby_llm` 2.2.3, `coolhand` 0.13, RuboCop 1.92.3, and WebMock 3.36.0; `ruby/setup-ruby` 1.343.0 in CI;

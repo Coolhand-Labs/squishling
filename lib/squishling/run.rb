@@ -294,7 +294,9 @@ module Squishling
     # Remembers a result of the method's own output (a judge's verdict isn't one), so a harness can only return
     # what a primitive produced.
     def produce(result, prompt, response)
-      @produced[result] = @client.origin_of(response) unless prompt.role == :judge
+      # The first request to produce a value keeps it: false, nil and true are one object, so two agreeing samples of
+      # them would otherwise name the later one's request, though the harness returns the first.
+      @produced[result] ||= @client.origin_of(response) unless prompt.role == :judge
       result
     end
 

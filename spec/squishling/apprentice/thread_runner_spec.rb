@@ -179,10 +179,10 @@ RSpec.describe Squishling::Apprentice::ThreadRunner do
         klass.call                                              # still running when the process exits
       RUBY
       lib = File.expand_path("../../../lib", __dir__)
-      _out, status = Open3.capture2e(RbConfig.ruby, "-I", lib, "-e", script, sent)
+      out, status = Open3.capture2e(RbConfig.ruby, "-I", lib, "-e", script, sent)
 
-      expect(status.success?).to be(true)
-      expect(File.readlines(sent).size).to eq(2)
+      expect(status.success?).to be(true), out
+      expect(File.exist?(sent) ? File.readlines(sent).size : 0).to eq(2), out
     end
   end
 end

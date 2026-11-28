@@ -112,7 +112,7 @@ module Squishling
       end
 
       def deliver(llm:, match:, error:, invoker:, llm_seconds:)
-        origin = llm.nil? ? nil : invoker&.origin(llm)
+        origin = invoker&.origin(llm) # nil too when the LLM's own result is nil (a nullable schema): it has an origin
         # The invoker has no id until its Run starts; a failure before that still reports the one resolved above.
         call_id = invoker&.call_id || @call_id
         log(match, error)

@@ -265,6 +265,17 @@ RSpec.describe Squishling::CallId do
       end
     end
 
+    it "names the first sample's request when two samples agree on a value that is one object (false, nil, true)" do
+      klass.output_schema({ "type" => "boolean" })
+      klass.squishling(harness: :squishsum)
+      stub_llm_chats(["false"], ["false"])
+
+      Squishling.with_call_id("ticket-123") do |call|
+        expect(klass.call).to be(false)
+        expect(call.accepted_request_id).to eq("ticket-123.1")
+      end
+    end
+
     it "names the request of the sample the judge picked" do
       klass.squishling(harness: :judged_squishsum)
       stub_llm_chats([high], [{ "priority" => "low" }], [{ "verdict" => "b", "reason" => "calmer" }])

@@ -118,7 +118,9 @@ Declare only the keywords you use. Evaluated against the instance, so it can cal
 - **Failing closed.** A sanitizer that raises stops the call with its own exception, and nothing is sent.
 - **Levels compose.** `config.sanitizer = hook` (or a list), `squish_sanitize` on a class (a subclass adds to its
   parent's), and `squish :method, sanitize: hook` all run, in that order, each over what the one before returned. None
-  can switch another off, `false` is refused, and `squish!` has no way around them.
+  can switch another off, `false` is refused, and `squish!` has no way around them. A method's `sanitize:` adds to the
+  ones declared for it before, in the same class or a parent (a subclass's `squish :m` doesn't replace its parent's),
+  parent first; a sanitizer declared at both levels runs twice.
 
 ### What it covers
 

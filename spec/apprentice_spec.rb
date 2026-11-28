@@ -55,6 +55,28 @@ RSpec.describe "Squishling apprentice mode" do
       expect(metadata[:llm_seconds]).to be_a(Float)
     end
 
+    it "reports the request id when the LLM's result is nil (a nullable schema)" do
+      nullable = Class.new do
+        include Squishling
+
+        hook = nil
+        squishling model: "test-model", apprentice_mode: { report: ->(**report) { hook&.call(report) } }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        define_singleton_method(:capture) { |callable| hook = callable }
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      nullable.capture(->(report) { reports << report })
+      stub_llm("null")
+
+      expect(nullable.call).to eq("ruby")
+
+      metadata = sole(reports)[:metadata]
+      expect(sole(reports)).to include(llm: nil, match: false)
+      expect(metadata[:request_id]).to eq("#{metadata[:call_id]}.1")
+    end
+
     it "reports a mismatch, and still returns the Ruby result" do
       stub_llm(low)
 
