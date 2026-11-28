@@ -30,9 +30,9 @@ produced it. Set `forward_rejected: false` on a step to leave both out. `Invalid
 `error_details` (the same messages, each tagged with where it came from; see below), `raw`
 (the last response), `attempts`, `models` (the model tried on each attempt), and `finish_reason` (why the provider
 stopped on the last one). For a [`DisagreementError`](harnesses.md#when-the-harness-fails), `raw` holds both
-candidates, `attempts` and `finish_reason` are `nil`, and `models` has one entry per role (sample a, sample b, then
-the judge). With a `logger` configured, every
-escalation is logged as a warning.
+candidates as plain data (`to_h` for typed results, the bare values for a non-object schema), `attempts` and
+`finish_reason` are `nil`, and `models` has one entry per role (sample a, sample b, then the judge). With a `logger`
+configured, every escalation is logged as a warning.
 
 ### A cutoff or a wrong answer
 

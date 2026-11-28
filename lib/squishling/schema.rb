@@ -38,9 +38,10 @@ module Squishling
         plain(first) == plain(second)
       end
 
-      # A result as plain JSON data: a typed result by its to_h, a bare JSON value as itself.
+      # A result as plain JSON data: a typed result by its to_h, a bare JSON value as itself, then round-tripped
+      # through JSON (string keys). DisagreementError#raw unwraps the same way but skips the round trip.
       def plain(value)
-        jsonify(value.is_a?(Result::Instance) ? value.to_h : value)
+        jsonify(Result.deep_to_h(value))
       end
     end
 
