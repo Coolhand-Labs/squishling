@@ -493,6 +493,12 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         }
     end
 
+    it "sends plain String keys, whatever the key was marked as while its path was built" do
+      body, = Squishling::Payload.build({ arguments: { chart: { mrn: "1", "jane_doe" => "2" } } }, "x")
+
+      expect(body.dig("arguments", "chart").keys.map(&:class).uniq).to eq([String])
+    end
+
     it "masks a String key in the serializer's path too, and quotes a Struct member" do
       record = Struct.new(:chart).new({ "jane_doe" => Squishling::Document.new(data: "abc", media_type: "image/tiff") })
 

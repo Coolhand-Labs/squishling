@@ -126,7 +126,7 @@ process as input. The squawk report's `input`, a judge, and escalation all build
   identifier in a value, where a sanitizer can reach it. The same rule keeps keys out of error messages: an
   `InputRejectedError` path quotes a Symbol key and masks every String key as `[key]`, since a String key may be data
   and error trackers collect messages. (A Symbol key can't be told from a name you chose, so it is quoted: don't build
-  Symbols from data either.)
+  Symbols from data either, as `JSON.parse(symbolize_names: true)`, `symbolize_keys`, or `OpenStruct.new(hash)` would.)
 - What the model returns: a rejected output is forwarded to the next escalation step as the model wrote it.
 
 A sanitizer is a place to enforce a policy, not a compliance program: whether a provider may receive health data at all
