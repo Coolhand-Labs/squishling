@@ -330,7 +330,9 @@ RSpec.describe Squishling::Observers::Coolhand do
     def settled
       before = Thread.list
       yield
-      (Thread.list - before).each { |thread| thread.join(2) }
+      threads = Thread.list - before
+      # A thread that didn't finish in time is a timeout here, not a mismatch of what was sent.
+      expect(threads.map { |thread| thread.join(2) }).to all(be)
       Array.new(feedback.size) { feedback.pop }
     end
 

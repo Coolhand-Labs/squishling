@@ -72,10 +72,10 @@ call's final files are counted once more. Filter your own Array first to send on
 
 `config.max_files` (20) and `config.max_file_bytes` (20 MB, per file) bound a call, explicit `Squishling::Image`s and
 `Squishling::Document`s included; set either to `nil` to lift it. A file's size is checked before it is read when it is
-known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the limit, so an
-oversized file is refused without being loaded whole. A file always goes inline with the request: the RubyLLM adapter
-turns off RubyLLM's automatic upload of large files to a provider's Files API. Text isn't capped by these: bound it in a sanitizer, or with a
-[token budget](failures.md#capping-a-calls-cost-token-budgets).
+known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the
+limit, so an oversized file is refused without being loaded whole. A file always goes inline with the request: the
+RubyLLM adapter turns off RubyLLM's automatic upload of large files to a provider's Files API. Text isn't capped by
+these: bound it in a sanitizer, or with a [token budget](failures.md#capping-a-calls-cost-token-budgets).
 
 ## Sanitizing inputs
 
