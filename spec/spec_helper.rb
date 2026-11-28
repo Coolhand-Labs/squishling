@@ -196,6 +196,9 @@ RSpec.configure do |config|
   config.disable_monkey_patching!
   config.order = :random
   config.after do
+    # The Coolhand observer's feedback worker is process-wide: let what an example queued finish while that example's
+    # stubs (Coolhand, the logger) are still in place, so a late job can't send to, or log into, the next example's.
+    Squishling::Observers::Coolhand.drain(timeout: 5)
     Squishling.reset_config!
     Squishling.reset_harnesses!
   end

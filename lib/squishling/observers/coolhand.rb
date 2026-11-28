@@ -60,9 +60,10 @@ module Squishling
       end
 
       # Waits until the feedback queued so far has been sent, for up to timeout seconds (nil: as long as it takes).
-      # Returns whether it has. For tests and a graceful shutdown.
+      # Returns whether it has (true when none was ever queued). For tests and a graceful shutdown.
       def self.drain(timeout: nil)
-        feedback_runner.drain(timeout:)
+        runner = FEEDBACK_LOCK.synchronize { @feedback_runner }
+        runner.nil? || runner.drain(timeout:)
       end
 
       def self.load_library
