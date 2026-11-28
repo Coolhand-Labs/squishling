@@ -24,7 +24,7 @@ module Squishling
       def initialize(size: 2, max_queue: 100, name: "apprentice")
         @size = positive!(size, :size)
         @max_queue = positive!(max_queue, :max_queue)
-        @name = name
+        @name = name_of(name)
         @lock = Mutex.new
         @finished = ConditionVariable.new
         @pid = nil
@@ -68,6 +68,12 @@ module Squishling
           @finished.wait(@lock, remaining)
         end
         true
+      end
+
+      def name_of(name)
+        return name if name.is_a?(String) && !name.strip.empty?
+
+        raise ConfigurationError, "Apprentice::ThreadRunner name: must be a non-empty String, got #{name.inspect}"
       end
 
       def positive!(value, name)

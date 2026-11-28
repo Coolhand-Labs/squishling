@@ -121,7 +121,7 @@ and then the call returns. To keep the LLM's latency out of the call, give it a 
 ```ruby
 Squishling.configure do |config|
   config.apprentice_runner = :thread                         # the built-in pool
-  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)
+  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)  # name: labels its logs
   config.apprentice_runner = ->(job) { MY_POOL.post(&job) }  # your own: call job, eventually
   config.apprentice_runner = :inline                         # the default
 end

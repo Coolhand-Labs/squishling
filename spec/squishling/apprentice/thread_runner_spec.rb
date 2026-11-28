@@ -23,6 +23,13 @@ RSpec.describe Squishling::Apprentice::ThreadRunner do
     expect(runner.pending).to eq(0)
   end
 
+  it "refuses a name that isn't a non-empty String, at construction" do
+    [nil, "", "  ", :coolhand].each do |name|
+      expect { described_class.new(name:) }
+        .to raise_error(Squishling::ConfigurationError, /name: must be a non-empty String/)
+    end
+  end
+
   it "names its runs in its log lines, and its threads, after name:" do
     runner = described_class.new(size: 1, max_queue: 1, name: "Coolhand feedback")
     blocked = gate

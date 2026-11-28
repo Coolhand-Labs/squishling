@@ -396,7 +396,7 @@ RSpec.describe Squishling::Observers::Coolhand do
     it "sends nothing when coolhand_rejection_feedback is false" do
       Squishling.configure { |c| c.coolhand_rejection_feedback = false }
       stub_llm(wrong, good)
-      expect(Thread).not_to receive(:new)
+      expect(described_class).not_to receive(:feedback_runner)
 
       klass.call(text: "x")
     end
@@ -406,7 +406,7 @@ RSpec.describe Squishling::Observers::Coolhand do
       coolhand.define_singleton_method(:feedback_service) { feedback_service { |hash| sent << hash } }
       stub_const("Coolhand", coolhand)
       stub_llm(wrong, good)
-      expect(Thread).not_to receive(:new)
+      expect(described_class).not_to receive(:feedback_runner)
 
       klass.call(text: "x")
     end
@@ -415,7 +415,7 @@ RSpec.describe Squishling::Observers::Coolhand do
       rejection = Squishling::Observer::Rejection.new(label: "TicketTriage#call", call_id: nil, request_id: nil,
         role: nil, sample: nil, attempt: 1, attempts: 1, model: nil, apprentice: false,
         errors: [Squishling::InvalidOutputError::Detail.new("bad", :schema)])
-      expect(Thread).not_to receive(:new)
+      expect(described_class).not_to receive(:feedback_runner)
 
       described_class.new.invalid_output(rejection)
     end
