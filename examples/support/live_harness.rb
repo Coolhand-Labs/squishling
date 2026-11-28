@@ -37,6 +37,7 @@ module LiveHarness
       config.default_params = params
     end
     @rejected_params = rejected_params
+    @ruby_llm = adapter == :ruby_llm
 
     puts "Squishling live examples: #{provider} / #{options[:model]} / params #{params.inspect}\n\n"
     count_failures = -> { scenarios.count { |scenario| !run_scenario(scenario) } }
@@ -78,6 +79,9 @@ module LiveHarness
   end
 
   def rejected_params = @rejected_params
+
+  # Whether the run goes through the RubyLLM adapter, the one that acts on cache: (and refuses a cache_control param).
+  def ruby_llm? = @ruby_llm
 
   def check(condition, message)
     raise message unless condition
@@ -425,6 +429,28 @@ module LiveHarness
         check(result.total_cents == 8000, "total_cents was #{result.total_cents.inspect}")
         "#{result.invoice_number}, #{result.total_cents} cents"
       end
+    }),
+    Scenario.new("cache: :system (the default) and cache: true (the whole request) both answer", lambda {
+      declared = [[:default, nil], %i[system system], [:request, true]]
+      declared.each do |name, cache|
+        klass = Class.new(Echo)
+        klass.squishling(cache:) unless cache.nil?
+        result = klass.call
+        check(result.squished?, "#{name}: expected an LLM result, got #{result.to_h.inspect}")
+      end
+      "answered with the default, :system and true"
+    }),
+    Scenario.new("a cache_control param is refused by the RubyLLM adapter before any request", lambda {
+      next "not applicable: this adapter has no cache: and passes params on" unless LiveHarness.ruby_llm?
+
+      klass = Class.new(Echo) { squishling params: { cache_control: { type: "ephemeral" } } }
+      begin
+        klass.call
+      rescue Squishling::ConfigurationError => e
+        check(e.message.include?("cache_control can't be set through params"), "unexpected message: #{e.message}")
+        next "refused, pointing to cache:"
+      end
+      raise "expected ConfigurationError for cache_control"
     }),
     Scenario.new("params the model rejects raise ConfigurationError, not the fallback", lambda {
       klass = Class.new(Echo) { squishling params: LiveHarness.rejected_params }
