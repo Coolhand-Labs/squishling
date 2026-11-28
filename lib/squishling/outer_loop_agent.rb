@@ -134,17 +134,14 @@ module Squishling
       agent.apprentice(review) if agent.respond_to?(:apprentice)
     end
 
-    # A callable that hands a report to the resolved outer-loop agent's report(output:, metadata:, error:), or nil when
-    # the agent doesn't define report: the one way output reaches an outer-loop agent, and only by its own choice. A
-    # Run sends it the same reports, under the same squawk_on: gate, as the squawk hook (and none when squawk is false
-    # for the method). It is called on the thread that makes the report, and the agent's exceptions are its own and
-    # propagate. It is called with the keywords report declares (all of them when it takes **).
+    # The resolved outer-loop agent's report(output:, metadata:, error:) as a callable, or nil when the agent doesn't
+    # define report: the one way output reaches an outer-loop agent, and only by its own choice. A Run sends it the
+    # same reports, under the same squawk_on: gate, as the squawk hook (and none when squawk is false for the method),
+    # calling it like the hook, with the keywords it declares (all of them when it takes **). It is called on the
+    # thread that makes the report, and the agent's exceptions are its own and propagate.
     def reporter
       agent = resolve(Squishling.config.outer_loop_agent)
-      return unless agent.respond_to?(:report)
-
-      report = agent.method(:report)
-      ->(**payload) { KeywordHook.call(report, **payload) }
+      agent.method(:report) if agent.respond_to?(:report)
     end
 
     # Tells the resolved outer-loop agent about a response that failed the output check (see Rejection), when it takes

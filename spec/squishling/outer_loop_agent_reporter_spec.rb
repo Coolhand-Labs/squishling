@@ -108,17 +108,24 @@ RSpec.describe Squishling::OuterLoopAgent, ".reporter" do
       expect(reports.map { |r| r[:error].class }).to eq([Squishling::InvalidOutputError])
     end
 
-    it "is sent nothing for squawk: false on the method" do
-      klass.squishling(squawk: false)
-      stub_llm(ok)
+    it "is sent nothing for squawk: false on the method, though the class's other methods still report" do
+      klass.class_eval do
+        squish(:quiet, squawk: false) { string :label }
+        squish(:loud) { string :label }
+        def quiet(text:) = raise(NotImplementedError)
+        def loud(text:) = raise(NotImplementedError)
+      end
+      stub_llm(ok, ok)
 
-      klass.call(text: "x")
-
+      klass.new.quiet(text: "x")
       expect(reports).to be_empty
+
+      klass.new.loud(text: "x")
+      expect(reports.size).to eq(1)
     end
 
     it "is sent nothing for squawk: false on the class" do
-      klass.class_eval { @squishling_squawk = false }
+      klass.squishling(squawk: false)
       stub_llm(ok)
 
       klass.call(text: "x")
@@ -176,6 +183,16 @@ RSpec.describe Squishling::OuterLoopAgent, ".reporter" do
       stub_llm(ok)
 
       expect { klass.call(text: "x") }.to raise_error(boom, "report broke")
+    end
+
+    it "is narrowed by a list, and sent a squish! call's reports" do
+      klass.squishling(squawk_on: %i[rejections final])
+      klass.define_method(:call) { |text:| squish! if text }
+      stub_llm(bad, ok)
+
+      klass.call(text: "x")
+
+      expect(reports.map { |r| r[:error].class }).to eq([Squishling::InvalidOutputError])
     end
 
     it "takes only the keywords it declares" do
@@ -240,6 +257,12 @@ RSpec.describe Squishling::OuterLoopAgent, ".reporter" do
     end
   end
 
+  describe "the Coolhand agent" do
+    it "defines no report, so no output reaches it" do
+      expect(Squishling::OuterLoopAgents::Coolhand.new).not_to respond_to(:report)
+    end
+  end
+
   describe "configuring" do
     it "rejects a report that takes positional arguments, at setup" do
       agent = reporting_agent { |output, metadata, error| [output, metadata, error] }
@@ -269,6 +292,25 @@ RSpec.describe Squishling::OuterLoopAgent, ".reporter" do
 
       expect(capture.calls.size).to eq(1)
       expect(reports.size).to eq(1)
+    end
+
+    it "slices a narrow report's keywords once Testing is installed" do
+      errors = []
+      install(reporting_agent { |error: nil| errors << error })
+      fake_squishling { |llm| llm.step(:any).reply(bad, ok) }
+
+      klass.call(text: "x")
+
+      expect(errors.map(&:class)).to eq([Squishling::InvalidOutputError, NilClass])
+    end
+
+    it "sends no report, and builds none, when the app agent has no report" do
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| block.call }
+      install(agent)
+      fake_squishling { |llm| llm.step(:any).reply(ok) }
+
+      expect(Squishling::OuterLoopAgent.reporter).to be_nil
     end
 
     it "still sends the app agent's reports once Testing is installed, and none when it has no report" do

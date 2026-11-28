@@ -251,6 +251,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   already receives the logged response, but these messages are a second copy of what it can quote). An optional `report(output:, metadata:, error:)` (checked at assignment to take keywords only, like
   the squawk hook) gets the very reports `squawk` gets (`Run::Reports`, one path, same metadata, same
   `squawk_on:` gate, the stopped call's final report once, on the thread that makes the report), after the squawk hook.
+  Its `metadata` carries the sanitized `input` exactly as squawk's does (`around`'s `Call` still has no input).
   It is a destination for squawk's reports, not a second mechanism: `squawk: false` at any level (method, class,
   `config.squawk`) silences it too, so no output reaches an agent for a call that opted out, and an agent without
   `report` (the Coolhand one among them) is never sent output however squawk is set. It is called whether or not a

@@ -25,8 +25,9 @@ outer-loop agent are visible to the HTTP call. What `around` returns is ignored.
 raises `ConfigurationError`.
 
 An outer-loop agent *observes* the loop; it does not steer it. It sees the request's metadata, its token usage, and (if it
-asks for them) the failure messages of rejected responses. It never sees the method's inputs or its context, and it sees
-the model's output only if it defines a [`report`](#reports-and-output-report) method on purpose. What it returns is
+asks for them) the failure messages of rejected responses. Through `around` it never sees the method's inputs, its context,
+or the model's output; it sees the model's output (and the sanitized `input`, as `squawk` does) only if it defines a
+[`report`](#reports-and-output-report) method on purpose. What it returns is
 ignored, and it can't change the request, the retries, or the result.
 
 > **Renamed from "observer".** Before this rename it was `config.observer`, `Squishling::Observer`,
@@ -233,7 +234,10 @@ own rules:
   per-method off switch for output leaving the process, so a class that handles sensitive data can still opt out, and
   an agent can't route around it.
 - Nothing else is needed: `report` is called whether or not a `squawk` hook is also set. With both, the `squawk` hook
-  runs first.
+  runs first, and an exception it raises propagates before `report` is called for that attempt.
+
+A method named `report` on an outer-loop agent is taken as this hook, so an agent that already had an unrelated
+`report` needs it renamed (one with positional arguments raises `ConfigurationError` when assigned).
 
 `squawk` itself is unchanged and stays the way to send output somewhere for one class or method, with a hook of its
 own. Use `squawk` for a per-class sink (this class's rejections to an error tracker), and `report` when the tool that
