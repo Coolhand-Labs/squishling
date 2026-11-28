@@ -483,7 +483,7 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       301 => Squishling::ConfigurationError,
       413 => Squishling::LLMError,
       408 => Squishling::LLMError,
-      429 => Squishling::LLMError,
+      429 => Squishling::RateLimitError,
       500 => Squishling::LLMError,
       503 => Squishling::LLMError,
       529 => Squishling::LLMError
@@ -675,9 +675,9 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       expect { adapter.complete(adapter_request) }.to raise_error(Squishling::ConfigurationError)
     end
 
-    it "falls back to backoff for a Retry-After that isn't a number of seconds" do
+    it "falls back to backoff for a Retry-After that isn't seconds or an HTTP date" do
       stub_post.to_return(reply({ error: { message: "slow down" } }, status: 429,
-        headers: { "Retry-After" => "Thu, 1 Jan 2026 00:00:00 GMT" }), reply)
+        headers: { "Retry-After" => "soon" }), reply)
       retrying = described_class.new(api_key: "sk-test", max_retries: 1)
       delays = []
       allow(retrying).to receive(:sleep) { |seconds| delays << seconds }
@@ -686,6 +686,39 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
 
       expect(delays.size).to eq(1)
       expect(delays.first).to be_between(0.5, 0.75)
+    end
+
+    it "honors a Retry-After that is an HTTP date, as the seconds until it" do
+      stub_post.to_return(reply({}, status: 429, headers: { "Retry-After" => (Time.now + 9).httpdate }), reply)
+      retrying = described_class.new(api_key: "sk-test", max_retries: 1)
+      delays = []
+      allow(retrying).to receive(:sleep) { |seconds| delays << seconds }
+
+      retrying.complete(adapter_request)
+
+      expect(delays.first).to be_between(7, 9)
+    end
+
+    it "raises a RateLimitError carrying the last Retry-After once its retries are used up" do
+      stub_post.to_return(reply({}, status: 429, headers: { "Retry-After" => "1" }),
+        reply({ error: { message: "echoed secret" } }, status: 429, headers: { "Retry-After" => "42" }))
+      retrying = described_class.new(api_key: "sk-test", max_retries: 1)
+      allow(retrying).to receive(:sleep)
+
+      expect { retrying.complete(adapter_request) }.to raise_error(Squishling::RateLimitError, /HTTP 429/) do |e|
+        expect(e.retry_after).to eq(42)
+        expect(e.message).not_to include("echoed")
+      end
+      expect(WebMock).to have_requested(:post, url).times(2)
+    end
+
+    it "caps the Retry-After it reports, and leaves it nil when there is none" do
+      stub_post.to_return(reply({}, status: 429, headers: { "Retry-After" => "999999" }), reply({}, status: 429))
+
+      expect { adapter.complete(adapter_request) }
+        .to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to eq(Squishling::Adapter::RetryAfter::MAX) }
+      expect { adapter.complete(adapter_request) }
+        .to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to be_nil }
     end
 
     it "never puts the API key in an error" do

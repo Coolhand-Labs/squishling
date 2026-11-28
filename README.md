@@ -213,7 +213,7 @@ sees it right where the value goes, and the purpose stays short and about the go
   spending without limit (see [Capping a call's cost](docs/failures.md#capping-a-calls-cost-token-budgets)).
 - **Output contracts**: beyond the strict schema, conditional rules (`given`) and Ruby checks (`squish_validate`)
   reject bad output and trigger the next attempt.
-- **Defined failure behavior**: provider errors become `Squishling::LLMError`, and `squish_fallback` lets you decide
+- **Defined failure behavior**: provider errors become `Squishling::LLMError` (a rate limit is a `RateLimitError` carrying `retry_after`), and `squish_fallback` lets you decide
   what to return when every attempt fails.
 - **Observability**: the opt-in [`squawk`](docs/failures.md#observing-every-attempt-squawk) hook sends each attempt's
   raw output (or only the rejected and retried ones), and the end of a call that a token budget or a disagreement

@@ -180,7 +180,7 @@ and the judge's included. When it is spent before the next round of retries or b
 `BudgetExhaustedError` (also an `InvalidOutputError`, and also sent to the fallback) instead of a `DisagreementError`.
 
 Other failures are unchanged. A sample or judge that never produces valid output raises `InvalidOutputError`, a
-failed request on the last attempt raises `LLMError`, and setup mistakes (including a provider 400 on either
+failed request on the last attempt raises `LLMError` (a rate limit raises `RateLimitError` at once, since the same model would hit it again), and setup mistakes (including a provider 400 on either
 sample) raise `ConfigurationError`, which is never sent to the fallback.
 
 ## Custom harnesses

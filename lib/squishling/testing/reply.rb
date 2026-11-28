@@ -14,8 +14,11 @@ module Squishling
       end
     end
 
-    # A scripted provider failure, named by what went wrong (see Failures).
-    Failure = Data.define(:intent)
+    # A scripted provider failure, named by what went wrong (see Failures). retry_after is for :rate_limit: the seconds
+    # its RateLimitError carries.
+    Failure = Data.define(:intent, :retry_after) do
+      def initialize(intent:, retry_after: nil) = super
+    end
 
     # The answer to the "winner" question of a System One judgment.
     Answer = Struct.new(:choice, :probabilities)
@@ -28,12 +31,13 @@ module Squishling
     end
 
     # The provider failures a script can name by intent rather than by the error class of any one SDK. Each becomes
-    # the Squishling error an adapter raises for it: LLMError for what is worth another attempt, ConfigurationError
-    # for what is not. Messages carry the failure and its status, like the real adapters' do.
+    # the Squishling error an adapter raises for it: LLMError (RateLimitError for a rate limit) for what is worth
+    # another attempt, ConfigurationError for what is not. Messages carry the failure and its status, like the real
+    # adapters' do.
     module Failures
       # intent => [error class, what happened, HTTP status or nil]
       INTENTS = {
-        rate_limit: [LLMError, "rate limited", 429],
+        rate_limit: [RateLimitError, "rate limited", 429],
         server_error: [LLMError, "server error", 500],
         overloaded: [LLMError, "provider overloaded", 529],
         timeout: [LLMError, "request timed out", nil],
@@ -45,15 +49,21 @@ module Squishling
 
       module_function
 
-      def check!(intent)
-        return intent if INTENTS.key?(intent)
+      def check!(intent, retry_after: nil)
+        unless INTENTS.key?(intent)
+          raise ArgumentError, "unknown failure #{intent.inspect} (one of #{INTENTS.keys.map(&:inspect).join(', ')})"
+        end
+        if retry_after && intent != :rate_limit
+          raise ArgumentError, "retry_after: only goes with the :rate_limit failure"
+        end
 
-        raise ArgumentError, "unknown failure #{intent.inspect} (one of #{INTENTS.keys.map(&:inspect).join(', ')})"
+        intent
       end
 
-      def build(intent, label)
+      def build(intent, label, retry_after: nil)
         klass, text, status = INTENTS.fetch(intent)
-        klass.new("#{label}: #{text}#{" (HTTP #{status})" if status}")
+        message = "#{label}: #{text}#{" (HTTP #{status})" if status}"
+        klass == RateLimitError ? klass.new(message, retry_after:) : klass.new(message)
       end
     end
   end

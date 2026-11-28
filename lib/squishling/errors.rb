@@ -160,8 +160,27 @@ module Squishling
     end
   end
 
-  # The LLM call itself failed (rate limit, server error, timeout, connection) after the
-  # adapter's own HTTP retries. #cause is the adapter's: a sanitized stand-in (Adapter::ProviderFailure) for a provider
-  # exception that carries a response body, or the transport error itself when it carries none.
+  # The LLM call itself failed (server error, timeout, connection; a rate limit is the RateLimitError subclass) after
+  # the adapter's own HTTP retries. #cause is the adapter's: a sanitized stand-in (Adapter::ProviderFailure) for a
+  # provider exception that carries a response body, or the transport error itself when it carries none.
   class LLMError < Error; end
+
+  # The provider rate limited the request (HTTP 429) after the adapter's own HTTP retries. An LLMError, so a
+  # rescue of that (or squish_fallback) still catches it, but one that doesn't spend the rest of its step's attempts:
+  # another request to the same model would land in the same quota window, so the escalation moves on to its next
+  # step instead, and the error is raised when there is none. retry_after is the provider's own wait in seconds (a
+  # Numeric, capped at an hour) when it sent a Retry-After header, otherwise nil, so a background job can requeue
+  # with it.
+  class RateLimitError < LLMError
+    attr_reader :retry_after
+
+    def initialize(message = nil, retry_after: nil)
+      unless retry_after.nil? || (retry_after.is_a?(Numeric) && !retry_after.negative?)
+        raise ArgumentError, "retry_after must be nil or a non-negative number of seconds, got #{retry_after.inspect}"
+      end
+
+      @retry_after = retry_after
+      super(message)
+    end
+  end
 end

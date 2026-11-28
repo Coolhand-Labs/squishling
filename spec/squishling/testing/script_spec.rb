@@ -174,7 +174,7 @@ RSpec.describe Squishling::Testing::Script do
       fake_squishling do |llm|
         llm.sample("a").reply(high)
         llm.sample("b").reply(low)
-        llm.judge.fail_judgment(:rate_limit).judgment(:a)
+        llm.judge.fail_judgment(:server_error).judgment(:a)
       end
 
       expect(klass.call(text: "x").priority).to eq("high")

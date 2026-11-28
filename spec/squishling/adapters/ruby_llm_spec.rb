@@ -471,6 +471,42 @@ RSpec.describe Squishling::Adapters::RubyLLM do
       expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError, /RateLimitError, HTTP 429/)
     end
 
+    it "raises a RateLimitError for a 429, carrying the response's Retry-After header in seconds" do
+      headers = { "retry-after" => "17", "x-request-id" => "req-1" }
+      response = Struct.new(:status, :headers, :body).new(429, headers, "echoed secret")
+      error = RubyLLM::RateLimitError.new("slow down", response:)
+      stub_chat(error)
+
+      expect { adapter.complete(adapter_request) }
+        .to raise_error(Squishling::RateLimitError, /RateLimitError, HTTP 429/) do |e|
+          expect(e.retry_after).to eq(17)
+          expect(e.message).not_to include("slow down", "echoed secret", "req-1")
+          expect(e.cause.message).to eq("RubyLLM::RateLimitError, HTTP 429")
+        end
+    end
+
+    it "reads Retry-After in any capitalization, as an HTTP date, and from a Faraday error's Hash response" do
+      soon = (Time.now + 90).httpdate
+      [{ "Retry-After" => "3" }, { retry_after: "ignored", "RETRY-AFTER" => soon }].zip([3, 90]).each do |headers, wait|
+        stub_chat(Faraday::TooManyRequestsError.new("slow down", { status: 429, headers: }))
+
+        expect { adapter.complete(adapter_request) }
+          .to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to be_between(wait - 2, wait) }
+      end
+    end
+
+    it "leaves retry_after nil without a usable Retry-After, and still raises a RateLimitError with no response" do
+      [{}, { "retry-after" => "soon" }].each do |headers|
+        stub_chat(RubyLLM::RateLimitError.new("x", response: Struct.new(:status, :headers).new(429, headers)))
+
+        expect { adapter.complete(adapter_request) }
+          .to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to be_nil }
+      end
+      stub_chat(RubyLLM::RateLimitError.new("x"))
+
+      expect { adapter.complete(adapter_request) }.to raise_error(Squishling::RateLimitError, /\AKlass#call: RubyLLM::RateLimitError\z/)
+    end
+
     it "reports the HTTP status of a Faraday error, whose response is a Hash" do
       stub_chat(Faraday::ServerError.new("upstream said no", { status: 503 }))
 

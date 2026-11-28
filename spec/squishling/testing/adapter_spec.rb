@@ -80,7 +80,7 @@ RSpec.describe Squishling::Testing::Adapter do
 
   describe "provider failures by intent" do
     {
-      rate_limit: [Squishling::LLMError, /rate limited \(HTTP 429\)/],
+      rate_limit: [Squishling::RateLimitError, /rate limited \(HTTP 429\)/],
       server_error: [Squishling::LLMError, /server error \(HTTP 500\)/],
       timeout: [Squishling::LLMError, /timed out/],
       overloaded: [Squishling::LLMError, /overloaded/],
@@ -97,11 +97,19 @@ RSpec.describe Squishling::Testing::Adapter do
     end
 
     it "moves on to the next attempt after an LLMError, in a fresh conversation" do
-      fake = fake_squishling { |llm| llm.step(:any).fail(:rate_limit).reply(answer) }
+      fake = fake_squishling { |llm| llm.step(:any).fail(:server_error).reply(answer) }
 
       expect(klass.call(text: "x").score).to eq(3)
       expect(fake.requests.map(&:conversation)).to eq([0, 1])
       expect(fake.requests.map(&:model)).to eq(%w[flash flash])
+    end
+
+    it "carries retry_after on a scripted rate limit, and refuses it on any other failure" do
+      fake_squishling { |llm| llm.step(:any).fail(:rate_limit, retry_after: 12) }
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to eq(12) }
+      expect { fake_squishling { |llm| llm.step(:any).fail(:timeout, retry_after: 1) } }
+        .to raise_error(ArgumentError, /retry_after/)
     end
 
     it "rejects an unknown intent" do

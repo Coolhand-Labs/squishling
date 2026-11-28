@@ -183,6 +183,7 @@ RSpec/DescribeClass:
     - 'spec/escalation_spec.rb'
     - 'spec/budget_spec.rb'
     - 'spec/rotation_spec.rb'
+    - 'spec/rate_limit_spec.rb'
     - 'spec/squawk_spec.rb'
     - 'spec/squawk_stop_spec.rb'
     - 'spec/contracts_spec.rb'

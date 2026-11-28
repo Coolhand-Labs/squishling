@@ -180,7 +180,7 @@ RSpec.describe Squishling::Adapter do
           400 => Squishling::RequestRejectedError, 401 => Squishling::ConfigurationError,
           402 => Squishling::ConfigurationError, 403 => Squishling::ConfigurationError,
           404 => Squishling::ConfigurationError, 301 => Squishling::ConfigurationError,
-          408 => Squishling::LLMError, 413 => Squishling::LLMError, 429 => Squishling::LLMError,
+          408 => Squishling::LLMError, 413 => Squishling::LLMError, 429 => Squishling::RateLimitError,
           500 => Squishling::LLMError, 422 => Squishling::RequestRejectedError
         )
         expect(failure(base, 500).message).to eq("K#m: Acme, HTTP 500")

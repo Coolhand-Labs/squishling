@@ -101,7 +101,12 @@ Each value takes anything `config.adapter` does and is built when assigned. A st
 
 Everything works as it did before adapters: configure provider API keys with `RubyLLM.configure`, name models, and
 use `provider:` for models missing from RubyLLM's registry. See [Configuration](configuration.md). Transport-level
-retries are RubyLLM's (`RubyLLM.config.max_retries`, `request_timeout`).
+retries are RubyLLM's, so they are global, not per adapter or per step: `RubyLLM.config.max_retries` (default 3),
+`retry_interval` (0.1 seconds), `retry_backoff_factor` (2), `retry_interval_randomness` (0.5), `retry_max_interval`
+(30 seconds), and `request_timeout`. RubyLLM waits out a short `Retry-After` itself, but its default backoff retries a
+rate limit three times inside about a second, so raise `retry_interval` (or lower `max_retries`) if a per-minute quota
+is what you hit. When the provider asks for more than `retry_max_interval`, RubyLLM stops retrying at once and the
+`RateLimitError` below carries that wait as `retry_after`.
 
 | Option | Default | Description |
 |---|---|---|
@@ -114,7 +119,8 @@ decides: on a 400 its middleware picks a class from the provider's message text,
 `RubyLLM::ContextLengthExceededError`, an `LLMError`, since RubyLLM is where each provider's wording for an overlong
 prompt is known. RubyLLM picks that class from the message on a 400, with wording broader than the OpenAI-compatible
 adapter's, so a bad parameter whose message happens to match is retried as an overflow rather than rejected. Each of
-these errors carries a sanitized `cause` (see `keep_cause` above).
+these errors carries a sanitized `cause` (see `keep_cause` above). A 429 is a `Squishling::RateLimitError`, whose
+`retry_after` is the response's `Retry-After` header in seconds (nil when it has none).
 
 This is the only built-in adapter that supports `type: :judgment` judges ([System One decision models](harnesses.md#the-judge)).
 
@@ -142,7 +148,7 @@ end
 | `open_timeout` / `read_timeout` | `10` / `120` | Seconds. `read_timeout` restarts at every read, so it alone doesn't bound a request. |
 | `total_timeout` | `open_timeout + 2 * read_timeout` | Seconds one attempt (each retry gets its own) may take from connecting to the last byte of the response. Past it the call fails with an `LLMError` that isn't retried by the adapter. |
 | `max_response_bytes` | `8388608` (8 MiB) | The most a response body may hold, an error body included, checked against `Content-Length` and the bytes actually read. Over it, a successful response fails with an `LLMError` that isn't retried by the adapter; a failure status drops the body and is classified by its status. Raise it only if you expect very large completions. |
-| `max_retries` | `2` | Timeouts, connection and protocol failures, HTTP 408, 429, and 5xx are retried this many times with exponential backoff (honoring `Retry-After`, up to 30 seconds) before they surface as an `LLMError`. A timed-out request may still have been processed by the server, so a retry can be billed twice; set `max_retries: 0` if that matters more than resilience. |
+| `max_retries` | `2` | Timeouts, connection and protocol failures, HTTP 408, 429, and 5xx are retried this many times with exponential backoff (honoring `Retry-After`, up to 30 seconds) before they surface as an `LLMError` (a `RateLimitError` for a 429). A timed-out request may still have been processed by the server, so a retry can be billed twice; set `max_retries: 0` if that matters more than resilience. |
 | `max_tokens_param` | `:max_completion_tokens` | The body key for `max_output_tokens`. Use `:max_tokens` for servers that don't know the newer name. |
 | `media_types` | the four image types, plus `application/pdf` for `api.openai.com` | The [file types](inputs.md) the server takes, some of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`. A call with a file of another type is refused before any request; an empty list or an unknown type raises `ConfigurationError`. |
 | `structured_output` | `:json_schema` | `:json_schema` asks for strict structured output. For servers without it use `:json_object`, or `:none`: the schema then goes into the system prompt in words. Squishling validates every answer itself either way. |
@@ -162,8 +168,10 @@ keep credentials out of plain instance variables the same way, or define `encode
 the request body as given. Squishling's own keys (`model`, `messages`, `response_format`, `n`, `stream`) always win.
 `provider:` has no meaning here and is ignored.
 
-**Failures.** The HTTP status decides (see [the status mapping](#the-error-contract)): 408, 413, 429, 5xx, timeouts, and
-connection errors raise `LLMError` once the adapter's own retries are used up; 401, 402, 403, 404, and a redirect raise
+**Failures.** The HTTP status decides (see [the status mapping](#the-error-contract)): 408, 413, 5xx, timeouts, and
+connection errors raise `LLMError` once the adapter's own retries are used up, and a 429 raises `RateLimitError` (an
+`LLMError`) whose `retry_after` is the last response's `Retry-After` header in seconds (a number of seconds or an HTTP
+date; capped at an hour; nil when absent or unreadable); 401, 402, 403, 404, and a redirect raise
 `ConfigurationError`; any other 4xx (400, 409, 422, …) raises `RequestRejectedError`, never retried or escalated. The
 one exception is a 400 that reports an overlong context, which is an `LLMError` too, since it depends on the input (a
 bigger model may take it). This adapter recognizes one when the error's `code` or `type` is `context_length_exceeded`, or,
@@ -271,14 +279,16 @@ how it says a prompt is too long:
 |---|---|---|
 | `Squishling::ConfigurationError` | Bad credentials, billing, an unknown model or endpoint: anything a retry can't fix | Raised at once. Never retried, escalated, or sent to `squish_fallback`. |
 | `Squishling::RequestRejectedError` (a `ConfigurationError`) | The provider refused the request itself: a 400 or another 4xx for a bad param or schema | Same as `ConfigurationError`, so a setup mistake can't be hidden by a fallback on every call. |
-| `Squishling::LLMError` | Rate limit, 5xx, timeout, connection failure, an overlong context: anything worth another go | Moves to the next attempt; raised from the last one (and goes to `squish_fallback`). |
+| `Squishling::LLMError` | 5xx, timeout, connection failure, an overlong context: anything worth another go | Moves to the next attempt; raised from the last one (and goes to `squish_fallback`). |
+| `Squishling::RateLimitError` (an `LLMError`, with `retry_after:`) | A rate limit (HTTP 429), with the provider's `Retry-After` in seconds when it sent one | Skips the rest of its step's attempts, since the same model would hit the same quota window, and moves to the next step; raised when there is none (and goes to `squish_fallback`). |
 
 **Squishling manages** everything that follows from the class: retries, escalation, the fallback, the token budget, and
 `squawk`. It never looks at a provider's status, code, or message; it sees only the error class your adapter raised.
 
-For an HTTP provider, `http_failure(request, status:, body:, via:)` does the sorting, so every adapter treats a status
-the same way: 408, 413, 429, 5xx, no status at all (a timeout), and a success status (a reply that was unusable) are
-`LLMError`s; 401, 402, 403, 404, and a redirect are `ConfigurationError`s;
+For an HTTP provider, `http_failure(request, status:, body:, via:, retry_after: nil)` does the sorting (pass the
+`Retry-After` header's value as `retry_after:`; a 429 carries it, parsed into seconds), so every adapter treats a status
+the same way: 429 is a `RateLimitError`; 408, 413, 5xx, no status at all (a timeout), and a success status (a reply
+that was unusable) are `LLMError`s; 401, 402, 403, 404, and a redirect are `ConfigurationError`s;
 every other 4xx is a `RequestRejectedError`. `via` ("Acme, HTTP 400") is the only text repeated, plus the status and
 code tokens of a rejection. Between those, one case depends on the provider: a rejected request whose input was too
 long for the model should be an `LLMError`, since a bigger model may take it. `http_failure` asks the

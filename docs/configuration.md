@@ -184,7 +184,7 @@ model-generated and is sent to the next step's provider, even when it is a diffe
 characters. If you don't want a step to see it (say, because the next step is a different provider), set
 `forward_rejected: false` on that step and it starts from the original input only. Configuration errors (bad
 credentials, an unknown model, a request the provider rejects) never move to the next attempt. A retry that returns
-exactly the reply the step was just told was invalid skips the step's remaining attempts and moves to the next step. See [Failure handling](failures.md).
+exactly the reply the step was just told was invalid skips the step's remaining attempts and moves to the next step, and so does a rate limit (a `RateLimitError`, HTTP 429), since the same model would hit it again. See [Failure handling](failures.md).
 
 ## Providers and newly released models
 

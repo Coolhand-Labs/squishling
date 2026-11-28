@@ -110,7 +110,7 @@ module Squishling
 
       def resolve(item, label)
         case item
-        when Failure then Failures.build(item.intent, label)
+        when Failure then Failures.build(item.intent, label, retry_after: item.retry_after)
         when Exception, Judgment then item
         when Class then item <= Exception ? item.new : response(item)
         when Reply then Squishling::Adapter::Response.new(content: item.content, model: item.model, tokens: item.usage)

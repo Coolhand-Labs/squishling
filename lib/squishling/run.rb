@@ -144,7 +144,8 @@ module Squishling
       Judge.new(definition: @definition, receiver: @receiver, client: @client, judge:, instructions:, path: steps,
         purpose: @purpose, payload: @payload, files: @prompt.files, escalate: method(:escalate_with),
         log_failure: method(:log_failure),
-        guard: method(:owner!), budget_check: method(:check_budget!), harness_type: @harness.type)
+        guard: method(:owner!), budget_check: method(:check_budget!), harness_type: @harness.type,
+        next_attempt: method(:next_attempt))
     end
 
     # Whether two outputs agree: compare (a Proc, evaluated against the receiver with the two results and the
@@ -198,7 +199,6 @@ module Squishling
         check_budget!(attempts: models.size, models:, rejected:)
         step = path[attempt - 1]
         models << step.model
-        last = attempt == path.size
         reask = !chat.nil? && step == path[attempt - 2]
         if reask
           message = retry_message(rejected.last)
@@ -210,13 +210,15 @@ module Squishling
         begin
           response = @client.ask(chat, message, step, attempt:, attempts: path.size, role: prompt.role, reask:)
         rescue LLMError => e
-          squawk(prompt, path, attempt, nil, e, reask:)
-          raise if last
+          # A rate limit is no use retrying on the same model, so it moves on to the next step (see #next_attempt).
+          following = next_attempt(path, attempt, e.is_a?(RateLimitError))
+          squawk(prompt, path, attempt, nil, e, reask:, final: following.nil?)
+          raise unless following
 
           # A failed request starts the next attempt in a fresh chat, as a new step does.
           chat = nil
-          log_failure(prompt.role, attempt, path, e.message)
-          attempt += 1
+          log_failure(prompt.role, attempt, path, e.message, following:)
+          attempt = following
           next
         end
 

@@ -5,7 +5,8 @@ module Squishling
     # What a Run does with a reply it rejects, or a sample's request that failed (a sample round checks every sample
     # first, then reports them): the attempt that follows, the error it raises, the reason it logs, and the token budget
     # that can end the call before another request. A model that sends back the reply it was just told was invalid, in
-    # the same chat, would do it again, so a repeated reply gives up on the rest of its step's attempts.
+    # the same chat, would do it again, so a repeated reply gives up on the rest of its step's attempts, and so does a
+    # rate limit, which the same model would hit again.
     module Rejections
       private
 
@@ -18,7 +19,8 @@ module Squishling
         if failure
           sample.chat = nil
           sample.retry_reason = failure.message
-          return Check.new(sample, nil, failure, false, last)
+          # A rate limit ends a sample at once: a sample is one model, and the same model would hit it again.
+          return Check.new(sample, nil, failure, false, last || failure.is_a?(RateLimitError))
         end
 
         result, errors = @output_check.call(response.content, @prompt)
@@ -63,9 +65,10 @@ module Squishling
         end
       end
 
-      # The number of the attempt after attempt in path, or nil when none is left.
-      def next_attempt(path, attempt, repeated)
-        return (attempt + 1 if attempt < path.size) unless repeated
+      # The number of the attempt after attempt in path, or nil when none is left. skip_step: leave the rest of the
+      # step's attempts out (a repeated reply, or a rate limit), so the next one is on another step.
+      def next_attempt(path, attempt, skip_step)
+        return (attempt + 1 if attempt < path.size) unless skip_step
 
         skipped = path.drop(attempt).index { |step| step != path[attempt - 1] }
         attempt + skipped + 1 if skipped
