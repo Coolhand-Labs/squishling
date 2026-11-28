@@ -83,6 +83,11 @@ module Squishling
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
 
+    # Whether the Coolhand observer sends a disliking feedback for each message of every rejected response (see
+    # Observers::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
+    # It changes nothing for other observers, which are told of rejections whatever it says.
+    attr_reader :coolhand_rejection_feedback
+
     # Squishling::Testing only: a callable told every apprentice report (with the report hook's keywords), after the
     # report hook, whichever hook the class declares (see Testing.with_apprentice).
     attr_accessor :apprentice_listener
@@ -132,6 +137,7 @@ module Squishling
       @apprentice_report = nil
       @apprentice_runner = :inline
       @apprentice_enabled = true
+      @coolhand_rejection_feedback = true
       @apprentice_listener = nil
     end
 
@@ -258,6 +264,11 @@ module Squishling
     # true or false.
     def apprentice_enabled=(enabled)
       @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
+    end
+
+    # true or false.
+    def coolhand_rejection_feedback=(enabled)
+      @coolhand_rejection_feedback = boolean!(:coolhand_rejection_feedback, enabled)
     end
 
     def default_harness=(harness)

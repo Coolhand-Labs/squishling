@@ -9,13 +9,17 @@ module Squishling
     # isn't in the key: it's on the log, and the place is the stable identity.
     # With coolhand 0.12.0+ (Coolhand.with_context(client_unique_id:)), each log also carries the
     # request's id (Observer::Call#request_id), and an apprentice's review (see Apprentice) is sent as feedback on the
-    # request that produced the LLM's result: the Ruby result as the revised output when they differ.
+    # request that produced the LLM's result: the Ruby result as the revised output when they differ. Each message of a
+    # rejected response (see #invalid_output) is sent as disliking feedback on its request too.
     # Used automatically when the coolhand gem is loaded and configured (see Observer.resolve). See docs/coolhand.md.
     class Coolhand
       REPORTER = "squishling"
 
       # Coolhand rejects keys longer than this.
       MAX_KEY_LENGTH = 255
+
+      # A feedback's explanation is cut to this, since a validate: message can interpolate a long value.
+      MAX_EXPLANATION_LENGTH = 1_000
 
       # Whether Coolhand is loaded, new enough to declare workloads, and set up to send logs.
       def self.available?
@@ -92,7 +96,58 @@ module Squishling
         ::Coolhand.feedback_service.create_feedback(feedback)
       end
 
+      # Sends each message of a rejected response (see Observer::Rejection) as a disliking feedback on the request that
+      # produced it, with the message as its explanation. The messages are the ones that went back to the model: the
+      # parse, schema, field validate: and squish_validate failures (the cap's "and N more" notice is skipped).
+      # Nothing is sent without a request id, with a coolhand gem that can't tag logs with client ids, or when
+      # config.coolhand_rejection_feedback is false.
+      # The feedback goes from a short-lived thread, in order: each one is an HTTP request, which the call shouldn't
+      # wait on (newer coolhand gems also hold feedback until its log has been delivered, up to a timeout; with 0.12
+      # it can arrive before the log it names, as the apprentice's does).
+      # The thread's own failures (finding the service included) are logged, never raised, since the call it belongs
+      # to is still running. A process that exits right after the call can lose feedback still waiting to be sent.
+      # The messages can quote text the model chose (see Observer::Rejection), which Coolhand already holds in the
+      # logged response.
+      def invalid_output(rejection)
+        return if rejection.request_id.nil? || !Squishling.config.coolhand_rejection_feedback
+        return unless self.class.client_ids? && ::Coolhand.respond_to?(:feedback_service)
+
+        feedbacks = rejection.errors.reject { |detail| detail.source == :squishling }.map do |detail|
+          rejection_feedback(rejection, detail)
+        end
+        return if feedbacks.empty?
+
+        send_in_background(feedbacks)
+      end
+
       private
+
+      def rejection_feedback(rejection, detail)
+        explanation = "#{rejection.label}#{role_note(rejection)} output rejected (#{detail.source}): #{detail.message}"
+        explanation = "#{explanation[0, MAX_EXPLANATION_LENGTH - 1]}…" if explanation.length > MAX_EXPLANATION_LENGTH
+        {
+          client_unique_id: rejection.request_id,
+          sentiment: "dislike",
+          explanation:,
+          creator_unique_id: REPORTER
+        }
+      end
+
+      # " judge" or " sample a" for a reply to a request that isn't one of the method's own escalation attempts.
+      def role_note(rejection)
+        return if rejection.role.nil?
+
+        " #{[rejection.role, rejection.sample].compact.join(' ')}"
+      end
+
+      def send_in_background(feedbacks)
+        Thread.new do
+          service = ::Coolhand.feedback_service
+          feedbacks.each { |feedback| service.create_feedback(feedback) }
+        rescue StandardError => e
+          Squishling.config.logger&.warn("[Squishling] Coolhand feedback was not sent (#{e.class})")
+        end
+      end
 
       # The squished method, marked "(rescue)" when squish! handed it to the LLM. Not the purpose text, which can be
       # a proc that differs per call.

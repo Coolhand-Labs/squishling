@@ -249,6 +249,21 @@ RSpec.describe Squishling::Testing::Adapter do
     end
   end
 
+  describe "an app observer that takes rejected output" do
+    it "is still told of rejections once Testing is installed" do
+      told = []
+      observer = Object.new
+      observer.define_singleton_method(:around) { |_call, &block| block.call }
+      observer.define_singleton_method(:invalid_output) { |rejection| told << rejection }
+      Squishling.configure { |c| c.observer = observer }
+      fake_squishling { |llm| llm.step(:any).reply({ "label" => "ok", "score" => 9 }, answer) }
+
+      klass.call(text: "x")
+
+      expect(told.map(&:attempt)).to eq([1])
+    end
+  end
+
   describe "working without the observer" do
     it "still records the requests, inferring what it can" do
       adapter = described_class.new

@@ -90,6 +90,40 @@ was retried or escalated. Feedback belongs on the accepted one: read it from the
 
 It needs coolhand 0.12.0 or later, and the id and reuse rules in [Observers](observers.md#supplying-your-own-call-id).
 
+## Validation feedback
+
+Every response that fails the output check (not valid JSON, off the schema, or rejected by a field
+[`validate:` rule](schemas.md) or `squish_validate`) also becomes feedback in Coolhand, on the request that produced it:
+one `sentiment: "dislike"` per failure message, with the message as the explanation:
+
+```
+TicketTriage#call output rejected (validator): priority: must not be low
+```
+
+The `(source)` is `parse`, `schema` or `validator`, and an explanation is cut at 1,000 characters. A reply to a
+squishsum sample or a judge says so (`TicketTriage#call sample a output rejected ...`). A response that fails
+three checks gets three feedbacks; every retry or escalation attempt that is rejected gets its own. A failed request
+(an `LLMError`) has no response, so it gets none.
+
+It needs what [apprentice feedback](#apprentice-feedback) needs (coolhand 0.12.0 or later, and a server that matches
+feedback by `client_unique_id`), and it is sent from a short-lived thread, in order: each one is an HTTP request, which
+the call shouldn't wait on (newer coolhand gems also hold feedback until its request's log has been delivered, up to a
+timeout). A failure to send is
+logged as a warning, never raised.
+
+Feedback still waiting to be sent when the process exits is lost, so a short-lived script should wait a moment
+before it exits. The messages are what went back to the model, so they can quote a key
+name the model chose, or whatever your own `validate:` and `squish_validate` messages interpolate. Coolhand already
+holds the full response in its log of the request, but if you don't want the messages there, turn it off:
+
+```ruby
+Squishling.configure do |config|
+  config.coolhand_rejection_feedback = false # default true
+end
+```
+
+Other observers that respond to [`invalid_output`](observers.md#invalid-output) are told of rejections whatever this says.
+
 ## Apprentice feedback
 
 With [apprentice mode](apprentice.md), every shadow run also becomes feedback in Coolhand on the request whose output was

@@ -31,6 +31,11 @@ module Squishling
       def apprentice(review)
         @previous.apprentice(review) if @previous.respond_to?(:apprentice)
       end
+
+      # So does a rejected reply (see Squishling::Observer.rejected).
+      def invalid_output(rejection)
+        @previous.invalid_output(rejection) if @previous.respond_to?(:invalid_output)
+      end
     end
   end
 end

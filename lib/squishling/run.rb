@@ -55,9 +55,7 @@ module Squishling
     def origin(value) = @produced[value]
 
     # The squished method, as "Class#method".
-    def label
-      @definition.label
-    end
+    def label = @definition.label
 
     # The escalation's steps grouped into stages: runs of identical consecutive steps, the attempts of one model.
     def stages
@@ -226,6 +224,7 @@ module Squishling
         following = next_attempt(path, attempt, repeated)
         error = invalid_output(response, errors, models.size, models.dup, prompt.role == :judge ? "Judge" : "LLM")
         squawk(prompt, path, attempt, response, error, reask:, repeated:, final: following.nil?)
+        report_rejection(response, error, path, attempt, role: prompt.role)
         raise error unless following
 
         rejected = [response.content, error.errors]
@@ -284,6 +283,7 @@ module Squishling
       invalid = invalid_output(response, errors, attempt, stage.first(attempt).map(&:model))
       squawk(@prompt, stage, attempt, response, invalid, sample:, reask: sample.reask, repeated:,
         final: last || repeated)
+      report_rejection(response, invalid, stage, attempt, role: :sample, sample: sample.name)
       raise invalid if last || repeated
 
       sample.rejected = [response.content, invalid.errors]
