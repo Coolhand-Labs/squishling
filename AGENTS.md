@@ -66,14 +66,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   unknown name is a `ConfigurationError` when a call starts, before its first request. Every adapter keeps this
   contract on its own; a `ConfigurationError` from any of them still ends the call.
 - **Classifying a provider failure is the adapter's job; what happens next is Squishling's.** The line is fixed:
-  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: 5xx,
-    timeout, connection, a prompt too long for the model; its `RateLimitError` subclass for a rate limit), `ConfigurationError` (credentials, billing, model or
-    endpoint), or `RequestRejectedError` (the provider refused the request). Only it knows its provider's status codes,
-    error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure` is the shared status mapping
-    (429 → `RateLimitError`, an `LLMError` carrying `retry_after` from the `Retry-After` header the adapter passes in,
-    parsed to seconds and capped by `Adapter::RetryAfter`; 408/413/5xx, no status, or a success status → `LLMError`;
-    401/402/403/404/3xx → `ConfigurationError`; every other 4xx → `RequestRejectedError`), and
-    `Adapter::Base#context_length?` is the hook where an adapter decides a rejection is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
+  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: 5xx, timeout,
+    connection, a prompt too long for the model; its `RateLimitError` subclass for a rate limit), `ConfigurationError`
+    (credentials, billing, model or endpoint), or `RequestRejectedError` (the provider refused the request). Only it
+    knows its provider's status codes, error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure`
+    is the shared status mapping (429 → `RateLimitError`, an `LLMError` carrying `retry_after` from the `Retry-After`
+    header the adapter passes in as `retry_after:`, parsed to seconds and capped by the internal `Adapter::RetryAfter`;
+    408/413/5xx, no status, or a success status → `LLMError`; 401/402/403/404/3xx → `ConfigurationError`; every other
+    4xx → `RequestRejectedError`), and `Adapter::Base#context_length?` is the hook where an adapter decides a rejection
+    is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
     An adapter may match a provider's documented wording for an overflow (the OpenAI-compatible one does, narrowly; a
     match is never repeated), but
     where it can't tell it raises the general error, which errs toward `RequestRejectedError`: that is never
@@ -298,8 +299,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter`,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
-`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
-helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
+`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure` (with its `retry_after:`)/`context_length?`
+classification helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
 (with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
 adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)
 and `Squishling::Document` (`data`, `media_type`, `data_uri`, `filename`, `bytesize`, and `Document::MEDIA_TYPES`) with the

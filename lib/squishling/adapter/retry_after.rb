@@ -16,12 +16,12 @@ module Squishling
 
       # value is the header's String (or a number); returns seconds as an Integer or Float, or nil. now is injectable.
       def parse(value, now: Time.now)
-        seconds = seconds_of(value.is_a?(Numeric) ? value : value.to_s.strip, now)
-        [seconds, MAX].min if seconds&.finite? && !seconds.negative?
+        seconds = seconds_of(value.is_a?(Numeric) ? value : value.to_s.scrub("?").strip, now)
+        [seconds, MAX].min unless seconds.nil? || seconds.to_f.nan? || seconds.negative?
       end
 
       def seconds_of(value, now)
-        return value if value.is_a?(Numeric)
+        return (value if value.real?) if value.is_a?(Numeric)
         return value.include?(".") ? value.to_f : value.to_i if value.match?(SECONDS)
 
         [(Time.httpdate(value) - now).ceil, 0].max

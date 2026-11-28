@@ -47,12 +47,12 @@ module Squishling
       # is blank (local servers). headers: extra request headers. default_model: used for steps that name no model.
       # max_retries: how often a timeout, connection failure, HTTP 408, 429, or 5xx is retried here (honoring
       # Retry-After) before it surfaces as an LLMError (a RateLimitError for a 429, whose retry_after is that header).
-      # max_tokens_param: the body key for max_output_tokens
-      # (:max_completion_tokens, or :max_tokens for older servers). structured_output: :json_schema, :json_object,
-      # or :none. allow_insecure_http: lets a credential (api_key, or a header such as Authorization or api-key) go
-      # over plain http to a host that isn't loopback; without it that is a ConfigurationError. max_response_bytes:
-      # the most a response (an error body too) may hold, 8 MiB by default. total_timeout: the most seconds one
-      # attempt may take (read_timeout restarts at every read); it defaults to open_timeout + 2 * read_timeout.
+      # max_tokens_param: the body key for max_output_tokens (:max_completion_tokens, or :max_tokens for older
+      # servers). structured_output: :json_schema, :json_object, or :none. allow_insecure_http: lets a credential
+      # (api_key, or a header such as Authorization or api-key) go over plain http to a host that isn't loopback;
+      # without it that is a ConfigurationError. max_response_bytes: the most a response (an error body too) may
+      # hold, 8 MiB by default. total_timeout: the most seconds one attempt may take (read_timeout restarts at every
+      # read); it defaults to open_timeout + 2 * read_timeout.
       # media_types: the types the server takes (the four image types by default, and application/pdf for OpenAI's
       # own endpoint); a call with another is refused before any request.
       # Responses are requested and accepted uncompressed only. Raises ConfigurationError for a bad option.

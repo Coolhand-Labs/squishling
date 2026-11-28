@@ -28,7 +28,7 @@ RSpec.describe "Squishling rate limits" do
 
     it "accepts only a non-negative number of seconds" do
       expect(described_class.new("x", retry_after: 1.5).retry_after).to eq(1.5)
-      ["7", -1].each do |bad|
+      ["7", -1, Float::NAN, Float::INFINITY, Complex(1, 2)].each do |bad|
         expect { described_class.new("x", retry_after: bad) }.to raise_error(ArgumentError, /retry_after/)
       end
     end
@@ -103,6 +103,17 @@ RSpec.describe "Squishling rate limits" do
       expect(calls.map { |call| call[:error] }).to all(be_a(Squishling::RateLimitError))
     end
 
+    it "numbers the attempt it lands on in squawk, past the ones it skipped" do
+      klass.squishling(escalation: [{ model: "flash", attempts: 2 }, "pro"])
+      Squishling.configure { |c| c.squawk = ->(**payload) { calls << payload } }
+      stub_llm(Squishling::LLMError.new("5xx"), rate_limit, answer)
+
+      klass.call(text: "x")
+
+      expect(calls.map { |call| call[:metadata].values_at(:attempt, :attempts, :final, :model) })
+        .to eq([[1, 3, false, "flash"], [2, 3, false, "flash"], [3, 3, true, "pro"]])
+    end
+
     it "reports a rate limit on the only step as the final attempt" do
       klass.squishling(escalation: [{ model: "flash", attempts: 3 }])
       Squishling.configure { |c| c.squawk = ->(**payload) { calls << payload } }
@@ -142,6 +153,30 @@ RSpec.describe "Squishling rate limits" do
       end
 
       expect(klass.call(text: "x").label).to eq("ok")
+    end
+  end
+
+  describe "a chat judge" do
+    let(:klass) do
+      Class.new do
+        include Squishling
+
+        squishling harness: { type: :judged_squishsum, judge: { model: "judge", attempts: 2 } },
+          escalation: %w[flash pro]
+        purpose "Classify."
+        output_schema { string :label }
+      end
+    end
+
+    it "raises the rate limit instead of asking the same judge model again" do
+      fake = fake_squishling do |llm|
+        llm.sample("a").reply({ "label" => "a" })
+        llm.sample("b").reply({ "label" => "b" })
+        llm.judge.fail(:rate_limit, retry_after: 4).reply({ "verdict" => "a", "reason" => "fine" })
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to eq(4) }
+      expect(fake.requests.count { |request| request.role == :judge }).to eq(1)
     end
   end
 

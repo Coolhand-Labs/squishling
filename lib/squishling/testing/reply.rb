@@ -53,8 +53,11 @@ module Squishling
         unless INTENTS.key?(intent)
           raise ArgumentError, "unknown failure #{intent.inspect} (one of #{INTENTS.keys.map(&:inspect).join(', ')})"
         end
-        if retry_after && intent != :rate_limit
-          raise ArgumentError, "retry_after: only goes with the :rate_limit failure"
+
+        unless retry_after.nil?
+          raise ArgumentError, "retry_after: only goes with the :rate_limit failure" unless intent == :rate_limit
+
+          RateLimitError.new(retry_after:) # refuses what isn't a non-negative number, here and not at the request
         end
 
         intent

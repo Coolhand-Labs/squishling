@@ -14,12 +14,14 @@ RSpec.describe Squishling::Adapter::RetryAfter do
     expect(parse("Sat, 28 Nov 2026 11:00:00 GMT")).to eq(0)
   end
 
-  it "caps a long wait" do
-    expect([parse("86400"), parse("Sun, 29 Nov 2026 12:00:00 GMT")]).to eq([described_class::MAX] * 2)
+  it "caps a long wait, including one too large to be a float" do
+    expect([parse("86400"), parse("Sun, 29 Nov 2026 12:00:00 GMT"), parse("1#{'0' * 400}.5"), parse("9" * 400),
+            parse(Float::INFINITY)]).to eq([described_class::MAX] * 5)
   end
 
   it "is nil for anything else" do
-    [nil, "", "  ", "soon", "-5", "1e3", "NaN", -1, Float::INFINITY, "5 seconds", Object.new].each do |bad|
+    unusable = [nil, "", "  ", "soon", "-5", "1e3", "NaN", -1, Float::NAN, Complex(1, 2), "5 seconds", "\xff", "9\xff"]
+    (unusable + [Object.new]).each do |bad|
       expect(parse(bad)).to be_nil, "expected #{bad.inspect} to be unusable"
     end
   end

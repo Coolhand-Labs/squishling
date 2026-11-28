@@ -207,9 +207,9 @@ module Squishling
 
       # Transient HTTP failures are already retried by RubyLLM; anything that still fails is surfaced as an
       # LLMError (a RateLimitError for a 429, with the response's Retry-After as retry_after), which moves on to the
-      # next attempt of the escalation (or propagates from the last one), or as a
-      # ConfigurationError for a setup mistake (see #http_failure for which statuses are which): escalating or a
-      # fallback would otherwise hide it on every call.
+      # next attempt of the escalation (or propagates from the last one), or as a ConfigurationError for a setup
+      # mistake (see #http_failure for which statuses are which): escalating or a fallback would otherwise hide it on
+      # every call.
       # A provider's or transport's own message never goes into ours: a provider can echo request content or part of
       # an API key in it, and ours reach logs and error trackers.
       # Error trackers report the whole cause chain, and RubyLLM's error message and response hold the provider's

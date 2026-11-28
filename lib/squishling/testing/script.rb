@@ -118,8 +118,8 @@ module Squishling
         self
       end
 
-      def fail_judgment(intent)
-        @judgment.fail(intent)
+      def fail_judgment(intent, **)
+        @judgment.fail(intent, **)
         self
       end
 

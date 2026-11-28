@@ -110,6 +110,8 @@ RSpec.describe Squishling::Testing::Adapter do
       expect { klass.call(text: "x") }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to eq(12) }
       expect { fake_squishling { |llm| llm.step(:any).fail(:timeout, retry_after: 1) } }
         .to raise_error(ArgumentError, /retry_after/)
+      expect { fake_squishling { |llm| llm.step(:any).fail(:rate_limit, retry_after: -1) } }
+        .to raise_error(ArgumentError, /retry_after/)
     end
 
     it "rejects an unknown intent" do

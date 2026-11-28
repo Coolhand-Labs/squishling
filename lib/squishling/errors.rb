@@ -175,12 +175,19 @@ module Squishling
     attr_reader :retry_after
 
     def initialize(message = nil, retry_after: nil)
-      unless retry_after.nil? || (retry_after.is_a?(Numeric) && !retry_after.negative?)
+      unless retry_after.nil? || seconds?(retry_after)
         raise ArgumentError, "retry_after must be nil or a non-negative number of seconds, got #{retry_after.inspect}"
       end
 
       @retry_after = retry_after
       super(message)
+    end
+
+    private
+
+    # A finite, non-negative real number (not NaN, infinite, or a Complex).
+    def seconds?(value)
+      value.is_a?(Numeric) && value.real? && value.to_f.finite? && !value.negative?
     end
   end
 end
