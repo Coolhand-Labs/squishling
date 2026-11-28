@@ -7,8 +7,7 @@ module Squishling
   # public API.
   module Payload
     SENDABLE = (Image::MEDIA_TYPES.keys + Document::MEDIA_TYPES.keys).freeze
-    # A Hash key that may appear in an error's path as it is, when it is a Symbol (a name the developer chose) shaped
-    # like an identifier. Every String key is data to Squishling (a name, an MRN, an email) and is masked as [key].
+    # A Hash key shaped like an identifier, which an error's path may quote as it is (see .join for which keys).
     SAFE_KEY = /\A[A-Za-z_][A-Za-z0-9_-]{0,63}\z/
 
     # A Hash key that began as a Symbol. Hash keys are Strings once normalized (JSON keys are), so this String marks the
