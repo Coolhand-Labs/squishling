@@ -426,10 +426,13 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       coolhand_with_ids.define_singleton_method(:feedback_service) { service }
       stub_llm(wrong, good)
 
-      expect(klass.call(text: "x").priority).to eq("high")
+      begin
+        expect(klass.call(text: "x").priority).to eq("high")
 
-      expect(described_class.feedback_runner.pending).to eq(1)
-      gate << :go
+        expect(described_class.feedback_runner.pending).to eq(1)
+      ensure
+        gate << :go # whatever failed above, the worker must not stay blocked on it
+      end
       expect(described_class.drain(timeout: 5)).to be(true)
     end
 

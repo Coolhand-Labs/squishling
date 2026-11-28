@@ -19,7 +19,7 @@ module Squishling
     private_constant :Messages, :Rejections, :Reports
 
     # One of #samples' outputs, between rounds.
-    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask)
+    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask, :done)
 
     SAMPLE_NAMES = ("a".."z").to_a.freeze
     private_constant :Sample, :SAMPLE_NAMES
@@ -116,7 +116,7 @@ module Squishling
 
       samples = stages.zip(SAMPLE_NAMES).map { |sample_stage, name| Sample.new(name, sample_stage) }
       (1..stages.map(&:size).max).each do |attempt|
-        pending = samples.reject(&:result)
+        pending = samples.reject(&:done)
         break if pending.empty?
 
         check_budget!(attempts: attempt - 1, models: samples.first.stage.first(attempt - 1).map(&:model),
@@ -275,6 +275,7 @@ module Squishling
       result, errors = @output_check.call(response.content, @prompt)
       if errors.empty?
         squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
+        sample.done = true # not `result`: a valid result can be false or nil (a boolean or nullable schema)
         return sample.result = produce(result, @prompt, response)
       end
 

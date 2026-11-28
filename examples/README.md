@@ -13,9 +13,15 @@ configures a default escalation (its model, with 2 attempts) and runs the same s
 | optional fields keep null (not mentioned) distinct from [] (none) | `optional` (nullable) fields, typed nullable objects |
 | conditional (given) rules pass strict mode and are enforced locally | `given` conditionals kept out of the provider's strict schema, validated locally |
 | squish_validate rejection escalates to a fresh chat on the next step | `squish_validate`, a two-step `escalation:`, the escalation message |
+| squish! keeps well-formed input in Ruby | `squish!` with no failure: the deterministic path |
+| squish! hands a failed Ruby parse to the LLM with the class source appended | `squish!` from a `rescue`, the error as context, `append_to_purpose` with the class source |
 | squishsum accepts two agreeing samples and squawk reports each attempt | `harness: :squishsum` with a custom `compare:`, two concurrent samples, the `squawk` hook's output, `model`, and `usage` metadata from a real provider |
 | judged_squishsum samples concurrently and a chat judge picks a candidate | `harness:` concurrent samples, `compare:`, a dedicated chat `judge:` |
 | the model reads two images sent with the call, in order | `Squishling::Image` bytes (two solid-colour PNGs built in memory), the `attached_image` placeholders, image content parts through each adapter |
+| the model reads a PNG passed as a Pathname, with no Image wrapper | a file passed as it is, read by its bytes |
+| the model reads a PDF passed as a Tempfile | a PDF sent natively as a `Squishling::Document` through each adapter |
+| cache: :system (the default) and cache: true (the whole request) both answer | the two cache scopes against a real provider |
+| a cache_control param is refused by the RubyLLM adapter before any request | `Cache.check_params!` (not applicable to the OpenAI-compatible adapter, which passes params on) |
 | params the model rejects raise ConfigurationError, not the fallback | 400 handling, `squish_fallback` bypass |
 
 Every scenario runs with generation params the model supports (`config.default_params`). Each script also
@@ -30,7 +36,7 @@ names params its model is known to reject:
 The scripts share `support/live_harness.rb`. `anthropic_example.rb` and `openai_example.rb` go through the RubyLLM
 adapter; `openai_compatible_example.rb` runs the same scenarios through the OpenAI-compatible adapter (plain
 `Net::HTTP`, no RubyLLM), against OpenAI by default or any endpoint via `--base-url` / `OPENAI_BASE_URL`. Each
-script makes about 17 small requests, more if a model needs a retry.
+script makes about 25 small requests, more if a model needs a retry.
 
 The live scenarios use a chat judge only. A `type: :judgment` judge (a System One decision model such as Jev,
 through the RubyLLM adapter's `RubyLLM.judge`) needs that provider's key and is covered by the offline specs in

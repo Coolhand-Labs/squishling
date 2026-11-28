@@ -176,11 +176,13 @@ module Squishling
 
   # Build the typed result for the squished method currently executing, validating it against
   # the output schema. Use this from the deterministic path so both paths return the same type.
-  def squishling_result(attrs = nil, **kwargs)
+  def squishling_result(*args, **kwargs)
     frame = Router.current_frame(self)
     raise Error, "#{self.class}#squishling_result called outside a squished method" unless frame
+    raise ArgumentError, "squishling_result takes one value or keywords, got #{args.size} values" if args.size > 1
 
-    frame.definition.build_result(attrs || kwargs, squished: false)
+    # A value that is false or nil is a result too (a boolean or nullable schema), so test for it being given.
+    frame.definition.build_result(args.empty? ? kwargs : args.first, squished: false)
   end
 
   # Included separately, and only when the class has no `result` of its own, so `result` never shadows an

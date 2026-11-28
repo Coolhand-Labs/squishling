@@ -188,7 +188,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `to_squishling` wins over everything else except a `String`, `Image`, or `Document` (it is checked first in
   `Payload::Normalizer#call`, so it also shapes a `Struct`, `Data`, exception, or container subclass); an object is read as a file only when nothing more explicit
   applies: an `OpenStruct`'s members come first, then the duck-typed file shapes (`Normalizer#other`). An input nested
-  more than 100 levels deep (JSON's own limit) is an `InputRejectedError`, not a stack overflow.
+  about 100 levels deep (JSON's own limit, which the call's own `arguments`/`context` wrapper counts toward) is an
+  `InputRejectedError`, not a stack overflow.
   Model-generated output goes to a provider in two places. Escalating to a new step forwards the previous step's
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
@@ -274,13 +275,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 ## Public API
 
-The public surface is `Squishling.configure`/`config`, the adapter plugin point (`config.adapter`,
+The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter`,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
 `judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
 helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
 (with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
-adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`) and `Squishling::Document` (`data`,
-`media_type`, `data_uri`, `filename`) with the content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
+adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)
+and `Squishling::Document` (`data`, `media_type`, `data_uri`, `filename`, `bytesize`, and `Document::MEDIA_TYPES`) with the
+content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
 `include Squishling` DSL
 (`validate:` on a top-level `output_schema` field, with `Squishling::FieldValidation` for a prebuilt schema class
 to opt in, and `Schema#field_validators`; `squishling` — including its
@@ -290,7 +292,8 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
-`squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`), `squish_fallback`, `squish_rescue` (`as:` and the
+`squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
+`path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
@@ -298,7 +301,8 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
 `apprentice_runner`, `apprentice_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
-`default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent`, `squawk_on`, and `squawk`, whose
+`default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
+`Squishling::OuterLoopAgents::Coolhand`, or your own), `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`),
 `Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes

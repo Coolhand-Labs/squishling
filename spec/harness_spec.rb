@@ -211,6 +211,38 @@ RSpec.describe "Squishling harnesses" do
       expect(klass.call(text: "x")).to eq("no")
     end
 
+    it "treats a false or nil sample as a valid result, not as one still to be asked" do
+      klass.output_schema({ "type" => "boolean" })
+      klass.squishling(escalation: [{ model: "claude-haiku-4-5", attempts: 2 }])
+      fake_squishling do |llm|
+        llm.sample("a").reply("false")
+        llm.sample("b").reply("false")
+      end
+
+      expect(klass.call(text: "x")).to be(false)
+
+      klass.output_schema({ "type" => %w[string null] })
+      fake_squishling do |llm|
+        llm.sample("a").reply("null")
+        llm.sample("b").reply("null")
+      end
+
+      expect(klass.call(text: "x")).to be_nil
+    end
+
+    it "raises DisagreementError when a boolean sample is false and the other true" do
+      klass.output_schema({ "type" => "boolean" })
+      klass.squishling(escalation: [{ model: "claude-haiku-4-5", attempts: 2 }])
+      fake_squishling do |llm|
+        llm.sample("a").reply("true")
+        llm.sample("b").reply("false")
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::DisagreementError) { |e|
+        expect(e.candidates).to eq([true, false])
+      }
+    end
+
     it "raises DisagreementError for non-object Array schemas instead of TypeError" do
       klass.output_schema({ "type" => "array", "items" => { "type" => "string" } })
       fake_squishling do |llm|

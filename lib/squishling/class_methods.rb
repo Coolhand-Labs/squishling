@@ -244,10 +244,13 @@ module Squishling
       call_id = CallId.normalize_source(call_id, "#{self} squish")
       options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:, harness:,
                   predicate: binding.local_variable_get(:when), fallback:, validator: validate,
-                  sanitizer: sanitize, squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
+                  squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
 
       names.map(&:to_sym).each do |name|
         (@squishling_methods ||= {})[name] = options
+        # Kept apart from the rest of the declaration, which a redeclaration (here or in a subclass) replaces: a
+        # sanitizer must keep running, so each declaration's adds to the ones before it.
+        ((@squishling_method_sanitizers ||= {})[name] ||= []) << sanitize if sanitize
         @squishling_wrapper.wrap(name)
       end
     end
@@ -273,7 +276,14 @@ module Squishling
 
     def squishling_definition(name)
       options = squished_methods.fetch(name.to_sym) { raise Error, "#{self}##{name} is not squished" }
-      Definition.new(klass: self, name: name.to_sym, **options)
+      Definition.new(klass: self, name: name.to_sym, **options, sanitizer: squishling_method_sanitizers(name.to_sym))
+    end
+
+    # The method-level sanitizers of every declaration of the method along the class chain, a superclass's first.
+    def squishling_method_sanitizers(name)
+      inherited = []
+      inherited = superclass.squishling_method_sanitizers(name) if superclass.respond_to?(:squishling_method_sanitizers)
+      inherited + (@squishling_method_sanitizers&.fetch(name, nil) || [])
     end
 
     # Service-object shortcut: InvoiceParser.call(...) == InvoiceParser.new.call(...)

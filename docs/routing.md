@@ -105,6 +105,10 @@ end
 - `max_total_output_tokens:` and `max_total_input_tokens:` (see [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets))
 - `when:`, a predicate proc
 - `validate:` and `fallback:` (see [Failure handling](failures.md))
+- `sanitize:` (see [Sanitizing inputs](inputs.md#sanitizing-inputs)), `apprentice_mode:` (see
+  [Apprentice mode](apprentice.md)), `call_id:` (see
+  [Declaring the call id](outer-loop-agents.md#declaring-the-call-id)), and `squawk:`/`squawk_on:` (see
+  [Measuring token spend](measuring-tokens.md))
 
 `squish` can come before or after the method's `def`.
 
@@ -296,8 +300,8 @@ Arguments and context are converted to JSON before they are sent. A `Struct`, `D
 object of its members (its `to_h`, which must return a Hash, is the hook: a `to_json` on these types is not consulted,
 and the class name is not sent), a `Set` as an array, and Hashes and Arrays are walked
 recursively. An exception goes as its class and message. A value that contains itself raises a `ConfigurationError`.
-All members are sent, so pass a Hash or define `to_squishling` (or `to_h`) to leave a field out. An input nested more than
-100 levels deep raises `InputRejectedError`.
+All members are sent, so pass a Hash or define `to_squishling` (or `to_h`) to leave a field out. An input nested about
+100 levels deep (JSON's own limit) raises `InputRejectedError`.
 
 `nil`, booleans, Strings, Symbols, numbers, `Time`, `Date`, and `URI` go as they are, and a file (an upload, a blob, a
 `File`, a `Pathname`; see [Inputs](inputs.md)) is read. Any other object (a `Range`, a plain object, an ActiveRecord model) raises a `ConfigurationError` that names its class, before any

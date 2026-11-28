@@ -68,6 +68,11 @@ module Squishling
         runner.nil? || runner.drain(timeout:)
       end
 
+      # Drops the shared worker, so the next feedback starts a fresh one. For tests, when a spec left it stuck.
+      def self.reset_feedback_runner!
+        FEEDBACK_LOCK.synchronize { @feedback_runner = nil }
+      end
+
       def self.load_library
         require "coolhand"
       end

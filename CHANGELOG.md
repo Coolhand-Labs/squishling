@@ -124,7 +124,10 @@ rejected responses, and observers are renamed to outer-loop agents.
   stable prompt once and reads it back. If you relied on the whole-request point (a long conversation re-sent across
   retries, or a class called repeatedly with the same input), set `cache: true`. A bare `{ ttl: "1h" }` at any level is
   request scope and replaces the `:system` default, so write `{ scope: :system, ttl: "1h" }` to keep the system scope,
-  which takes only `ttl:` as a provider option. `default_cache = nil` restores the new default. (#140)
+  which takes only `ttl:` as a provider option. `default_cache = nil` restores the new default. If a provider or model
+  rejects cache controls (a 400, raised as `RequestRejectedError`), set `cache: false` for it: with the RubyLLM adapter
+  that includes AWS Bedrock models other than Claude and Nova, which don't take a cache point. Whether a model takes
+  one is for the adapter (RubyLLM) to know, and Squishling doesn't second-guess it. (#140)
 - A `squish_validate` that returns more than 20 messages is now capped like a schema failure's: the first 20 are kept
   and a "... and N more errors" notice is added, the same as for field rules. (#139)
 - **Breaking:** an argument or `squish_context` value that isn't plain data now raises `ConfigurationError`, naming its
@@ -132,8 +135,8 @@ rejected responses, and observers are renamed to outer-loop agents.
   `Date`, `URI`, Hashes, Arrays, `Set`, `Struct`, `Data`, `OpenStruct`, exceptions, and files. Before, anything else went
   through `as_json`/`to_json`, so an ActiveRecord model sent every attribute. A custom `to_json` or `as_json` no longer
   controls what is sent (ActiveSupport defines both on every object): pass a Hash, or define `to_squishling` on the class
-  to return what the model should see (cycle-guarded, and converted like any argument). `Squishling::Testing` helpers
-  apply the same check. See [Routing](docs/routing.md). (#128, #130)
+  to return what the model should see (cycle-guarded, and converted like any argument). `Testing.preview` and the scripted
+  adapter apply the same check. See [Routing](docs/routing.md). (#128, #130)
 - **Breaking:** the `:ruby_llm` adapter now needs `ruby_llm` 2.2 or newer (it was 2.1), because it passes an image URL's
   media type to `RubyLLM::Attachment`, whose `mime_type:` keyword arrived in 2.2. On 2.1 the adapter raises
   `ConfigurationError` when it is built; run `bundle update ruby_llm`. The OpenAI-compatible adapter needs no gem. (#131)
@@ -145,7 +148,7 @@ rejected responses, and observers are renamed to outer-loop agents.
   download a URL image for a provider that can't fetch URLs itself (see
   [Adapters](docs/adapters.md#known-risk-the-rubyllm-adapter-downloads-some-image-urls-itself)); the OpenAI-compatible
   adapter never downloads. (#131)
-- An input nested more than 100 levels deep (JSON's own limit), or a sanitizer that keeps wrapping what it returns, raises
+- An input nested about 100 levels deep (JSON's own limit; the call's own arguments and context count toward it), or a sanitizer that keeps wrapping what it returns, raises
   `InputRejectedError` naming where it got too deep, instead of overflowing the stack (a `SystemStackError`, which isn't
   a `StandardError`). (#131)
 - **Behavior change:** the RubyLLM adapter builds each chat in a RubyLLM context with `auto_upload_large_files` off. RubyLLM's default sends an

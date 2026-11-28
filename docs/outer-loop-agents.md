@@ -128,7 +128,9 @@ class RecordTriage
 
   squishling model: "claude-haiku-4-5", call_id: :record_id # an input of the method
 
-  def call(record_id:, text:) = ...
+  def call(record_id:, text:)
+    # the Ruby implementation
+  end
 end
 
 RecordTriage.call(record_id: "rec-42", text: "...") # call_id "rec-42", requests "rec-42.1", ...

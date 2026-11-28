@@ -314,7 +314,10 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
   long prompt that is called once and never again costs slightly more with caching on; set `cache: false` for it.
   `:system` keeps that to the stable prompt; `true` also writes each call's data.
 - **Not every model takes cache controls.** A model that can't cache may reject them (a provider 400, which is a
-  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step.
+  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step. Whether a
+  model takes them is for the adapter, and so for RubyLLM, to know: with the RubyLLM adapter, AWS Bedrock takes a
+  cache point only for Claude and Nova models, so for any other Bedrock model (Llama, Mistral, and so on) set
+  `cache: false`. The default now sends one, where 0.7.0's did not for such models.
 - **A prefix below the model's minimum is not cached.** Providers ignore caching under a model-specific minimum, so a
   short prompt is a harmless no-op, not an error.
 - **An option the provider doesn't take raises `ConfigurationError`** when the request is made (Anthropic accepts `ttl`,

@@ -149,7 +149,7 @@ removed the stub (it is inert, but keeps the class alive), so stub the classes o
 squishling_validate(Klass, { "regex" => "[bad(" }, text: "x")   # => ["regex is not a valid Ruby regex"]
 squishling_fallback_for(Klass, Squishling::LLMError.new("x"), text: "x")   # the typed fallback result
 squishling_preview(Klass, text: "x")
-# => { system_prompt:, user_message:, images:, output_schema:, step: }   # for snapshot tests; makes no request
+# => { system_prompt:, user_message:, images:, documents:, output_schema:, step: }   # for snapshot tests; makes no request
 ```
 
 Arguments are keywords, or `args: [...]` for positional ones; `receiver:` supplies an instance for a class whose

@@ -140,7 +140,12 @@ module Squishling
         return if @exit_hook
 
         @exit_hook = true
-        at_exit { drain(timeout: EXIT_TIMEOUT) }
+        at_exit do
+          drain(timeout: EXIT_TIMEOUT)
+          # What those runs queued for the Coolhand feedback worker: at_exit hooks run in the reverse order they were
+          # registered, so the worker's own hook may already have run (and found nothing) before the last run finished.
+          OuterLoopAgents::Coolhand.drain(timeout: EXIT_TIMEOUT)
+        end
       end
 
       def warn_dropped
