@@ -103,6 +103,25 @@ RSpec.describe Squishling::Params do
         end
     end
 
+    it "rejects cache_control, which would put a cache point on the whole request, and points to cache:" do
+      [:cache_control, "cache_control"].each do |key|
+        expect { base.squishling(params: { key => { type: "ephemeral" } }) }
+          .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params.*use cache:/)
+      end
+      expect { base.squish(:x, params: { cache_control: {} }) { string :value } }
+        .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
+      expect { Squishling.configure { |c| c.default_params = { cache_control: {} } } }
+        .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
+      expect { base.squishling(escalation: [{ model: "a", params: { cache_control: {} } }]) }
+        .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
+    end
+
+    it "still allows prompt_cache_key, an OpenAI routing hint that doesn't move the cache point" do
+      base.squishling(params: { prompt_cache_key: "triage" })
+
+      expect(generation_for(base)).to eq(prompt_cache_key: "triage")
+    end
+
     it "rejects the legacy function-calling keys, which would turn every reply into a function call" do
       %i[functions function_call].each do |key|
         expect { base.squishling(params: { key => [] }) }

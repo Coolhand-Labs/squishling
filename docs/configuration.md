@@ -319,6 +319,10 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
   short prompt is a harmless no-op, not an error.
 - **An option the provider doesn't take raises `ConfigurationError`** when the request is made (Anthropic accepts `ttl`,
   for instance). Explicit Gemini content caches (`id:`) are not supported.
+- **`cache_control` can't be set through `params:`.** It would put a cache point on the whole request, which is what
+  `cache: true` or `cache: { scope: :request }` is for; a `params:` that sets it raises `ConfigurationError` pointing to
+  `cache:`. A routing hint such as OpenAI's `prompt_cache_key` doesn't move the cache point and stays allowed in
+  `params:`.
 - **Judgments** (`type: :judgment` judges) don't use a chat, so they are never cached.
 - **Token budgets** count the tokens written to the cache but not those read back, so a hit doesn't spend
   `max_total_input_tokens`; `budget_counts_cache_reads = true` counts reads too.
