@@ -15,8 +15,9 @@ module Squishling
     # parent's provider.
     # params: are generation params merged over the configured defaults (see Configuration#default_params):
     #   squishling params: { temperature: 0.1, top_p: 0.9 }
-    # cache: asks the provider to cache the stable prompt (true by default, see Cache); false opts the class out, and
-    # a Hash such as { ttl: "1h" } passes options through:
+    # cache: asks the provider to cache the stable prompt (:system by default, up to the end of the system prompt, see
+    # Cache); true caches up to the end of the whole request, false opts the class out, and a Hash such as
+    # { scope: :system, ttl: "1h" } passes options through:
     #   squishling cache: false
     # append_to_purpose: adds sections after the purpose (see #append_to_purpose):
     #   squishling append_to_purpose: ["The Ruby that handles well-formed input:", self]

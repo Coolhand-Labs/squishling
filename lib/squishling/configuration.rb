@@ -2,6 +2,9 @@
 
 module Squishling
   class Configuration
+    # Prompt caching up to the end of the system prompt (Cache's :system), the default_cache of a fresh configuration.
+    DEFAULT_CACHE = { scope: :system }.freeze
+
     # Model used by every squishling class that doesn't declare its own (a single attempt).
     # When neither this nor default_escalation is set, the adapter's own default model is used.
     attr_reader :default_model
@@ -24,8 +27,10 @@ module Squishling
     # adapter for its provider; any other key (top_p, seed, ...) is passed to the provider as-is.
     attr_reader :default_params
 
-    # Whether requests ask the provider to cache the stable prompt: true (the default), false, or a Hash of options
-    # such as { ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per squish! call.
+    # Whether requests ask the provider to cache the stable prompt: :system (the default: up to the end of the system
+    # prompt), true (up to the end of the whole request), false, or a Hash of options such as
+    # { scope: :system, ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per
+    # squish! call.
     attr_reader :default_cache
 
     # Whether the tokens a request reads from the provider's prompt cache count toward max_total_input_tokens: false
@@ -115,7 +120,7 @@ module Squishling
       @default_model_path = nil
       @default_provider = nil
       @default_params = {}
-      @default_cache = true
+      @default_cache = DEFAULT_CACHE
       @budget_counts_cache_reads = false
       @default_harness = nil
       @logger = nil
@@ -240,9 +245,9 @@ module Squishling
       @default_params = Params.normalize(params, "default_params")
     end
 
-    # nil restores the default (true).
+    # nil restores the default (:system).
     def default_cache=(cache)
-      @default_cache = cache.nil? || Cache.normalize(cache, "default_cache")
+      @default_cache = cache.nil? ? DEFAULT_CACHE : Cache.normalize(cache, "default_cache")
     end
 
     # true or false; unlike default_cache=, nil is not accepted.
