@@ -21,6 +21,12 @@ module Squishling
       # A feedback's explanation is cut to this, since a validate: message can interpolate a long value.
       MAX_EXPLANATION_LENGTH = 1_000
 
+      # How many rejected responses' feedback can be waiting to be sent at once; one beyond that is dropped and logged.
+      MAX_PENDING_FEEDBACK = 100
+
+      FEEDBACK_LOCK = Mutex.new
+      private_constant :FEEDBACK_LOCK
+
       # Whether Coolhand is loaded, new enough to declare workloads, and set up to send logs.
       def self.available?
         return false unless defined?(::Coolhand) && ::Coolhand.respond_to?(:with_context)
@@ -40,6 +46,23 @@ module Squishling
         end
       rescue StandardError
         false
+      end
+
+      # The one background worker behind every Coolhand observer's rejection feedback (Observer.resolve builds an
+      # observer per request, so it can't be held by one): a single thread draining a bounded queue, started on first
+      # use. A burst of rejections, or a slow Coolhand, queues up to MAX_PENDING_FEEDBACK batches and drops the rest.
+      # Internal (not public API); tests wait on it with .drain.
+      def self.feedback_runner
+        FEEDBACK_LOCK.synchronize do
+          @feedback_runner ||= Apprentice::ThreadRunner.new(size: 1, max_queue: MAX_PENDING_FEEDBACK,
+            name: "Coolhand feedback")
+        end
+      end
+
+      # Waits until the feedback queued so far has been sent, for up to timeout seconds (nil: as long as it takes).
+      # Returns whether it has. For tests and a graceful shutdown.
+      def self.drain(timeout: nil)
+        feedback_runner.drain(timeout:)
       end
 
       def self.load_library
@@ -102,11 +125,13 @@ module Squishling
       # parse, schema, field validate: and squish_validate failures (the cap's "and N more" notice is skipped).
       # Nothing is sent without a request id, with a coolhand gem that can't tag logs with client ids, or when
       # config.coolhand_rejection_feedback is false.
-      # The feedback goes from a short-lived thread, in order: each one is an HTTP request, which the call shouldn't
-      # wait on (newer coolhand gems also hold feedback until its log has been delivered, up to a timeout; with 0.12
-      # it can arrive before the log it names, as the apprentice's does).
-      # The thread's own failures (finding the service included) are logged, never raised, since the call it belongs
-      # to is still running. A process that exits right after the call can lose feedback still waiting to be sent.
+      # The feedback goes from one background worker (see .feedback_runner), in order: each one is an HTTP request,
+      # which the call shouldn't wait on (newer coolhand gems also hold feedback until its log has been delivered, up
+      # to a timeout; with 0.12 it can arrive before the log it names, as the apprentice's does). At most
+      # MAX_PENDING_FEEDBACK rejections wait at once: a burst of them, or a slow Coolhand, drops the rest (logged), so
+      # a model that keeps failing can't pile up threads. The worker's own failures (finding the service included) are
+      # logged, never raised, since the call it belongs to is still running. A process that exits right after the call
+      # gives the feedback still waiting a few seconds to be sent.
       # The messages can quote text the model chose (see Observer::Rejection), which Coolhand already holds in the
       # logged response.
       def invalid_output(rejection)
@@ -142,14 +167,16 @@ module Squishling
       end
 
       def send_in_background(feedbacks)
-        Thread.new do
-          service = ::Coolhand.feedback_service
-          feedbacks.each { |feedback| service.create_feedback(feedback) }
-        rescue StandardError => e
-          warn_not_sent(e)
-        end
+        self.class.feedback_runner.call(-> { deliver(feedbacks) })
       rescue ThreadError => e
         # No thread to send from: telemetry must not replace the InvalidOutputError the call is about to raise.
+        warn_not_sent(e)
+      end
+
+      def deliver(feedbacks)
+        service = ::Coolhand.feedback_service
+        feedbacks.each { |feedback| service.create_feedback(feedback) }
+      rescue StandardError => e
         warn_not_sent(e)
       end
 

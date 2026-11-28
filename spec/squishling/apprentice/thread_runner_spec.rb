@@ -23,6 +23,19 @@ RSpec.describe Squishling::Apprentice::ThreadRunner do
     expect(runner.pending).to eq(0)
   end
 
+  it "names its runs in its log lines, and its threads, after name:" do
+    runner = described_class.new(size: 1, max_queue: 1, name: "Coolhand feedback")
+    blocked = gate
+
+    expect(runner.call(-> { blocked.pop })).to be(true)
+    expect(runner.call(-> {})).to be(false)
+
+    expect(io.string).to include("Coolhand feedback run dropped: 1 runs already pending")
+    expect(Thread.list.map(&:name)).to include("squishling-coolhand-feedback")
+    gate << :go
+    expect(runner.drain(timeout: 5)).to be(true)
+  end
+
   it "drops a job beyond max_queue pending runs, and logs it" do
     runner = described_class.new(size: 1, max_queue: 1)
     blocked = gate

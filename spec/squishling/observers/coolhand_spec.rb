@@ -326,13 +326,11 @@ RSpec.describe Squishling::Observers::Coolhand do
     let(:wrong) { { "priority" => 1 } }
     let(:log) { StringIO.new }
 
-    # Runs the block, then waits for the feedback threads it started, so what was (not) sent can be asserted.
+    # Runs the block, then waits for the feedback worker to send what it was given, so what was (not) sent can be
+    # asserted. A worker that didn't finish in time is a timeout here, not a mismatch of what was sent.
     def settled
-      before = Thread.list
       yield
-      threads = Thread.list - before
-      # A thread that didn't finish in time is a timeout here, not a mismatch of what was sent.
-      expect(threads.map { |thread| thread.join(2) }).to all(be)
+      expect(described_class.drain(timeout: 5)).to be(true)
       Array.new(feedback.size) { feedback.pop }
     end
 
@@ -427,15 +425,30 @@ RSpec.describe Squishling::Observers::Coolhand do
       service = feedback_service { |_hash| gate.pop }
       coolhand_with_ids.define_singleton_method(:feedback_service) { service }
       stub_llm(wrong, good)
-      before = Thread.list
 
       expect(klass.call(text: "x").priority).to eq("high")
 
-      threads = Thread.list - before
-      expect(threads).not_to be_empty
-      expect(threads).to all(be_alive)
+      expect(described_class.feedback_runner.pending).to eq(1)
       gate << :go
-      threads.each { |thread| thread.join(2) }
+      expect(described_class.drain(timeout: 5)).to be(true)
+    end
+
+    it "queues a bounded number of rejections and drops the rest, logged, instead of starting a thread for each" do
+      runner = Squishling::Apprentice::ThreadRunner.new(size: 1, max_queue: 2, name: "Coolhand feedback")
+      allow(described_class).to receive(:feedback_runner).and_return(runner)
+      gate = Queue.new
+      service = feedback_service { |_hash| gate.pop }
+      coolhand_with_ids.define_singleton_method(:feedback_service) { service }
+      rejection = Squishling::Observer::Rejection.new(label: "TicketTriage#call", call_id: "c", request_id: "c.1",
+        role: nil, sample: nil, attempt: 1, attempts: 1, model: nil, apprentice: false,
+        errors: [Squishling::InvalidOutputError::Detail.new("bad", :validator)])
+
+      5.times { described_class.new.invalid_output(rejection) }
+
+      expect(runner.pending).to eq(2)
+      expect(log.string.scan("Coolhand feedback run dropped: 2 runs already pending").size).to eq(3)
+      2.times { gate << :go }
+      expect(runner.drain(timeout: 5)).to be(true)
     end
 
     it "logs a feedback that couldn't be sent, and never raises it into the call" do
@@ -449,6 +462,7 @@ RSpec.describe Squishling::Observers::Coolhand do
     end
 
     it "logs, and doesn't raise into the call, when no thread can be started" do
+      allow(described_class).to receive(:feedback_runner).and_return(Squishling::Apprentice::ThreadRunner.new)
       allow(Thread).to receive(:new).and_raise(ThreadError, "can't create Thread")
       stub_llm(wrong, good)
 

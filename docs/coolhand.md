@@ -107,13 +107,14 @@ three checks gets three feedbacks; every retry or escalation attempt that is rej
 (an `LLMError`) has no response, so it gets none.
 
 It needs what [apprentice feedback](#apprentice-feedback) needs (coolhand 0.12.0 or later, and a server that matches
-feedback by `client_unique_id`), and it is sent from a short-lived thread, in order: each one is an HTTP request, which
-the call shouldn't wait on (newer coolhand gems also hold feedback until its request's log has been delivered, up to a
-timeout). A failure to send is
-logged as a warning, never raised.
+feedback by `client_unique_id`), and it is sent from one background worker, in order: each one is an HTTP request,
+which the call shouldn't wait on (newer coolhand gems also hold feedback until its request's log has been delivered, up
+to a timeout). At most 100 rejections wait to be sent; a burst of them, or a slow Coolhand, drops the rest with a
+logged warning, so a model that keeps failing can't pile up threads. A failure to send is logged as a warning, never
+raised.
 
-Feedback still waiting to be sent when the process exits is lost, so a short-lived script should wait a moment
-before it exits. The messages are what went back to the model, so they can quote a key
+When the process exits, feedback still waiting gets a few seconds to be sent, so a short-lived script that exits
+right after a call can still lose some. The messages are what went back to the model, so they can quote a key
 name the model chose, or whatever your own `validate:` and `squish_validate` messages interpolate. Coolhand already
 holds the full response in its log of the request, but if you don't want the messages there, turn it off:
 

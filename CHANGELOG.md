@@ -87,8 +87,8 @@ rejected responses.
   the response, before the call retries, escalates, or raises. `Squishling::Testing` forwards it. See
   [Observers](docs/observers.md). (#141)
 - The Coolhand observer uses it to send one `dislike` feedback per failure message on the request that produced the
-  rejected response, so Coolhand shows what the model got wrong. It is sent from a short-lived background thread, so the
-  call doesn't wait on it, and it needs a coolhand gem that tags logs with client ids (0.12+; from 0.13 the feedback
+  rejected response, so Coolhand shows what the model got wrong. It is sent from one bounded background worker (at most 100
+  rejections wait; a burst or a slow Coolhand drops the rest, logged), so the call doesn't wait on it, and it needs a coolhand gem that tags logs with client ids (0.12+; from 0.13 the feedback
   also waits for its log). `config.coolhand_rejection_feedback = false` turns it off. See
   [Coolhand Labs](docs/coolhand.md). (#141)
 

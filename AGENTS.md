@@ -233,7 +233,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `Observer::Rejection` for each response that failed the output check (request id, where it sat, and the
   `InvalidOutputError::Detail` messages that went back to the model, never the response; a `model_derived?` message
   can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand observer
-  sends each message as `dislike` feedback from a background thread, unless `config.coolhand_rejection_feedback` is
+  sends each message as `dislike` feedback from one bounded background worker (`Observers::Coolhand.feedback_runner`, an
+  `Apprentice::ThreadRunner` of one thread and at most 100 pending batches; extras are dropped and logged), unless `config.coolhand_rejection_feedback` is
   false (default true: Coolhand already receives the logged response, but these messages are a second copy of what it
   can quote).
   An observer's own exceptions propagate unwrapped. With `observer` nil, the Coolhand observer is used when the `coolhand` gem is loaded and
@@ -302,7 +303,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
-`max_queue:`, `call`, `drain`, `pending`), `Apprentice::Review`, an observer's optional `apprentice(review)`, the
+`max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an observer's optional `apprentice(review)`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The verification surface is public too: `Squishling.verify`/`verify!`/

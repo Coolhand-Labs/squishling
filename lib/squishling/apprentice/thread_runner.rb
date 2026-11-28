@@ -19,9 +19,12 @@ module Squishling
 
       attr_reader :size, :max_queue
 
-      def initialize(size: 2, max_queue: 100)
+      # name: says what the runs are, in its threads' names and its log lines ("apprentice run dropped: ..."); the
+      # Coolhand observer's feedback queue is one too (see Observers::Coolhand.feedback_runner).
+      def initialize(size: 2, max_queue: 100, name: "apprentice")
         @size = positive!(size, :size)
         @max_queue = positive!(max_queue, :max_queue)
+        @name = name
         @lock = Mutex.new
         @finished = ConditionVariable.new
         @pid = nil
@@ -89,7 +92,7 @@ module Squishling
         @workers.select!(&:alive?)
         (@size - @workers.size).times do
           worker = Thread.new { work }
-          worker.name = "squishling-apprentice"
+          worker.name = "squishling-#{@name.downcase.tr(' ', '-')}"
           worker.report_on_exception = false
           @workers << worker
         end
@@ -117,7 +120,7 @@ module Squishling
         executor = rails_executor
         executor ? executor.wrap { job.call } : job.call
       rescue StandardError, ScriptError => e # a job's own failure must not stop the worker
-        Squishling.config.logger&.error("[Squishling] apprentice run failed: #{Apprentice.describe(e)}")
+        Squishling.config.logger&.error("[Squishling] #{@name} run failed: #{Apprentice.describe(e)}")
       end
 
       def rails_executor
@@ -135,7 +138,7 @@ module Squishling
       end
 
       def warn_dropped
-        Squishling.config.logger&.warn("[Squishling] apprentice run dropped: #{@max_queue} runs already pending")
+        Squishling.config.logger&.warn("[Squishling] #{@name} run dropped: #{@max_queue} runs already pending")
       end
     end
   end
