@@ -104,7 +104,7 @@ end
 Squishling.configure { |config| config.outer_loop_agent = SpendAgent.new }
 ```
 
-An outer-loop agent sees usage, never the model's output or your inputs. See [Outer-loop agents](outer-loop-agents.md) for the `call` fields
+Through `around`, an outer-loop agent sees usage, never the model's output or your inputs (only one that defines [`report`](outer-loop-agents.md#reports-and-output-report) is sent `squawk`'s reports). See [Outer-loop agents](outer-loop-agents.md) for the `call` fields
 and the rules.
 
 ### OpenTelemetry
@@ -140,10 +140,10 @@ route out of your process, and they see both sides:
   model's responses. Coolhand sends them to coolhandlabs.com unless you point `config.base_url` at an endpoint of your
   own.
 - **A `squawk` hook that forwards `output:` or `metadata[:input]`** sends model output and your inputs wherever you
-  send them. That is the sanctioned route for model output; see
+  send them. That is a sanctioned route for model output (an [outer-loop agent's `report`](outer-loop-agents.md#reports-and-output-report) is the other); see
   [Observing every attempt](failures.md#observing-every-attempt-squawk). The examples above log only metadata.
 - **OpenTelemetry** with RubyLLM's tracer records usage and request settings, not message text.
 - **An outer-loop agent** sees timing, token usage, and the call's metadata (method, model, level), never the model's output or
-  your inputs.
+  your inputs, unless it defines [`report`](outer-loop-agents.md#reports-and-output-report).
 
 Check what your tool stores before pointing it at inputs that contain personal data.

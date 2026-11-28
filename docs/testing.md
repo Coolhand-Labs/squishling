@@ -185,7 +185,9 @@ The capture also records the [report of a stopped call](failures.md#a-call-that-
 
 An outer-loop agent you configured *before* `fake_squishling` keeps working while the fake is installed (it is chained behind
 the fake's own). Configure it first: one assigned afterwards replaces the fake's, and then sample and judge scripts
-can't tell which request is which.
+can't tell which request is which. If that agent defines [`report`](outer-loop-agents.md#reports-and-output-report), it is
+sent the scripted replies as output like any reports (`with_squawk` doesn't stop it); the fake's agent passes `report`
+on only when yours defines one.
 
 ## Apprentice mode
 
