@@ -116,6 +116,13 @@ RSpec.describe Squishling::Params do
       end
     end
 
+    it "rejects Perplexity's preset, which would swap the preset (its model and instructions) the method runs with" do
+      expect { base.squishling(params: { preset: "pro-search" }) }
+        .to raise_error(Squishling::ConfigurationError, /preset can't be set through params/)
+      expect { base.squishling(params: { "preset" => "pro-search" }) }
+        .to raise_error(Squishling::ConfigurationError, /preset can't be set through params/)
+    end
+
     it "rejects the camelCase and plural request keys of the Gemini, Bedrock Converse, and Mistral protocols" do
       %i[systemInstruction cachedContent cached_content toolConfig tool_config outputConfig inputs].each do |key|
         expect { base.squishling(params: { key => {} }) }

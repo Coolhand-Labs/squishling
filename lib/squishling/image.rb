@@ -30,8 +30,10 @@ module Squishling
     attr_reader :media_type, :detail, :url
 
     class << self
-      # An image read from a file. The media type comes from the bytes, or the extension when given none.
+      # An image read from a file. The media type comes from the bytes, or the extension when given none. A file over
+      # config.max_file_bytes raises InputRejectedError before it is read (the limit every file is held to).
       def from_path(path, media_type: nil, detail: nil)
+        Attachment.check_size(File.size(path), nil)
         data = File.binread(path)
         new(data:, media_type: media_type || sniff(data) || extension_type(path), detail:)
       end

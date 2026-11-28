@@ -9,6 +9,8 @@ module Squishling
     # its elements, not as Ruby's inspect text. A container that contains itself is a ConfigurationError rather than a
     # SystemStackError. Files are read as they are found, so max_files is checked as the count grows: the call is
     # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then.
+    # max_total_file_bytes is checked as the bytes grow, and before each read where the size is known (Attachment.read's
+    # room), so the file that would cross it is refused unread; a stream of unknown size is read to one byte past it.
     class Normalizer
       # JSON's own limit on nesting (JSON.generate raises past it), so a deeper input is refused here, before a walk
       # that could overflow the stack, instead of there.
@@ -19,12 +21,15 @@ module Squishling
       def initialize(label)
         @label = label
         @reads = 0
+        @bytes = 0
       end
 
-      # Starts the count of files read against max_files again, for the files a sanitizer returns: each pass is held to
-      # the limit on its own (the serializer checks the number of files the call sends in the end).
+      # Starts the count of files, and of their bytes, read against max_files and max_total_file_bytes again, for the
+      # files a sanitizer returns: each pass is held to the limits on its own (the serializer checks the files the call
+      # sends in the end).
       def restart_count
         @reads = 0
+        @bytes = 0
       end
 
       # containers are the ones being walked, to catch one that contains itself. path is where value is, for an error.
@@ -102,7 +107,7 @@ module Squishling
       def other(value, containers, path)
         return members(value, containers, path) if open_struct?(value)
 
-        node = located(path) { Attachment.read(value, @label) }
+        node = located(path) { Attachment.read(value, @label, room:) }
         return plain(value, containers, path) if Attachment::NOT_A_FILE.equal?(node)
 
         count(node, path)
@@ -153,10 +158,20 @@ module Squishling
 
       def count(node, path)
         @reads += node.is_a?(Array) ? node.size : 1 unless node.nil?
+        @bytes += Attachment.bytes_of(node)
         max = Squishling.config.max_files
-        return unless max && @reads > max
+        if max && @reads > max
+          raise InputRejectedError.single("#{@reads} files is over max_files (#{max})", label: @label, path:)
+        end
+        return unless room&.negative?
 
-        raise InputRejectedError.single("#{@reads} files is over max_files (#{max})", label: @label, path:)
+        raise InputRejectedError.single(Attachment.total_message("the call's files are"), label: @label, path:)
+      end
+
+      # What the files read so far leave of max_total_file_bytes (nil when it is lifted); negative once they are over.
+      def room
+        max = Squishling.config.max_total_file_bytes
+        max && (max - @bytes)
       end
 
       def elements(value, containers, path)

@@ -7,10 +7,12 @@ module Squishling
 
     # Request keys Squishling or the adapter own. Provider params are merged into the request alongside what the
     # adapter builds, so these would silently replace the model, the conversation, or the strict output format.
+    # preset is Perplexity's: a preset replaces the model and its instructions (ruby_llm's Perplexity agent merges it
+    # before the provider options, so a param would win).
     RESERVED_KEYS = %i[
       model messages input inputs instructions contents system system_instruction systemInstruction cachedContent
       cached_content stream stream_options store include response_format text output_config outputConfig tools
-      tool_choice toolConfig tool_config schema functions function_call
+      tool_choice toolConfig tool_config schema functions function_call preset
     ].freeze
 
     # Some protocols carry the structured-output format (or tool selection) inside a container that is

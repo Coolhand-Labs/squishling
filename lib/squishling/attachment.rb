@@ -60,12 +60,23 @@ module Squishling
     # of attachments), nil (an attachment slot with nothing in it), or NOT_A_FILE (including a slot or collection that
     # holds something other than files). label names the call in an InputRejectedError, raised for a file that is
     # empty, too large (see max_file_bytes, checked before it is read where its size is known), or unreadable. The
-    # message never carries a path or a name.
-    def read(value, label)
+    # message never carries a path or a name. room is how many bytes the call's files may still take before
+    # max_total_file_bytes (nil for no limit): a file that wouldn't fit is refused the same way, before it is read
+    # where its size is known, and a stream of unknown size is read no further than one byte past it.
+    def read(value, label, room: nil)
       return NOT_A_FILE if PLAIN.any? { |plain| value.is_a?(plain) }
 
       reader = reader_for(value)
-      reader ? send(reader, value, label) : NOT_A_FILE
+      reader ? send(reader, value, label, room:) : NOT_A_FILE
+    end
+
+    # The bytes a node from #read holds: the file's (an Image given by URL holds none), or the sum for a collection.
+    def bytes_of(node)
+      case node
+      when Array then node.sum { |item| bytes_of(item) }
+      when String, Image, Document then node.bytesize.to_i
+      else 0
+      end
     end
 
     # A String as a node: a binary one (what #download and File.binread return) that starts with a known file
@@ -95,8 +106,8 @@ module Squishling
       raise InputRejectedError.single("a file couldn't be read", label:), cause: nil
     end
 
-    def read_slot(value, label)
-      value.attached? ? read(value.attachment, label) : nil
+    def read_slot(value, label, room: nil)
+      value.attached? ? read(value.attachment, label, room:) : nil
     end
 
     # ActiveStorage's blob surface (blobs, and attachments, which delegate to theirs). Looser than that would call
@@ -127,7 +138,7 @@ module Squishling
       true
     end
 
-    def from_url(value, _label)
+    def from_url(value, _label, **)
       Image.from_url(value.to_s)
     end
 
@@ -145,7 +156,7 @@ module Squishling
       value.is_a?(URI::HTTP) && !Image.extension_type(value.path).nil?
     end
 
-    def read_many(value, label)
+    def read_many(value, label, room: nil)
       files = value.attachments.to_a
       max = Squishling.config.max_files
       if max && files.size > max
@@ -153,35 +164,38 @@ module Squishling
       end
       return NOT_A_FILE unless files.all? { |file| reader_for(file) }
 
-      files.map { |file| read(file, label) }
+      files.map do |file|
+        read(file, label, room:).tap { |node| room -= bytes_of(node) if room }
+      end
     end
 
-    def stored(value, label)
-      check_size(value.byte_size, label)
+    def stored(value, label, room: nil)
+      check_size(value.byte_size, label, room)
       build(value.download, value.content_type, extension_of(value), label)
     end
 
-    def upload(value, label)
-      from_io(value.tempfile, label, value.content_type, value.original_filename)
+    def upload(value, label, room: nil)
+      from_io(value.tempfile, label, value.content_type, value.original_filename, room:)
     end
 
-    def from_path(path, label)
+    def from_path(path, label, room: nil)
       reading(label) do
-        check_size(File.size(path), label)
-        build(File.binread(path, read_limit), nil, path.to_s, label)
+        check_size(File.size(path), label, room)
+        build(File.binread(path, read_limit(room)), nil, path.to_s, label)
       end
     end
 
-    def from_io(io, label, declared = nil, name = io.respond_to?(:path) ? io.path : nil)
+    def from_io(io, label, declared = nil, name = io.respond_to?(:path) ? io.path : nil, room: nil)
       reading(label) do
-        check_size(size_of(io), label)
-        build(read_stream(io), declared, name, label)
+        check_size(size_of(io), label, room)
+        build(read_stream(io, room), declared, name, label)
       end
     end
 
-    # One byte past the limit, so a file whose size wasn't known (or changed) is still caught without reading it all.
-    def read_limit
-      max = Squishling.config.max_file_bytes
+    # One byte past the smaller of max_file_bytes and room, so a file whose size wasn't known (or changed) is still
+    # caught (by the checks after it, see Payload::Normalizer) without reading it all.
+    def read_limit(room = nil)
+      max = [Squishling.config.max_file_bytes, room].compact.min
       max && (max + 1)
     end
 
@@ -189,20 +203,32 @@ module Squishling
       io.size if io.respond_to?(:size)
     end
 
-    # Refuses a file over max_file_bytes before it is read (size is nil when unknown).
-    def check_size(size, label)
-      max = Squishling.config.max_file_bytes
-      return unless max && size && size > max
+    # Refuses a file over max_file_bytes, or one that wouldn't fit in room, before it is read (size is nil when
+    # unknown).
+    def check_size(size, label, room = nil)
+      return unless size
 
-      raise InputRejectedError.single("a file of #{size} bytes is over max_file_bytes (#{max})", label:)
+      max = Squishling.config.max_file_bytes
+      if max && size > max
+        raise InputRejectedError.single("a file of #{size} bytes is over max_file_bytes (#{max})", label:)
+      end
+      return unless room && size > room
+
+      raise InputRejectedError.single(total_message("a file of #{size} bytes takes the call's files"), label:)
+    end
+
+    # The refusal for files over max_total_file_bytes; subject says what went over ("the call's files are", which
+    # names no size: a stream is read only to one byte past the limit, so the sum isn't known).
+    def total_message(subject)
+      "#{subject} over max_total_file_bytes (#{Squishling.config.max_total_file_bytes})"
     end
 
     # The whole stream, whatever position the caller left it at, and the position put back (even when the read
     # fails) so the Ruby path (or the caller) reads it as before. A stream that can't seek is read from where it is.
-    def read_stream(io)
+    def read_stream(io, room = nil)
       position = seekable_position(io)
       io.rewind if position
-      io.read(read_limit)
+      io.read(read_limit(room))
     ensure
       io.seek(position) if position
     end

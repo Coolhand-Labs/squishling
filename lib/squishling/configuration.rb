@@ -56,9 +56,10 @@ module Squishling
     attr_reader :squawk
 
     # The sanitizers every squished method runs before any of its class's or its own (see
-    # ClassMethods#squish_sanitize), and the most files, and the most bytes in one file, a call may send (nil lifts a
-    # limit). A call over one raises InputRejectedError before any request.
-    attr_reader :sanitizers, :max_files, :max_file_bytes
+    # ClassMethods#squish_sanitize), and the most files, the most bytes in one file, and the most bytes in all of a
+    # call's files together, a call may send (nil lifts a limit). A call over one raises InputRejectedError before any
+    # request.
+    attr_reader :sanitizers, :max_files, :max_file_bytes, :max_total_file_bytes
 
     # Which attempts reach the squawk hook: :all (the default), :rejections (attempts that errored), :retries (those
     # plus any accepted attempt after the first), :final (the last attempt the escalation allows), or a list of
@@ -134,6 +135,7 @@ module Squishling
       @sanitizers = [].freeze
       @max_files = 20
       @max_file_bytes = 20_000_000
+      @max_total_file_bytes = 100_000_000
       @apprentice_report = nil
       @apprentice_runner = :inline
       @apprentice_enabled = true
@@ -226,6 +228,10 @@ module Squishling
 
     def max_file_bytes=(limit)
       @max_file_bytes = positive_or_nil(limit, "max_file_bytes")
+    end
+
+    def max_total_file_bytes=(limit)
+      @max_total_file_bytes = positive_or_nil(limit, "max_total_file_bytes")
     end
 
     def squawk_on=(on)

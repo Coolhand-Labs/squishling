@@ -52,6 +52,31 @@ RSpec.describe Squishling::Image do
         expect(described_class.from_path(File.join(dir, "receipt.jpeg")).media_type).to eq("image/jpeg")
       end
     end
+
+    it "refuses a file over max_file_bytes before reading it, without naming the file" do
+      Squishling.configure { |config| config.max_file_bytes = png.bytesize - 1 }
+
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "secret-receipt.png")
+        File.binwrite(path, png)
+        allow(File).to receive(:binread).and_call_original
+
+        expect { described_class.from_path(path) }.to raise_error(Squishling::InputRejectedError) do |error|
+          expect(error.message).to eq("a file of #{png.bytesize} bytes is over max_file_bytes (#{png.bytesize - 1})")
+        end
+        expect(File).not_to have_received(:binread)
+      end
+    end
+
+    it "reads a file of any size when max_file_bytes is lifted" do
+      Squishling.configure { |config| config.max_file_bytes = nil }
+
+      Dir.mktmpdir do |dir|
+        File.binwrite(File.join(dir, "r.png"), png)
+
+        expect(described_class.from_path(File.join(dir, "r.png"))).to eq(described_class.new(data: png))
+      end
+    end
   end
 
   describe ".from_url" do

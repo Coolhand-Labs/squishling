@@ -4,8 +4,10 @@ module Squishling
   module Apprentice
     # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
-    # runner the Ruby result is copied too, since the caller may change it), and the rest (the requests, validation,
-    # compare:, the report) runs as a job on the configured runner.
+    # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
+    # requests, validation, compare:, the report) runs as a job on the configured runner. The receiver is the
+    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, and
+    # squish_validate).
     class Shadow
       # What a shadow run absorbs and reports: errors, and a NotImplementedError (a ScriptError) from the developer's
       # callbacks. Not the rest of Exception (an Interrupt, a SignalException, an exit), which still ends the process.
@@ -31,8 +33,8 @@ module Squishling
         begin
           return unless chosen?
 
-          # Copied first, so that whatever fails after it is reported on the copy, never the caller's live result.
-          @ruby = snapshot(@ruby) unless @runner.equal?(INLINE)
+          # Copied first, so that whatever fails after it is reported on the copies, never the caller's live objects.
+          snapshot! unless @runner.equal?(INLINE)
           @call_id = @definition.call_id_for(@receiver, @inputs, @frame.call_id)
           invoker = Invoker.new(@definition, @receiver, @inputs, call_id: @call_id)
           built = invoker.prepare
@@ -48,11 +50,44 @@ module Squishling
 
       private
 
+      def snapshot!
+        @ruby = snapshot(@ruby)
+        @inputs = copy(@inputs, {}.compare_by_identity)
+      end
+
       # A copy of the Ruby result the caller can't reach: a typed result's nested arrays and hashes stay mutable, and a
       # background job reads it after the call returned. Built like the original (a typed result of the schema).
       def snapshot(ruby)
         schema = @definition.schema
         schema ? schema.build(Schema.plain(ruby), squished: false) : ruby
+      end
+
+      # A copy of an input with its Hashes, Arrays, and Strings copied all the way down (a cycle stays a cycle), so
+      # that the caller changing one after the call returned is not seen by compare:, squish_validate, include_when:,
+      # or the report. What isn't plain data (a model, a Struct, an Image, an IO) can't be copied without running its
+      # code, and is shared: an Image is immutable, and the others are the caller's own objects.
+      def copy(value, seen)
+        return seen[value] if seen.key?(value)
+
+        case value
+        when Hash then copy_hash(value, seen)
+        when Array then copy_array(value, seen)
+        when String then value.frozen? ? value : value.dup
+        else value
+        end
+      end
+
+      # Each container is recorded before its contents are copied, so one that holds itself reaches its own copy.
+      def copy_hash(hash, seen)
+        copied = seen[hash] = hash.dup.clear
+        hash.each { |key, item| copied[key] = copy(item, seen) }
+        copied
+      end
+
+      def copy_array(array, seen)
+        copied = seen[array] = array.dup.clear
+        array.each { |item| copied << copy(item, seen) }
+        copied
       end
 
       def chosen?

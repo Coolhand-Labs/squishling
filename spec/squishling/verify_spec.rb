@@ -97,6 +97,14 @@ RSpec.describe Squishling, ".verify" do
       expect(messages(klass)).to contain_exactly(/invalid data member: a=/)
     end
 
+    it "reports a $ref into an array index" do
+      schema = { type: "object", properties: { a: { anyOf: [{ "$ref": "#/properties/a/anyOf/0" }, { type: "null" }] } },
+                 required: ["a"], additionalProperties: false }
+      klass = squishling_class { squishling purpose: "p", output_schema: schema }
+
+      expect(messages(klass)).to include(%r{\$ref \(#/properties/a/anyOf/0\) .* array index})
+    end
+
     it "reports an object schema that lacks type: object, without a request" do
       adapter = FakeAdapter.new
       Squishling.config.adapter = adapter

@@ -742,6 +742,112 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
     end
   end
 
+  describe "max_total_file_bytes" do
+    after { Squishling.reset_config! }
+
+    def blobs(count) = Array.new(count) { |n| blob_class.new("#{png}#{n}", nil) }
+    def total_limit(bytes) = Squishling.configure { |config| config.max_total_file_bytes = bytes }
+
+    it "is 100 MB by default, and takes only positive integers or nil" do
+      expect(Squishling.config.max_total_file_bytes).to eq(100_000_000)
+      expect { Squishling.config.max_total_file_bytes = 0 }
+        .to raise_error(Squishling::ConfigurationError, /max_total_file_bytes/)
+      expect { Squishling.config.max_total_file_bytes = -1 }
+        .to raise_error(Squishling::ConfigurationError, /max_total_file_bytes/)
+      expect { Squishling.config.max_total_file_bytes = nil }.not_to raise_error
+    end
+
+    it "refuses a call whose files together are over it, though each is under max_file_bytes" do
+      total_limit(60)
+
+      expect { sent_request(files: blobs(3)) }
+        .to raise_error(Squishling::InputRejectedError, /over max_total_file_bytes \(60\)/)
+      expect { sent_request(files: blobs(2)) }.not_to raise_error
+    end
+
+    it "refuses a file before downloading it when the files already read leave no room" do
+      total_limit(40)
+      files = blobs(2)
+      allow(files.last).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(files:) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 29 bytes takes the call's files over max_total/)
+    end
+
+    it "refuses a file whose own size is over it before reading it" do
+      total_limit(10)
+      big = blob_class.new(png, nil)
+      allow(big).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(big:) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes takes the call's files over max_total/)
+    end
+
+    it "counts the files of separate arguments together, and names the path of the one that crosses it" do
+      total_limit(40)
+
+      expect { sent_request(first: blob_class.new(png, nil), second: blob_class.new(png, nil)) }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.second: .*max_total_file_bytes/)
+    end
+
+    it "bounds the read of a stream whose size isn't known" do
+      total_limit(10)
+      stream = Class.new do
+        def initialize = @reads = []
+        attr_reader :reads
+
+        def rewind = nil
+        def read(length = nil) = (@reads << length) && ("x" * (length || 1_000))
+      end.new
+
+      expect { sent_request(stream:) }.to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+      expect(stream.reads).to eq([11])
+    end
+
+    it "counts the explicit Images a call passes, which are already in memory" do
+      total_limit(40)
+      images = Array.new(2) { |n| Squishling::Image.new(data: "#{png}#{n}") }
+
+      expect { sent_request(images:) }
+        .to raise_error(Squishling::InputRejectedError, /the call's files total 58 bytes, which is over max_total/)
+    end
+
+    it "counts a file once when it is passed twice, since it is sent once" do
+      total_limit(40)
+      image = Squishling::Image.new(data: png)
+
+      expect { sent_request(a: image, b: image) }.not_to raise_error
+    end
+
+    it "holds what a sanitizer returns to it again" do
+      total_limit(40)
+      page = blob_class.new(png, nil)
+      klass.squish_sanitize { |value:, **| value.is_a?(String) && value.start_with?("page") ? page : value }
+
+      expect { sent_request(a: "page 1", b: "page 2") }
+        .to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+    end
+
+    it "does not mention a file's name or bytes" do
+      total_limit(10)
+      error = begin
+        sent_request(file: Pathname(write("secret-name.png", png)))
+      rescue Squishling::InputRejectedError => e
+        e
+      end
+
+      expect(error.message).to include("over max_total_file_bytes")
+      expect(error.message).not_to include("secret-name")
+      expect(error.message).not_to include("PNG")
+    end
+
+    it "is lifted by nil" do
+      total_limit(nil)
+
+      expect { sent_request(files: blobs(3)) }.not_to raise_error
+    end
+  end
+
   describe "adapter media types" do
     let(:text_only) do
       RubyLLM.models.all.find do |model|
