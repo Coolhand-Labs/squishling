@@ -184,6 +184,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `forward_rejected: false`. A judged harness sends the judge's provider the purpose, the call's full input, and both
   candidate outputs, uncapped and with no opt-out, so a judge on another provider sees the input too (see
   `docs/harnesses.md`, "The judge").
+- **Prompt caching stops at the system prompt by default.** `config.default_cache` is `:system` (`{ scope: :system }`):
+  the cache point goes at the end of the system prompt (the stable purpose and input note), so a call's own data is
+  never written to the cache; `true` (the request-wide point) is opt-in. `scope:` is Squishling's key and never reaches
+  a provider (`Cache.provider_options`). Only the RubyLLM adapter acts on it (RubyLLM's `cache_until_here`, with no
+  request-level `with_caching`); an adapter with no prompt caching of its own ignores `Request#cache`.
 - **Params can't override what Squishling owns.** Provider-specific params are merged into the request alongside
   what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected. A
   provider 400 is a `ConfigurationError`, never something a fallback absorbs.
@@ -253,7 +258,7 @@ The public surface is `Squishling.configure`/`config`, the adapter plugin point 
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
 `judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
 helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
-(with `cache` and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url`, and what an
+(with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url`, and what an
 adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`) and `Squishling::Document` (`data`,
 `media_type`, `data_uri`, `filename`) with the content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
 `include Squishling` DSL

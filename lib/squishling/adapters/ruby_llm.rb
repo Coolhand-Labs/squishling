@@ -116,7 +116,7 @@ module Squishling
       def ask(chat, request, content, attachments = nil)
         attachments ? chat.ask(content, with: attachments) : chat.ask(content)
       rescue ArgumentError => e
-        raise unless request.cache && e.message.match?(/caching/i) && raised_by_ruby_llm?(e)
+        raise unless request.cache && e.message.match?(/cach/i) && raised_by_ruby_llm?(e)
 
         raise configuration_error(request,
           "RubyLLM rejected the request, cache #{request.cache.inspect} (#{e.message})")
@@ -161,7 +161,7 @@ module Squishling
 
       def build_chat(request)
         chat = ::RubyLLM.chat(**model_options(request.model, request.provider))
-        chat.with_instructions(request.instructions)
+        apply_instructions(chat, request)
         chat.with_schema(request.schema)
         apply_params(chat, request)
         apply_cache(chat, request)
@@ -183,10 +183,33 @@ module Squishling
         raise configuration_error(request, "invalid params #{params.keys.inspect} (#{e.message})")
       end
 
+      # The system prompt. With system-scope caching it carries the cache point (RubyLLM's cache_until_here), so the
+      # provider caches the stable prompt and never the per-call data that follows it.
+      def apply_instructions(chat, request)
+        return chat.with_instructions(request.instructions) unless system_cache?(request)
+
+        begin
+          chat.with_instructions(request.instructions, cache_until_here: boundary_options(request.cache))
+        rescue ArgumentError => e
+          raise configuration_error(request, "invalid cache #{request.cache.inspect} (#{e.message})")
+        end
+      end
+
       # Prompt caching is only asked for when the request carries it: off sends no cache controls. RubyLLM checks the
-      # options when it renders the request, so an unusable one is reported by #ask.
+      # options when it renders the request, so an unusable one is reported by #ask. System scope sets no request-wide
+      # cache point: the one on the system prompt is all it asks for.
       def apply_cache(chat, request)
-        chat.with_caching(request.cache) if request.cache
+        chat.with_caching(Cache.provider_options(request.cache)) if request.cache && !system_cache?(request)
+      end
+
+      # RubyLLM's cache_until_here takes true for the provider's default lifetime, or options (only ttl:).
+      def boundary_options(cache)
+        options = Cache.provider_options(cache)
+        options.empty? || options # true is RubyLLM's "the provider's default lifetime"
+      end
+
+      def system_cache?(request)
+        Cache.scope(request.cache) == :system
       end
 
       # true: the model's default thinking; false: off; a Hash: { effort:, budget:, display: }.

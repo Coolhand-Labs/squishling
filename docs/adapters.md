@@ -238,7 +238,7 @@ Squishling.register_adapter(:acme, AcmeAdapter)
 | `messages` | The conversation so far, ending with the user message to answer. After invalid output, Squishling appends your previous answer and a retry message; you never keep history. Each `content` is a String, except a chat's first user message in a call with [images](#images-and-documents). |
 | `schema` | `{ "name", "description", "schema", "strict" => true }`: the strict structured-output payload, without the conditional keywords providers can't take. |
 | `params` | The resolved [generation params](configuration.md#generation-params): the portable `:temperature`, `:max_output_tokens`, `:thinking`, plus provider-specific keys. Squishling has already rejected the keys it owns. Translate the portable ones for your provider; pass the rest through if it takes them. |
-| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Ignore it if your provider has no prompt caching or caches on its own. |
+| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Its `scope:` key (Squishling's own, so don't pass it to the provider) says where the cache point goes: `:system` puts it at the end of the system prompt, so per-call data isn't written to the cache; `:request` (or no `scope:`) puts it at the end of the whole request. Squishling's default is `{ scope: :system }`. Ignore the whole thing if your provider has no prompt caching or caches on its own. |
 
 ### The response
 
