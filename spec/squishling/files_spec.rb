@@ -493,6 +493,15 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         }
     end
 
+    it "masks a Symbol key that isn't identifier-shaped, and a key that is neither a String nor a Symbol" do
+      [:"jane@example.com", 42].each do |key|
+        expect { sent_request(patients: { key => StringIO.new("") }) }
+          .to raise_error(Squishling::InputRejectedError) { |error|
+            expect(error.rejections.map(&:path)).to eq(["arguments.patients[key]"])
+          }
+      end
+    end
+
     it "sends plain String keys, whatever the key was marked as while its path was built" do
       body, = Squishling::Payload.build({ arguments: { chart: { mrn: "1", "jane_doe" => "2" } } }, "x")
 

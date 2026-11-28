@@ -46,9 +46,9 @@ as a file: a string that names a path would let input choose which file leaves t
 happens to start with `%PDF-` is still text. Only the LLM path reads files: the Ruby path gets exactly what was passed.
 
 A file that is empty, can't be read, or is over a limit raises `InputRejectedError` before any request, naming where it
-was (`arguments.scan`) but never the file. Only a Symbol Hash key (a name you chose in code) appears in that path; every
-String key, identifier-shaped or not (`"MRN12345"`, `"jane_doe"`), appears as `[key]`. A binary String that is neither
-a known file nor UTF-8 text is refused too.
+was (`arguments.scan`) but never the file. Only an identifier-shaped Symbol Hash key (a name you chose in code)
+appears in that path; every String key, identifier-shaped or not (`"MRN12345"`, `"jane_doe"`), appears as `[key]`. A
+binary String that is neither a known file nor UTF-8 text is refused too.
 
 ### Arrays of files
 
