@@ -39,6 +39,9 @@ assert_sent_arguments fake, { sample_turns: turns }       # what left the proces
 assert_includes fake.requests.last.errors, "regex is not a valid Ruby regex"   # the re-ask carried them
 ```
 
+A reply that fails a field's [`validate:` rule](schemas.md#rules-for-one-field-validate) is re-asked like one that fails
+`squish_validate`: `fake.requests.last.errors` holds the field-prefixed message (`"regex: must be a single line"`).
+
 A reply is one of:
 
 | Reply | The model… |

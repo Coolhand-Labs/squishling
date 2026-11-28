@@ -115,7 +115,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `Testing.with_apprentice`, gets the same report). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
-  `model_derived?`, and the developer's own `squish_validate` messages).
+  `model_derived?`, and the developer's own `squish_validate` and field `validate:` messages).
   A provider's or transport's own message is the same: ours carry the error class and HTTP status (a 400's
   `RequestRejectedError` adds the body's status and code when they are plain tokens, as `provider_status` and
   `provider_code`). The cause chain is covered too, since error trackers walk it: only adapters set `cause`, and an
@@ -257,7 +257,8 @@ helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter
 adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`) and `Squishling::Document` (`data`,
 `media_type`, `data_uri`, `filename`) with the content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
 `include Squishling` DSL
-(`squishling` — including its
+(`validate:` on a top-level `output_schema` field, with `Squishling::FieldValidation` for a prebuilt schema class
+to opt in, and `Schema#field_validators`; `squishling` — including its
 `model:`/`escalation:` (steps with `model:`, `attempts:`, `priority:`, `rotate:`, `provider:`, `adapter:`, `params:`,
 `cache:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),

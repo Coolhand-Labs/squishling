@@ -139,7 +139,7 @@ module Squishling
     def output_schema(schema = nil, &block)
       return squishling_lookup(:@squishling_output_schema) if schema.nil? && block.nil?
 
-      @squishling_output_schema = block ? Schematist::Schema.create(&block) : schema
+      @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
     # Routing predicate, called with the method's inputs as keywords and evaluated against the
@@ -225,7 +225,7 @@ module Squishling
       provider: nil, params: nil, cache: nil, harness: nil, when: nil, fallback: nil, validate: nil,
       sanitize: nil, squawk: nil, squawk_on: nil, max_total_output_tokens: nil, max_total_input_tokens: nil,
       apprentice_mode: nil, call_id: nil, &schema_block)
-      schema = schema_block ? Schematist::Schema.create(&schema_block) : output_schema
+      schema = schema_block ? FieldValidation.create(&schema_block) : output_schema
       model = ModelPath.declare(model, escalation, "#{self} squish")
       raise ConfigurationError, "#{self} squish: provider: needs a model: or escalation:" if provider && !model
 

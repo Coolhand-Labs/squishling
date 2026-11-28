@@ -67,7 +67,8 @@ module Squishling
 
     # One entry of #error_details: the message and where it came from.
     #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property)
-    #   :validator   your own squish_validate message, verbatim (so it holds model values only if you interpolate them)
+    #   :validator   your own squish_validate or field validate: message, verbatim (so it holds model values only if you
+    #                interpolate them)
     #   :parse       a message about a response or return value that didn't parse (not valid JSON, empty,
     #                a value JSON can't represent)
     #   :squishling  any other text Squishling or a custom harness wrote
