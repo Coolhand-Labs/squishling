@@ -27,7 +27,9 @@ module Squishling
     # Shadow runs a background runner hadn't finished within 5 seconds (see Apprentice.drain).
     PENDING = "apprentice shadow runs were still pending after 5 seconds; drain them (Squishling::Apprentice.drain) " \
               "before the test ends"
-    private_constant :PENDING
+    # stub_result's value when it is not given, since false and nil are values too (a boolean or nullable schema).
+    NOT_GIVEN = Object.new.freeze
+    private_constant :PENDING, :NOT_GIVEN
 
     class << self
       # Makes the scripted Adapter the one every squished call goes through (also for steps that name another
@@ -64,8 +66,17 @@ module Squishling
       end
 
       # See Stubs.result: Klass.call returns a real, schema-validated result of the method's type.
-      def stub_result(klass, attrs = nil, method: :call, squished: true, **more, &)
-        Stubs.result(klass, Schema.jsonify((attrs || {}).merge(more)), method:, squished:, &)
+      def stub_result(klass, attrs = NOT_GIVEN, method: :call, squished: true, **more, &)
+        Stubs.result(klass, Schema.jsonify(stubbed_value(attrs, more)), method:, squished:, &)
+      end
+
+      # The value a stub returns: keywords alone, a Hash with keywords added, or any one value (false and nil included).
+      def stubbed_value(attrs, more)
+        return more if attrs.equal?(NOT_GIVEN)
+        return attrs if more.empty?
+        return attrs.merge(more) if attrs.is_a?(Hash)
+
+        raise ArgumentError, "stub_result takes one value, or a Hash and keywords, not #{attrs.class} and keywords"
       end
 
       # See Stubs.error: Klass.call raises the real error class with realistic attributes.

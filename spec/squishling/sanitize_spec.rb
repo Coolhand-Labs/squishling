@@ -45,6 +45,43 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  describe "a method's sanitizer survives a redeclaration" do
+    let(:redact) { ->(value:, **) { value.is_a?(String) ? value.gsub(/\d{3}-\d{2}-\d{4}/, "[SSN]") : value } }
+
+    it "keeps the parent's method-level sanitizer when a subclass redeclares the method" do
+      klass.squish(:call, sanitize: redact) { integer :total }
+      child = Class.new(klass) { squish :call, purpose: "Summarize it differently." }
+      klass_under_test = child
+      fake = fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      klass_under_test.call(note: "ssn 123-45-6789")
+
+      expect(fake.requests.first.arguments["note"]).to eq("ssn [SSN]")
+    end
+
+    it "keeps an earlier declaration's sanitizer when the same class declares the method again" do
+      klass.squish(:call, sanitize: redact) { integer :total }
+      klass.squish(:call, purpose: "Again.") { integer :total }
+      fake = fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      klass.call(note: "ssn 123-45-6789")
+
+      expect(fake.requests.first.arguments["note"]).to eq("ssn [SSN]")
+    end
+
+    it "runs the parent's, then the child's, in order" do
+      seen = []
+      klass.squish(:call, sanitize: ->(value:, **) { value.tap { seen << :parent if value == "x" } }) { integer :total }
+      child = Class.new(klass)
+      child.squish(:call, sanitize: ->(value:, **) { value.tap { seen << :child if value == "x" } }) { integer :total }
+      fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      child.call(note: "x")
+
+      expect(seen).to eq(%i[parent child])
+    end
+  end
+
   describe "what it is offered" do
     it "offers every node, parents first, with its path" do
       seen = []
@@ -159,6 +196,27 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
       request = sent_request(fax: (1..3).map { |n| "II*\x00#{n}".b + ("t" * 10) })
 
       expect(request.documents.size).to eq(1)
+    ensure
+      Squishling.reset_config!
+    end
+
+    it "refuses a sanitizer that keeps wrapping what it returns, rather than overflowing the stack" do
+      klass.squish_sanitize { |value:, **| value.is_a?(String) ? { wrapped: value } : value }
+
+      expect { sent_request(note: "x") }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.note.*nested too deeply/)
+    end
+
+    it "holds the files the call ends up sending to max_files, even when no one sanitizer's pass crosses it" do
+      pair = ->(value, marker) { value == marker ? (1..2).map { |n| StringIO.new("%PDF-1.7 #{marker}#{n}") } : value }
+      Squishling.configure do |config|
+        config.max_files = 2
+        config.sanitizer = ->(value:, **) { pair.call(value, "outer") }
+      end
+      klass.squish_sanitize { |value:, **| pair.call(value, "inner") }
+
+      expect { sent_request(first: "outer", second: "inner") }
+        .to raise_error(Squishling::InputRejectedError, /4 files is over max_files \(2\)/)
     ensure
       Squishling.reset_config!
     end

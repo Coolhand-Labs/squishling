@@ -21,6 +21,12 @@ module Squishling
       # A feedback's explanation is cut to this, since a validate: message can interpolate a long value.
       MAX_EXPLANATION_LENGTH = 1_000
 
+      # How many rejected responses' feedback can be waiting to be sent at once; one beyond that is dropped and logged.
+      MAX_PENDING_FEEDBACK = 100
+
+      FEEDBACK_LOCK = Mutex.new
+      private_constant :FEEDBACK_LOCK
+
       # Whether Coolhand is loaded, new enough to declare workloads, and set up to send logs.
       def self.available?
         return false unless defined?(::Coolhand) && ::Coolhand.respond_to?(:with_context)
@@ -41,6 +47,30 @@ module Squishling
         end
       rescue StandardError
         false
+      end
+
+      # The one background worker behind every Coolhand outer-loop agent's rejection feedback (OuterLoopAgent.resolve
+      # builds an agent per request, so it can't be held by one): a single thread draining a bounded queue, started on
+      # first use. A burst of rejections, or a slow Coolhand, queues up to MAX_PENDING_FEEDBACK batches and drops the
+      # rest.
+      # Internal (not public API); tests wait on it with .drain.
+      def self.feedback_runner
+        FEEDBACK_LOCK.synchronize do
+          @feedback_runner ||= Apprentice::ThreadRunner.new(size: 1, max_queue: MAX_PENDING_FEEDBACK,
+            name: "Coolhand feedback")
+        end
+      end
+
+      # Waits until the feedback queued so far has been sent, for up to timeout seconds (nil: as long as it takes).
+      # Returns whether it has (true when none was ever queued). For tests and a graceful shutdown.
+      def self.drain(timeout: nil)
+        runner = FEEDBACK_LOCK.synchronize { @feedback_runner }
+        runner.nil? || runner.drain(timeout:)
+      end
+
+      # Drops the shared worker, so the next feedback starts a fresh one. For tests, when a spec left it stuck.
+      def self.reset_feedback_runner!
+        FEEDBACK_LOCK.synchronize { @feedback_runner = nil }
       end
 
       def self.load_library
@@ -78,10 +108,11 @@ module Squishling
       # result, found by its client id: liked when it matched the Ruby result, otherwise disliked with the Ruby result
       # as the revised output. Nothing is sent without such a request (the LLM failed), without a verdict (compare:
       # raised), or with a coolhand gem that can't tag logs with client ids. It is sent right away, from the shadow
-      # run's job: Coolhand sends its logs from a background queue, so the feedback can arrive before the log it names;
-      # attaching it then is up to the Coolhand server, which matches the two by client_unique_id. (Coolhand.flush
-      # can't confirm the log was delivered, and waits on every queued log, so it isn't used.) Coolhand's feedback call
-      # doesn't raise.
+      # run's job, with no Coolhand.flush (which waits on every queued log and can't confirm delivery). Coolhand 0.13+
+      # makes feedback that names a client_unique_id wait for that request's own log when it was queued in this
+      # process, and skips it if that log failed; on 0.12 the feedback can arrive before its log, and attaching it then
+      # is up to the Coolhand server, which matches the two by client_unique_id. Coolhand's feedback call returns nil
+      # on a failure instead of raising, and nothing here retries it.
       def apprentice(review)
         return if review.request_id.nil? || review.match.nil?
         return unless self.class.client_ids? && ::Coolhand.respond_to?(:feedback_service)
@@ -102,12 +133,15 @@ module Squishling
       # that produced it, with the message as its explanation. The messages are the ones that went back to the model:
       # the parse, schema, field validate: and squish_validate failures (the cap's "and N more" notice is skipped).
       # Nothing is sent without a request id, with a coolhand gem that can't tag logs with client ids, or when
-      # config.coolhand_rejection_feedback is false. The feedback goes from a short-lived thread, in order: each one is
-      # an HTTP request, which the call shouldn't wait on (newer coolhand gems also hold feedback until its log has been
-      # delivered, up to a timeout; with 0.12 it can arrive before the log it names, as the apprentice's does). The
-      # thread's own failures (finding the service included) are logged, never raised, since the call it belongs to is
-      # still running. A process that exits right after the call can lose feedback still waiting to be sent. The
-      # messages can quote text the model chose (see OuterLoopAgent::Rejection), which Coolhand already holds in the
+      # config.coolhand_rejection_feedback is false.
+      # The feedback goes from one background worker (see .feedback_runner), in order: each one is an HTTP request,
+      # which the call shouldn't wait on (newer coolhand gems also hold feedback until its log has been delivered, up
+      # to a timeout; with 0.12 it can arrive before the log it names, as the apprentice's does). At most
+      # MAX_PENDING_FEEDBACK rejections wait at once: a burst of them, or a slow Coolhand, drops the rest (logged), so
+      # a model that keeps failing can't pile up threads. The worker's own failures (finding the service included) are
+      # logged, never raised, since the call it belongs to is still running. A process that exits right after the call
+      # gives the feedback still waiting a few seconds to be sent.
+      # The messages can quote text the model chose (see OuterLoopAgent::Rejection), which Coolhand already holds in the
       # logged response.
       def invalid_output(rejection)
         return if rejection.request_id.nil? || !Squishling.config.coolhand_rejection_feedback
@@ -142,12 +176,21 @@ module Squishling
       end
 
       def send_in_background(feedbacks)
-        Thread.new do
-          service = ::Coolhand.feedback_service
-          feedbacks.each { |feedback| service.create_feedback(feedback) }
-        rescue StandardError => e
-          Squishling.config.logger&.warn("[Squishling] Coolhand feedback was not sent (#{e.class})")
-        end
+        self.class.feedback_runner.call(-> { deliver(feedbacks) })
+      rescue ThreadError => e
+        # No thread to send from: telemetry must not replace the InvalidOutputError the call is about to raise.
+        warn_not_sent(e)
+      end
+
+      def deliver(feedbacks)
+        service = ::Coolhand.feedback_service
+        feedbacks.each { |feedback| service.create_feedback(feedback) }
+      rescue StandardError => e
+        warn_not_sent(e)
+      end
+
+      def warn_not_sent(error)
+        Squishling.config.logger&.warn("[Squishling] Coolhand feedback was not sent (#{error.class})")
       end
 
       # The squished method, marked "(rescue)" when squish! handed it to the LLM. Not the purpose text, which can be

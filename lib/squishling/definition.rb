@@ -179,8 +179,9 @@ module Squishling
     end
 
     # The sanitizers a call runs, in order: the configuration's, each class in the chain (see
-    # ClassMethods#squish_sanitize), then the method's. All of them run.
-    def sanitizers = [*Squishling.config.sanitizers, *klass.squishling_sanitizers, @sanitizer].compact
+    # ClassMethods#squish_sanitize), then the method's, from every declaration of it down the class chain (a
+    # redeclaration doesn't drop an earlier one's). All of them run.
+    def sanitizers = [*Squishling.config.sanitizers, *klass.squishling_sanitizers, *@sanitizer].compact
 
     # The squish_fallback handler: the method's, else the class's (nil when there is none).
     def fallback

@@ -326,7 +326,7 @@ RSpec.describe Squishling::Adapter do
       allow(Gem).to receive(:loaded_specs).and_return("ruby_llm" => old)
 
       expect { Squishling.config.resolved_adapter }
-        .to raise_error(Squishling::ConfigurationError, /needs ruby_llm 2\.1 or newer, got 2\.0\.3/)
+        .to raise_error(Squishling::ConfigurationError, /needs ruby_llm 2\.2 or newer, got 2\.0\.3/)
     end
 
     it "fails the squished call, before any request, when there is no adapter to use" do
@@ -355,9 +355,9 @@ RSpec.describe Squishling::Adapter do
       expect([status.success?, output.lines.last]).to eq([true, "ok"])
     end
 
-    it "keeps every use of RubyLLM out of the code outside the RubyLLM adapter" do
+    it "keeps every use of RubyLLM out of the code outside the RubyLLM adapter's own files" do
       files = Dir[File.expand_path("../../lib/**/*.rb", __dir__)].reject do |file|
-        file.end_with?("adapters/ruby_llm.rb")
+        file.end_with?("adapters/ruby_llm.rb", "adapters/ruby_llm_attachments.rb")
       end
       uses = files.select do |file|
         code = File.readlines(file).reject { |line| line.strip.start_with?("#") }.join.gsub("Adapters::RubyLLM", "")

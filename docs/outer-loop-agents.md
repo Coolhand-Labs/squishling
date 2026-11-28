@@ -85,7 +85,10 @@ Anything else raises `ConfigurationError` when you assign it.
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach an
-outer-loop agent: it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route for output.
+outer-loop agent (the two exceptions are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages
+`invalid_output(rejection)` gets, which can quote a key name the model chose or a value your own validators put in
+their messages; see below): it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route
+for output.
 
 ## Supplying your own call id
 
@@ -125,7 +128,9 @@ class RecordTriage
 
   squishling model: "claude-haiku-4-5", call_id: :record_id # an input of the method
 
-  def call(record_id:, text:) = ...
+  def call(record_id:, text:)
+    # the Ruby implementation
+  end
 end
 
 RecordTriage.call(record_id: "rec-42", text: "...") # call_id "rec-42", requests "rec-42.1", ...
@@ -180,8 +185,13 @@ escalates or raises. The `Squishling::OuterLoopAgent::Rejection` (a `Data`) has:
 - `label`, `call_id`, `request_id`: the method, the call, and the request whose response was rejected.
 - `role`, `sample`, `attempt`, `attempts`, `model`, `apprentice`: where the request sat, as in [the call](#the-call).
 - `errors`: the `InvalidOutputError::Detail` list (`message`, `source`) that goes back to the model: parse, schema,
-  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose, and your own `validate:` and
-  `squish_validate` messages can interpolate the values they checked.
+  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose
+  (kept to one line and cut to 100 characters), and your own `validate:` and `squish_validate` messages can
+  interpolate the values they checked.
+
+Every outer-loop agent that defines the hook gets these messages, whatever it does with them, and so do the re-ask the model
+receives and `InvalidOutputError#message`; the sanitizer doesn't see them (they are built from the raw input). Keep
+your own messages to the field and the constraint, never the value.
 
 It carries messages, never the response. The [Coolhand outer-loop agent](coolhand.md#validation-feedback) uses it to send each
 message as feedback on the request. An exception it raises propagates, like any outer-loop agent's.

@@ -287,4 +287,15 @@ RSpec.describe Squishling::FieldValidation do
       expect(Squishling.verify(klass)).to be_ok
     end
   end
+
+  it "doesn't hold its rules in the cached Schema, which would keep the schema class from being collected" do
+    rule = ->(value, **) { "bad" unless value == "x" }
+    schema_class = described_class.create { string :a, validate: rule }
+    schema = Squishling::Schema.for(schema_class)
+
+    held = schema.instance_variables.map { |name| schema.instance_variable_get(name) }
+
+    expect(held.none? { |value| value.equal?(rule) }).to be(true) # not include(rule): Proc#=== would call it
+    expect(schema.field_validators).to eq(a: rule)
+  end
 end

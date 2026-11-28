@@ -121,7 +121,7 @@ and then the call returns. To keep the LLM's latency out of the call, give it a 
 ```ruby
 Squishling.configure do |config|
   config.apprentice_runner = :thread                         # the built-in pool
-  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)
+  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)  # name: labels its logs
   config.apprentice_runner = ->(job) { MY_POOL.post(&job) }  # your own: call job, eventually
   config.apprentice_runner = :inline                         # the default
 end
@@ -165,7 +165,8 @@ request:
 Over time that gives you the model's agreement rate with your Ruby code, per workload, in Coolhand. It needs coolhand
 0.12.0 or later, which tags each log with the request's id (`Coolhand.with_context(client_unique_id:)`), and a Coolhand
 server that matches feedback by that id (see [Apprentice feedback](coolhand.md#apprentice-feedback)). With an older gem
-the logs carry no id, so no feedback is sent and everything else works as before.
+the logs carry no id, so no feedback is sent and everything else works as before. From coolhand 0.13 the feedback also
+waits for its own log when it was queued in the same process.
 
 ## Turning it off
 

@@ -132,6 +132,7 @@ typed result, or raise the real error class, without `allow(...).to receive`:
 stub_squishling_result(PatternGenerator, regex: "x")                          # squished? is true
 stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the Ruby path would return it
 stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # for the block only
+stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
 stub_squishling_error(PatternGenerator, :invalid_output, errors: ["bad"], raw: "{}", attempts: 2, models: %w[a b])
 stub_squishling_error(PatternGenerator, :llm_error)           # also :configuration, :disagreement (candidates:, verdict:, reason:)
@@ -149,7 +150,7 @@ removed the stub (it is inert, but keeps the class alive), so stub the classes o
 squishling_validate(Klass, { "regex" => "[bad(" }, text: "x")   # => ["regex is not a valid Ruby regex"]
 squishling_fallback_for(Klass, Squishling::LLMError.new("x"), text: "x")   # the typed fallback result
 squishling_preview(Klass, text: "x")
-# => { system_prompt:, user_message:, images:, output_schema:, step: }   # for snapshot tests; makes no request
+# => { system_prompt:, user_message:, images:, documents:, output_schema:, step: }   # for snapshot tests; makes no request
 ```
 
 Arguments are keywords, or `args: [...]` for positional ones; `receiver:` supplies an instance for a class whose

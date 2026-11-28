@@ -42,6 +42,11 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but
   aren't checked.
+- **`apprentice_mode:`:** that the method has a Ruby implementation to run alongside the LLM, and that its `when:` and
+  `compare:` callables can be called with the method's inputs (a `compare:` takes the two results, then the inputs as
+  keywords or one Hash).
+- **`call_id:`:** that an input named there is an input of the method, and that a Proc can take them.
+- **`squish_sanitize`:** that each sanitizer, at every level, is a callable that takes keywords only.
 - **Field rules:** that each [`validate:`](schemas.md#rules-for-one-field-validate) rule responds to `call`, and that a
   Proc rule takes the value, has no required keyword that isn't an input, and (as a lambda) accepts every input.
 - **The adapter** (once): that `config.adapter`, or RubyLLM's, can be built. When `config.adapters` names others, that

@@ -134,7 +134,7 @@ end
 gem "squishling"
 ```
 
-Requires Ruby 3.3+ and an [adapter](docs/adapters.md) to reach a model: the `ruby_llm` gem (2.1+; Squishling uses it
+Requires Ruby 3.3+ and an [adapter](docs/adapters.md) to reach a model: the `ruby_llm` gem (2.2+; Squishling uses it
 automatically when it is in your bundle), or any OpenAI-compatible endpoint, which needs no extra gem. Squishling no
 longer installs or requires `ruby_llm` for you, so add `gem "ruby_llm"` next to it if you use RubyLLM (and
 `require "ruby_llm"` before `RubyLLM.configure` if your app doesn't load its Gemfile with `Bundler.require`). With RubyLLM,
@@ -155,8 +155,10 @@ A squishling class needs a **purpose** (the system prompt) and an **output schem
 validated on both paths). A squished call goes to the LLM when:
 
 - its `squish_when` predicate is truthy for these inputs,
-- the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`), or
-- the Ruby implementation calls `squish!`.
+- the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`),
+- the Ruby implementation calls `squish!`, or
+- the Ruby implementation raises an error a [`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue)
+  declares.
 
 Otherwise the Ruby runs, and whatever it returns is validated and typed like LLM output.
 

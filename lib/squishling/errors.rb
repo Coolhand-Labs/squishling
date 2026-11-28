@@ -66,7 +66,8 @@ module Squishling
     CUTOFF_NOTE = "cut off at the output token limit"
 
     # One entry of #error_details: the message and where it came from.
-    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property)
+    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property), as a
+    #                JSON pointer kept to one line and POINTER_LIMIT characters (see Schema#validate)
     #   :validator   your own squish_validate or field validate: message, verbatim (so it holds model values only if you
     #                interpolate them)
     #   :parse       a message about a response or return value that didn't parse (not valid JSON, empty,
@@ -81,7 +82,8 @@ module Squishling
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
-        super
+        # Frozen: the same String goes to the outer-loop agent, the re-ask message, and InvalidOutputError#errors.
+        super(message: -message.to_s, source:)
       end
 
       # Whether the message can contain text the model chose, so a sink with its own control syntax should escape

@@ -314,11 +314,19 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
   long prompt that is called once and never again costs slightly more with caching on; set `cache: false` for it.
   `:system` keeps that to the stable prompt; `true` also writes each call's data.
 - **Not every model takes cache controls.** A model that can't cache may reject them (a provider 400, which is a
-  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step.
+  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step. Whether a
+  model takes them is for the adapter, and so for RubyLLM, to know: with the RubyLLM adapter, AWS Bedrock takes a
+  cache point only for Claude and Nova models, so for any other Bedrock model (Llama, Mistral, and so on) set
+  `cache: false`. The default now sends one, where 0.7.0's did not for such models.
 - **A prefix below the model's minimum is not cached.** Providers ignore caching under a model-specific minimum, so a
   short prompt is a harmless no-op, not an error.
 - **An option the provider doesn't take raises `ConfigurationError`** when the request is made (Anthropic accepts `ttl`,
   for instance). Explicit Gemini content caches (`id:`) are not supported.
+- **`cache_control` can't be set through `params:` with the RubyLLM adapter.** It would put a cache point on the whole
+  request, which is what `cache: true` or `cache: { scope: :request }` is for; the call raises `ConfigurationError`
+  pointing to `cache:`, before any request. The OpenAI-compatible adapter doesn't act on `cache`, so it passes a
+  `cache_control` param on to the server like any other. A routing hint such as OpenAI's `prompt_cache_key` doesn't move
+  the cache point and is allowed everywhere.
 - **Judgments** (`type: :judgment` judges) don't use a chat, so they are never cached.
 - **Token budgets** count the tokens written to the cache but not those read back, so a hit doesn't spend
   `max_total_input_tokens`; `budget_counts_cache_reads = true` counts reads too.

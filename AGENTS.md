@@ -112,10 +112,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   exceptions raised by the user's own Ruby code.
 - **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, and an
   apprentice's opt-in `report:` hook** (its `llm:` result; `config.apprentice_listener`, set only by
-  `Testing.with_apprentice`, gets the same report). Error
+  `Testing.with_apprentice`, gets the same report), plus the failure messages an outer-loop agent's `invalid_output(rejection)`
+  is given (see the outer-loop agents bullet: they can quote a model-chosen key name, and the Coolhand outer-loop agent sends them to
+  Coolhand by default). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
-  `model_derived?`, and the developer's own `squish_validate` and field `validate:` messages).
+  `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
+  the developer's own `squish_validate` and field `validate:` messages).
   A provider's or transport's own message is the same: ours carry the error class and HTTP status (a 400's
   `RequestRejectedError` adds the body's status and code when they are plain tokens, as `provider_status` and
   `provider_code`). The cause chain is covered too, since error trackers walk it: only adapters set `cause`, and an
@@ -172,12 +175,21 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **File bytes leave only to the provider.** A `Squishling::Image` or `Document` argument goes to the provider (and a
   chat judge's) as a content part, with a placeholder in the JSON input; `inspect`/`to_s`/`as_json`/`to_json`/YAML
   describe it without its bytes or an image URL's query (Marshal refuses; see `Concealed`), so logs, errors, `squawk`, and serializers never
-  carry them. An adapter that doesn't declare `images?` is never sent content parts.
+  carry them. An adapter that doesn't declare `images?` is never sent content parts. Squishling never downloads an
+  image's URL, and the RubyLLM adapter hands RubyLLM the URL's media type (`Image.from_url(url, media_type:)`, or its
+  extension), so RubyLLM doesn't download one to find the type out: an image URL with no known type is a
+  `ConfigurationError` there. The RubyLLM adapter also builds each chat with RubyLLM's `auto_upload_large_files` off, so
+  a file never goes to a provider's Files API, only inline with the request.
 - **Only named context leaves the process.** The LLM sees method arguments, `squish_context` values, a
   `squish!` call's `context:`, and source the developer explicitly passes to `append_to_purpose` — never
   instance variables wholesale. Exceptions in context are sent as class and message only. An object that isn't plain
   data (not a JSON primitive, `Time`/`Date`, container, `Struct`/`Data`/`OpenStruct`, `Image`, or exception) raises
   `ConfigurationError` unless it defines `to_squishling`, so `as_json`/`to_json` can't send a model's every attribute.
+  `to_squishling` wins over everything else except a `String`, `Image`, or `Document` (it is checked first in
+  `Payload::Normalizer#call`, so it also shapes a `Struct`, `Data`, exception, or container subclass); an object is read as a file only when nothing more explicit
+  applies: an `OpenStruct`'s members come first, then the duck-typed file shapes (`Normalizer#other`). An input nested
+  about 100 levels deep (JSON's own limit, which the call's own `arguments`/`context` wrapper counts toward) is an
+  `InputRejectedError`, not a stack overflow.
   Model-generated output goes to a provider in two places. Escalating to a new step forwards the previous step's
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
@@ -190,7 +202,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   a provider (`Cache.provider_options`). Only the RubyLLM adapter acts on it (RubyLLM's `cache_until_here`, with no
   request-level `with_caching`); an adapter with no prompt caching of its own ignores `Request#cache`.
 - **Params can't override what Squishling owns.** Provider-specific params are merged into the request alongside
-  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected. A
+  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected, and the RubyLLM adapter also
+  refuses a `cache_control` param (`Cache.check_params!`: `cache:` owns where its cache point sits; the OpenAI-compatible
+  adapter has no `cache:` and passes it on). A
   provider 400 is a `ConfigurationError`, never something a fallback absorbs.
 - **No silent shadowing.** `include Squishling` raises `ConfigurationError` if the class inherits a method it would
   override (`Collisions`), and only adds the `result` alias when the class has no `result`. Classes' own methods win.
@@ -222,12 +236,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   result (see the apprentice bullet), never the model's output. An optional `invalid_output(rejection)` gets an
   `OuterLoopAgent::Rejection` for each response that failed the output check (request id, where it sat, and the
   `InvalidOutputError::Detail` messages that went back to the model, never the response; a `model_derived?` message
-  can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand outer-loop agent
-  sends each message as `dislike` feedback from a background thread, unless `config.coolhand_rejection_feedback` is
-  false (default true: Coolhand already receives the logged response, but these messages are a second copy of what it
-  can quote).
-  An outer-loop agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when the `coolhand` gem is loaded and
-  configured (no gem dependency, and it must never break a call it can't declare).
+  can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand
+  outer-loop agent sends each message as `dislike` feedback from one bounded background worker
+  (`OuterLoopAgents::Coolhand.feedback_runner`, an `Apprentice::ThreadRunner` of one thread and at most 100 pending
+  batches; extras are dropped and logged), unless `config.coolhand_rejection_feedback` is false (default true: Coolhand
+  already receives the logged response, but these messages are a second copy of what it can quote). An outer-loop
+  agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
+  the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while
@@ -260,13 +275,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 ## Public API
 
-The public surface is `Squishling.configure`/`config`, the adapter plugin point (`config.adapter`,
+The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter`,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
 `judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
 helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
-(with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url`, and what an
-adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`) and `Squishling::Document` (`data`,
-`media_type`, `data_uri`, `filename`) with the content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
+(with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
+adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)
+and `Squishling::Document` (`data`, `media_type`, `data_uri`, `filename`, `bytesize`, and `Document::MEDIA_TYPES`) with the
+content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
 `include Squishling` DSL
 (`validate:` on a top-level `output_schema` field, with `Squishling::FieldValidation` for a prebuilt schema class
 to opt in, and `Schema#field_validators`; `squishling` — including its
@@ -276,7 +292,8 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
-`squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`), `squish_fallback`, `squish_rescue` (`as:` and the
+`squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
+`path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
@@ -284,7 +301,8 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
 `apprentice_runner`, `apprentice_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
-`default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent`, `squawk_on`, and `squawk`, whose
+`default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
+`Squishling::OuterLoopAgents::Coolhand`, or your own), `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`),
 `Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes
@@ -292,7 +310,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
-`max_queue:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
+`max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The verification surface is public too: `Squishling.verify`/`verify!`/
