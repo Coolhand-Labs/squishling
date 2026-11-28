@@ -262,4 +262,26 @@ RSpec.describe Squishling::Schema do
       expect(validation.validate({ "home" => {} })).not_to be_empty
     end
   end
+
+  describe ".plain" do
+    let(:schema) do
+      described_class.new({ "type" => "object", "properties" => { "name" => { "type" => "string" } },
+                            "required" => ["name"], "additionalProperties" => false })
+    end
+
+    it "returns a typed result as string-keyed JSON data" do
+      expect(described_class.plain(schema.build({ "name" => "a" }, squished: true))).to eq("name" => "a")
+    end
+
+    it "returns bare JSON values as themselves" do
+      expect(described_class.plain("yes")).to eq("yes")
+      expect(described_class.plain(%w[foo bar])).to eq(%w[foo bar])
+    end
+
+    it "unwraps typed results held in an Array" do
+      typed = schema.build({ "name" => "a" }, squished: false)
+
+      expect(described_class.plain([typed])).to eq([{ "name" => "a" }])
+    end
+  end
 end
