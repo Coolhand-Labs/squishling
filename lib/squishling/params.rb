@@ -13,10 +13,6 @@ module Squishling
       tool_choice toolConfig tool_config schema functions function_call
     ].freeze
 
-    # Request keys that set a cache point. `cache:` decides where it sits (the system prompt by default, so a call's
-    # own data is never written to the cache), and a param of this name would put one on the whole request again.
-    CACHE_KEYS = %i[cache_control].freeze
-
     # Some protocols carry the structured-output format (or tool selection) inside a container that is
     # itself allowed, because it also holds ordinary settings (Gemini's topK, Mistral's top_p, ...). RubyLLM
     # deep-merges provider options, so these nested keys would override the strict format just like the
@@ -40,7 +36,6 @@ module Squishling
       raise ConfigurationError, "#{label} must be a Hash, got #{params.class}" unless params.is_a?(Hash)
 
       params = params.transform_keys(&:to_sym)
-      reject_reserved!(params, CACHE_KEYS, label, "; use cache:")
       reject_reserved!(params, RESERVED_KEYS, label, "; use model:/provider:/output_schema")
       reject_nested_reserved!(params, label)
       params[:thinking] = normalize_thinking(params[:thinking], label) unless params[:thinking].nil?

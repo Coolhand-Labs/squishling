@@ -161,6 +161,7 @@ module Squishling
       # and raises ArgumentError before any request is sent.
       def apply_params(chat, request)
         params = request.params
+        Cache.check_params!(params, request.label)
         rest = params.except(:temperature, :thinking, :max_output_tokens)
         chat.with_temperature(params[:temperature]) if params.key?(:temperature)
         chat.with_max_output_tokens(params[:max_output_tokens]) if params.key?(:max_output_tokens)

@@ -112,11 +112,12 @@ rejected responses, and observers are renamed to outer-loop agents.
   it reaches the re-ask, `InvalidOutputError#message`, an outer-loop agent's `invalid_output`, or Coolhand. The rest of the
   message, the schema's own text such as an enum's values, is left whole, and a normal message is unchanged. Messages
   from your own `squish_validate` and `validate:` are never touched. (#131)
-- **Behavior change:** a `params:` that sets `cache_control` now raises `ConfigurationError` (at class definition, like
-  the other reserved keys), pointing to `cache:`. Squishling's `cache:` decides where the cache point sits, and a
-  `cache_control` param would put one on the whole request again, which is what the new `:system` default avoids. Use
-  `cache: true`, or `cache: { scope: :request }` with its provider options. `prompt_cache_key` and other routing hints
-  are not affected. (#131)
+- **Behavior change:** with the RubyLLM adapter, a `params:` that sets `cache_control` now raises `ConfigurationError`
+  when the call is made (before any request), pointing to `cache:`. Squishling's `cache:` decides where the cache point
+  sits, and a `cache_control` param would put one on the whole request again, which is what the new `:system` default
+  avoids. Use `cache: true`, or `cache: { scope: :request }` with its provider options. The OpenAI-compatible adapter
+  doesn't act on `cache`, so it still passes a `cache_control` param on to the server, and `prompt_cache_key` and other
+  routing hints are not affected by either adapter. (#131)
 - **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
   (`Configuration::DEFAULT_CACHE` is `{ scope: :system }`). With the RubyLLM adapter on Anthropic Claude, each call used
   to write "system prompt + this call's data", which a later call with different data never read; now it writes the

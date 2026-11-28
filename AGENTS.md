@@ -201,8 +201,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   a provider (`Cache.provider_options`). Only the RubyLLM adapter acts on it (RubyLLM's `cache_until_here`, with no
   request-level `with_caching`); an adapter with no prompt caching of its own ignores `Request#cache`.
 - **Params can't override what Squishling owns.** Provider-specific params are merged into the request alongside
-  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected, and so does
-  `cache_control` (`Params::CACHE_KEYS`: `cache:` owns where the cache point sits). A
+  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected, and the RubyLLM adapter also
+  refuses a `cache_control` param (`Cache.check_params!`: `cache:` owns where its cache point sits; the OpenAI-compatible
+  adapter has no `cache:` and passes it on). A
   provider 400 is a `ConfigurationError`, never something a fallback absorbs.
 - **No silent shadowing.** `include Squishling` raises `ConfigurationError` if the class inherits a method it would
   override (`Collisions`), and only adds the `result` alias when the class has no `result`. Classes' own methods win.

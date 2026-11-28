@@ -342,6 +342,22 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         )
       end
 
+      it "refuses cache_control, which would put a cache point on the whole request, before any request" do
+        stub_chat("{}")
+
+        expect { adapter.complete(adapter_request(params: { cache_control: { type: "ephemeral" } })) }
+          .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params.*use cache:/)
+        expect(chats.first.asked).to be_empty
+      end
+
+      it "lets prompt_cache_key through, which only routes requests and doesn't move the cache point" do
+        stub_chat("{}")
+
+        adapter.complete(adapter_request(params: { prompt_cache_key: "triage" }))
+
+        expect(chats.first.generation).to eq(provider_options: { prompt_cache_key: "triage" })
+      end
+
       it "sends nothing extra when no params are set" do
         stub_chat("{}")
 
