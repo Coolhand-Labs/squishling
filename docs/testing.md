@@ -132,6 +132,7 @@ typed result, or raise the real error class, without `allow(...).to receive`:
 stub_squishling_result(PatternGenerator, regex: "x")                          # squished? is true
 stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the Ruby path would return it
 stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # for the block only
+stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
 stub_squishling_error(PatternGenerator, :invalid_output, errors: ["bad"], raw: "{}", attempts: 2, models: %w[a b])
 stub_squishling_error(PatternGenerator, :llm_error)           # also :configuration, :disagreement (candidates:, verdict:, reason:)

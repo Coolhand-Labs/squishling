@@ -175,7 +175,7 @@ rejected responses, and observers are renamed to outer-loop agents.
   `result(false)` and `result(nil)` now build a result (they built `{}`, which failed validation), and
   `Testing.stub_result` takes a bare value, so a boolean or nullable result can be stubbed. On an object schema,
   `result(nil)` and `result(false)` now say "value at root is not an object" where they said "missing required
-  properties", and `result(nil, name: "x")` raises. (#131)
+  properties", and `stub_result(klass, nil, name: "x")` (a value and keywords) raises `ArgumentError`. (#131)
 - A method's `sanitize:` is no longer dropped when a subclass, or the same class, declares the method again with
   `squish`: the declarations' sanitizers add up, parent first. (#131)
 - An apprentice run whose LLM result is `nil` (a nullable schema) now reports its request id and model, so the Coolhand

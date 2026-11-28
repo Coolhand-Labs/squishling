@@ -145,7 +145,8 @@ module Squishling
           drain(timeout: EXIT_TIMEOUT)
           # What those runs queued for the Coolhand feedback worker: at_exit hooks run in the reverse order they were
           # registered, so the worker's own hook may already have run (and found nothing) before the last run finished.
-          # One deadline for both, so a stuck worker costs EXIT_TIMEOUT here, not twice that.
+          # One deadline for both (this runner's drain and the feedback worker's), so a stuck worker costs EXIT_TIMEOUT
+          # here, not twice that. Each runner's own hook waits separately, so exit can take a few EXIT_TIMEOUTs in all.
           OuterLoopAgents::Coolhand.drain(timeout: [deadline - Apprentice.clock, 0].max)
         end
       end

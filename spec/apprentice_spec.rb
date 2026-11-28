@@ -77,6 +77,28 @@ RSpec.describe "Squishling apprentice mode" do
       expect(metadata[:request_id]).to eq("#{metadata[:call_id]}.1")
     end
 
+    it "reports no request id when the run failed after an earlier sample produced a nil" do
+      hook = recorder
+      nullable = Class.new do
+        include Squishling
+
+        squishling harness: :squishsum, escalation: [{ model: "test-model", attempts: 1 }],
+          apprentice_mode: { report: hook }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      stub_llm_chats(["null"], [Squishling::LLMError.new("boom")])
+
+      expect(nullable.call).to eq("ruby")
+
+      report = sole(reports)
+      expect(report).to include(llm: nil, match: nil)
+      expect(report[:error]).to be_a(Squishling::LLMError)
+      expect(report[:metadata][:request_id]).to be_nil
+    end
+
     it "reports a mismatch, and still returns the Ruby result" do
       stub_llm(low)
 
