@@ -113,7 +113,7 @@ module Squishling
       safe = "#{safe[0, POINTER_LIMIT - 1]}…" if safe.length > POINTER_LIMIT
       return message if safe == pointer
 
-      message.include?(pointer) ? message.gsub(pointer) { safe } : "schema error at `#{safe}`"
+      message.include?(pointer) ? message.sub(pointer) { safe } : "schema error at `#{safe}`"
     end
 
     # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
