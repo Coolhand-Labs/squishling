@@ -42,6 +42,8 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but
   aren't checked.
+- **Field rules:** that each [`validate:`](schemas.md#rules-for-one-field-validate) rule responds to `call`, and that a
+  Proc rule takes the value, has no required keyword that isn't an input, and (as a lambda) accepts every input.
 - **The adapter** (once): that `config.adapter`, or RubyLLM's, can be built. When `config.adapters` names others, that
   check moves to each method: every `adapter:` a step or judge names must be configured, and the default adapter is
   only checked for the steps that use it.

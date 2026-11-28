@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "stringio"
-
 module Squishling
   module Adapters
     # Sends requests through RubyLLM (https://rubyllm.com): OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock,
@@ -105,10 +103,10 @@ module Squishling
       def replay_and_ask(chat, request)
         *history, last = request.messages
         history.each do |message|
-          text, attachments = split(message[:content], request)
+          text, attachments = RubyLLMAttachments.split(message[:content], request.label)
           chat.add_message({ role: message[:role], content: text, attachments: }.compact)
         end
-        ask(chat, request, *split(last[:content], request))
+        ask(chat, request, *RubyLLMAttachments.split(last[:content], request.label))
       end
 
       # RubyLLM checks a caching option against the provider when it renders the request, and raises ArgumentError for
@@ -116,42 +114,10 @@ module Squishling
       def ask(chat, request, content, attachments = nil)
         attachments ? chat.ask(content, with: attachments) : chat.ask(content)
       rescue ArgumentError => e
-        raise unless request.cache && e.message.match?(/caching/i) && raised_by_ruby_llm?(e)
+        raise unless request.cache && e.message.match?(/cach/i) && raised_by_ruby_llm?(e)
 
         raise configuration_error(request,
           "RubyLLM rejected the request, cache #{request.cache.inspect} (#{e.message})")
-      end
-
-      # A message's text and its files as RubyLLM attachments (nil when it has none).
-      def split(content, request)
-        return [content, nil] unless content.is_a?(Array)
-
-        text = content.filter_map { |part| part[:text] if part[:type] == :text }.join("\n\n")
-        files = content.filter_map { |part| attachment(part[:image] || part[:file], request) if part[:type] != :text }
-        [text, files]
-      end
-
-      # An image given by URL is built with its media type. Without one RubyLLM downloads the URL from this process to
-      # read the type from the response (any host it can reach, redirects followed), so a URL image that doesn't say
-      # what it is, by its extension or a media_type:, is a ConfigurationError rather than a request.
-      def attachment(file, request)
-        return url_attachment(file, request) if file.url?
-
-        source = StringIO.new(file.data)
-        return ::RubyLLM::Attachment.new(source, filename: file.filename, resolution: file.detail) if file.is_a?(Image)
-
-        ::RubyLLM::Attachment.new(source, filename: file.filename, mime_type: file.media_type)
-      end
-
-      def url_attachment(file, request)
-        unless file.media_type
-          raise configuration_error(request,
-            "the RubyLLM adapter needs the media type of an image given by URL, so it doesn't download the URL to " \
-            "find out: use Squishling::Image.from_url(url, media_type: \"image/png\") (or a URL ending in .png, " \
-            ".jpg, .jpeg, .gif, or .webp)")
-        end
-
-        ::RubyLLM::Attachment.new(file.url, mime_type: file.media_type, resolution: file.detail)
       end
 
       def tokens_of(response)
@@ -175,7 +141,7 @@ module Squishling
 
       def build_chat(request)
         chat = ::RubyLLM.chat(**model_options(request.model, request.provider), context: chat_context)
-        chat.with_instructions(request.instructions)
+        apply_instructions(chat, request)
         chat.with_schema(request.schema)
         apply_params(chat, request)
         apply_cache(chat, request)
@@ -204,10 +170,33 @@ module Squishling
         raise configuration_error(request, "invalid params #{params.keys.inspect} (#{e.message})")
       end
 
+      # The system prompt. With system-scope caching it carries the cache point (RubyLLM's cache_until_here), so the
+      # provider caches the stable prompt and never the per-call data that follows it.
+      def apply_instructions(chat, request)
+        return chat.with_instructions(request.instructions) unless system_cache?(request)
+
+        begin
+          chat.with_instructions(request.instructions, cache_until_here: boundary_options(request.cache))
+        rescue ArgumentError => e
+          raise configuration_error(request, "invalid cache #{request.cache.inspect} (#{e.message})")
+        end
+      end
+
       # Prompt caching is only asked for when the request carries it: off sends no cache controls. RubyLLM checks the
-      # options when it renders the request, so an unusable one is reported by #ask.
+      # options when it renders the request, so an unusable one is reported by #ask. System scope sets no request-wide
+      # cache point: the one on the system prompt is all it asks for.
       def apply_cache(chat, request)
-        chat.with_caching(request.cache) if request.cache
+        chat.with_caching(Cache.provider_options(request.cache)) if request.cache && !system_cache?(request)
+      end
+
+      # RubyLLM's cache_until_here takes true for the provider's default lifetime, or options (only ttl:).
+      def boundary_options(cache)
+        options = Cache.provider_options(cache)
+        options.empty? || options # true is RubyLLM's "the provider's default lifetime"
+      end
+
+      def system_cache?(request)
+        Cache.scope(request.cache) == :system
       end
 
       # true: the model's default thinking; false: off; a Hash: { effort:, budget:, display: }.

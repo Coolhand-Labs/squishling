@@ -355,9 +355,9 @@ RSpec.describe Squishling::Adapter do
       expect([status.success?, output.lines.last]).to eq([true, "ok"])
     end
 
-    it "keeps every use of RubyLLM out of the code outside the RubyLLM adapter" do
+    it "keeps every use of RubyLLM out of the code outside the RubyLLM adapter's own files" do
       files = Dir[File.expand_path("../../lib/**/*.rb", __dir__)].reject do |file|
-        file.end_with?("adapters/ruby_llm.rb")
+        file.end_with?("adapters/ruby_llm.rb", "adapters/ruby_llm_attachments.rb")
       end
       uses = files.select do |file|
         code = File.readlines(file).reject { |line| line.strip.start_with?("#") }.join.gsub("Adapters::RubyLLM", "")

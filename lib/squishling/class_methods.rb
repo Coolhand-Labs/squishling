@@ -15,8 +15,9 @@ module Squishling
     # parent's provider.
     # params: are generation params merged over the configured defaults (see Configuration#default_params):
     #   squishling params: { temperature: 0.1, top_p: 0.9 }
-    # cache: asks the provider to cache the stable prompt (true by default, see Cache); false opts the class out, and
-    # a Hash such as { ttl: "1h" } passes options through:
+    # cache: asks the provider to cache the stable prompt (:system by default, up to the end of the system prompt, see
+    # Cache); true caches up to the end of the whole request, false opts the class out, and a Hash such as
+    # { scope: :system, ttl: "1h" } passes options through:
     #   squishling cache: false
     # append_to_purpose: adds sections after the purpose (see #append_to_purpose):
     #   squishling append_to_purpose: ["The Ruby that handles well-formed input:", self]
@@ -139,7 +140,7 @@ module Squishling
     def output_schema(schema = nil, &block)
       return squishling_lookup(:@squishling_output_schema) if schema.nil? && block.nil?
 
-      @squishling_output_schema = block ? Schematist::Schema.create(&block) : schema
+      @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
     # Routing predicate, called with the method's inputs as keywords and evaluated against the
@@ -225,7 +226,7 @@ module Squishling
       provider: nil, params: nil, cache: nil, harness: nil, when: nil, fallback: nil, validate: nil,
       sanitize: nil, squawk: nil, squawk_on: nil, max_total_output_tokens: nil, max_total_input_tokens: nil,
       apprentice_mode: nil, call_id: nil, &schema_block)
-      schema = schema_block ? Schematist::Schema.create(&schema_block) : output_schema
+      schema = schema_block ? FieldValidation.create(&schema_block) : output_schema
       model = ModelPath.declare(model, escalation, "#{self} squish")
       raise ConfigurationError, "#{self} squish: provider: needs a model: or escalation:" if provider && !model
 

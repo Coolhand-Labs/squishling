@@ -35,6 +35,18 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
     expect(reasons).to eq([:max_tokens, :stop, nil])
   end
 
+  it "ignores the request's prompt-caching setting, whatever its scope" do
+    stub_post.to_return(reply, reply, reply)
+
+    bodies = [false, {}, { scope: :system, ttl: "1h" }].map do |cache|
+      adapter.complete(adapter_request(cache:))
+      sent_body
+    end
+
+    expect(bodies.uniq.size).to eq(1)
+    expect(bodies.first.to_s).not_to include("cache")
+  end
+
   it "is registered as :openai_compatible, built from a Hash of options" do
     built = Squishling::Adapter.build({ type: :openai_compatible, base_url: "http://localhost:11434/v1" }, "test")
 

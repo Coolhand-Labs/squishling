@@ -25,6 +25,25 @@ RSpec.describe Squishling::Testing do
     end
   end
 
+  describe "a field's validate: rule" do
+    it "re-asks a scripted reply that fails it, with the field-prefixed message" do
+      field_klass = Class.new do
+        include Squishling
+
+        squishling escalation: [{ model: "m", attempts: 2 }]
+        purpose "Extract the regex."
+        output_schema { string :regex, validate: ->(value, **) { "must be a single line" if value.include?("\n") } }
+        squish_when { |text:| text.length > 3 }
+
+        def call(text:) = result(regex: text)
+      end
+      fake = fake_squishling { |llm| llm.step(:any).reply({ "regex" => "a\nb" }, { "regex" => "a" }) }
+
+      expect(field_klass.call(text: "long text").regex).to eq("a")
+      expect(fake.requests.last.errors).to eq(["regex: must be a single line"])
+    end
+  end
+
   describe "asserting what was sent" do
     it "passes when the model was sent exactly the declared arguments" do
       fake = fake_squishling { |llm| llm.step(:any).reply({ "regex" => "Run.*" }) }

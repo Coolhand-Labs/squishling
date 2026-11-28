@@ -8,7 +8,7 @@ RSpec.describe Squishling::Adapters::RubyLLM do
   let(:fake_chat_class) do
     reply = reply_class
     Class.new do
-      attr_reader :options, :context, :instructions, :schema, :added, :asked, :attached, :generation
+      attr_reader :options, :context, :instructions, :boundary, :schema, :added, :asked, :attached, :generation
 
       def initialize(options, responses)
         @context = options[:context]
@@ -20,7 +20,13 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         @generation = {}
       end
 
-      def with_instructions(text) = tap { @instructions = text }
+      def with_instructions(text, cache_until_here: false)
+        tap do
+          @instructions = text
+          @boundary = cache_until_here
+        end
+      end
+
       def with_schema(schema) = tap { @schema = schema }
       def with_temperature(value) = tap { @generation[:temperature] = value }
       def with_max_output_tokens(value) = tap { @generation[:max_output_tokens] = value }
@@ -241,6 +247,36 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         adapter.complete(adapter_request)
 
         expect(chats.first.generation).not_to have_key(:caching)
+        expect(chats.first.boundary).to be(false)
+      end
+
+      it "leaves the system prompt without a cache point for a request-scope cache" do
+        stub_chat("{}", "{}")
+
+        adapter.complete(adapter_request(cache: {}))
+        adapter.complete(adapter_request(cache: { scope: :request, ttl: "1h" }))
+
+        expect(chats.map(&:boundary)).to eq([false, false])
+        expect(chats.map { |chat| chat.generation[:caching] }).to eq([{}, { ttl: "1h" }])
+      end
+
+      it "puts the cache point at the end of the system prompt, and none on the request, for a system-scope cache" do
+        stub_chat("{}", "{}")
+
+        adapter.complete(adapter_request(cache: { scope: :system }))
+        adapter.complete(adapter_request(cache: { scope: :system, ttl: "1h" }))
+
+        expect(chats.map(&:boundary)).to eq([true, { ttl: "1h" }])
+        expect(chats.map(&:generation)).to all(satisfy { |generation| !generation.key?(:caching) })
+      end
+
+      it "turns an option RubyLLM can't put on a system prompt into a ConfigurationError" do
+        allow(RubyLLM).to receive(:chat).and_return(fake_chat = fake_chat_class.new({}, []))
+        allow(fake_chat).to receive(:with_instructions)
+          .and_raise(ArgumentError, "cache_until_here accepts true, false, or ttl:, got {:bogus=>1}")
+
+        expect { adapter.complete(adapter_request(cache: { scope: :system, bogus: 1 })) }
+          .to raise_error(Squishling::ConfigurationError, /Klass#call: invalid cache.*cache_until_here accepts/)
       end
 
       it "turns an option RubyLLM rejects when it renders the request into a ConfigurationError" do
@@ -269,6 +305,14 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         allow(adapter).to receive(:raised_by_ruby_llm?).and_return(false)
 
         expect { adapter.complete(adapter_request(cache: {})) }.to raise_error(ArgumentError, message)
+      end
+
+      it "turns a cache-point error RubyLLM raises while rendering the request into a ConfigurationError" do
+        allow(adapter).to receive(:raised_by_ruby_llm?).and_return(true)
+        allow_any_instance_of(fake_chat_class).to receive(:ask).and_raise(ArgumentError, "bad cache_until_here ttl") # rubocop:disable RSpec/AnyInstance
+
+        expect { adapter.complete(adapter_request(cache: { scope: :system, ttl: "9y" })) }
+          .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request, cache.*cache_until_here ttl/)
       end
 
       it "propagates unchanged when it isn't about caching" do

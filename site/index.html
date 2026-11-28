@@ -243,7 +243,7 @@
 </header>
 
 <aside class="release" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.8.0 · <time datetime="2026-11-26">November 26, 2026</time></p>
+  <p class="kicker">Latest release · v0.8.0 · <time datetime="2026-11-28">November 28, 2026</time></p>
   <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.8.0 lets a method take
   real files, puts you in control of exactly what the model is sent, and lets you measure a model against your Ruby
   before it serves a single call.</p>
@@ -253,6 +253,8 @@
     <li>🛡️ <strong>No accidental data leaks:</strong> an argument that isn't plain data, such as an ActiveRecord model, is now refused instead of sent with every attribute. Pass a Hash or define <code>to_squishling</code></li>
     <li>🩹 <strong>Let the LLM recover declared errors:</strong> <code>squish_rescue</code> hands a call to the model when your Ruby raises an error you named, once per class (<a href="https://github.com/agrberg">@agrberg</a>)</li>
     <li>🧑‍🎓 <strong>Apprentice mode and your own call ids:</strong> run the LLM alongside your Ruby and compare the two results, and name each call with <code>Squishling.with_call_id</code> so feedback lands on the request that answered</li>
+    <li>✅ <strong>Rules on the field:</strong> put <code>validate:</code> on an <code>output_schema</code> field and a wrong value is sent back to the model with the field's name. If the rule has a <code>description</code>, the model reads it too, so the prompt and the check can't drift apart</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> the prompt cache now stops at the end of the system prompt, so a call with different data still reads the stable prompt back (set <code>cache: true</code> for the old whole-request point), and the RubyLLM adapter now needs ruby_llm 2.2 or newer</li>
     <li>🛠️ <strong>Squishsum and judges handle any output shape:</strong> when two samples disagree on a String or Array schema, you now get a <code>DisagreementError</code> (and your <code>squish_fallback</code>) instead of a crash (<a href="https://github.com/yorzi">@yorzi</a>)</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.8.0">Release notes</a> ·

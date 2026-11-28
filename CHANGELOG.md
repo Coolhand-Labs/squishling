@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-11-26
+## [0.8.0] - 2026-11-28
 
 Files and PDFs as plain inputs, a sanitizer over everything sent, a way to declare which Ruby errors the LLM recovers,
-apprentice mode to measure a model against your Ruby, and caller-supplied call ids. Read **Changed** before upgrading:
-an argument that isn't plain data is now refused rather than serialized, and a `Pathname` argument now reads the file.
+apprentice mode to measure a model against your Ruby, field-level validation rules, and caller-supplied call ids. Read
+**Changed** before upgrading: an argument that isn't plain data is now refused rather than serialized, a `Pathname`
+argument now reads the file, the `:ruby_llm` adapter needs ruby_llm 2.2, and the default prompt-cache point moves to the
+end of the system prompt.
 
 ### Added
 
@@ -62,9 +64,34 @@ an argument that isn't plain data is now refused rather than serialized, and a `
 - `Squishling::Image.from_url(url, media_type:)`: the media type of an image given by URL, which is otherwise read from
   the path's extension (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`). A URL image with a known type is now checked against
   the adapter's `media_types` like any other file, so an adapter limited to `image/png` refuses a `.gif` URL. (#131)
+- Field-level rules in `output_schema`: a top-level field can declare `validate: rule`, any callable taking the field's
+  value and the method's inputs as keywords (`->(value, files:, **) { ... }`). It runs after the schema check and before
+  `squish_validate`, and takes what `squish_validate` takes (`nil`/`true` to pass, `false`, a String, or an Array of
+  Strings). Every failing field is re-asked in one message, each prefixed with the field's name, as
+  `InvalidOutputError#error_details` entries with source `:validator`; an `optional` field the model left `null` is
+  skipped. A rule that responds to `#description` has it appended to the field's `description:`, so the prompt and the
+  check can't drift apart. `validate:` on a nested, unnamed, or non-callable field raises `ConfigurationError`, and
+  `Squishling.verify` checks that each rule is callable and that a Proc's required keywords are inputs of the method.
+  See [Rules for one field](docs/schemas.md#rules-for-one-field-validate). (#139)
+- `cache: :system`: the prompt-cache point goes at the end of the system prompt, so per-call data is never written to the
+  cache and a later call with different data still reads the stable prompt back. `cache: true` keeps the old
+  whole-request point, and a Hash takes `scope: :system | :request` plus provider options (`ttl:`). `scope:` is
+  Squishling's own key: `Adapter::Request#cache` carries it, the RubyLLM adapter strips it, and a custom adapter that
+  reads `request.cache` reads `request.cache[:scope]` (the OpenAI-compatible adapter and the separate Apple FM and
+  Claude Code adapters ignore `cache`, as before). See
+  [Prompt caching](docs/configuration.md#prompt-caching). (#140)
 
 ### Changed
 
+- **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
+  (`Configuration::DEFAULT_CACHE` is `{ scope: :system }`). With the RubyLLM adapter on Anthropic Claude, each call used
+  to write "system prompt + this call's data", which a later call with different data never read; now it writes the
+  stable prompt once and reads it back. If you relied on the whole-request point (a long conversation re-sent across
+  retries, or a class called repeatedly with the same input), set `cache: true`. A bare `{ ttl: "1h" }` at any level is
+  request scope and replaces the `:system` default, so write `{ scope: :system, ttl: "1h" }` to keep the system scope,
+  which takes only `ttl:` as a provider option. `default_cache = nil` restores the new default. (#140)
+- A `squish_validate` that returns more than 20 messages is now capped like a schema failure's: the first 20 are kept
+  and a "... and N more errors" notice is added, the same as for field rules. (#139)
 - **Breaking:** an argument or `squish_context` value that isn't plain data now raises `ConfigurationError`, naming its
   class and never its values, before any request. Plain data is `nil`, booleans, Strings, Symbols, numbers, `Time`,
   `Date`, `URI`, Hashes, Arrays, `Set`, `Struct`, `Data`, `OpenStruct`, exceptions, and files. Before, anything else went
