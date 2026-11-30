@@ -110,11 +110,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below), `InputRejectedError`
   (an input refused before any request; see the pipeline invariant below). Never wrap or swallow
   exceptions raised by the user's own Ruby code.
-- **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, and an
-  apprentice's opt-in `report:` hook** (its `llm:` result; `config.apprentice_listener`, set only by
-  `Testing.with_apprentice`, gets the same report), plus the failure messages an outer-loop agent's `invalid_output(rejection)`
-  is given (see the outer-loop agents bullet: they can quote a model-chosen key name, and the Coolhand outer-loop agent sends them to
-  Coolhand by default). Error
+- **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, an
+  outer-loop agent's own `report` method, and an apprentice's opt-in `report:` hook** (its `llm:` result;
+  `config.apprentice_listener`, set only by `Testing.with_apprentice`, gets the same report), plus the failure messages an
+  outer-loop agent's `invalid_output(rejection)` is given (see the outer-loop agents bullet: they can quote a model-chosen
+  key name, and the Coolhand outer-loop agent sends them to Coolhand by default). An outer-loop agent's
+  `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
+  that method on purpose (see the outer-loop agent bullet). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
   `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
@@ -228,7 +230,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   and a second interlock share can deadlock against a pending code reload. The exception is an apprentice's shadow run
   on a background runner (`:thread` or a callable): its whole `Run` (`include_when:`, `squish_validate`, `compare:`, the
   report hook) runs on the runner's thread, as the owner of that `Run`, after the request was built on the caller's.
-- **Outer-loop agents see metadata and usage, around the request.** `config.outer_loop_agent` (`Squishling::OuterLoopAgent`) wraps each
+- **Outer-loop agents see metadata and usage around the request, and output only through a `report` they define.** `config.outer_loop_agent` (`Squishling::OuterLoopAgent`) wraps each
   provider request (`LLMClient#ask`/`#judge`) on the thread that makes it, so a sample's outer-loop agent runs on its worker
   thread. The `OuterLoopAgent::Call` it receives holds label, purpose (the fully rendered system prompt, so as sensitive as the
   prompt itself), harness, `handed_off` (whether `squish!` sent the
@@ -236,7 +238,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `OuterLoopAgent::Usage` (token counts and model). Never
   inputs, context, or output (except an id the caller chose, in `call_id`/`request_id`, which a `call_id:` declaration
   may derive from an input): the outer-loop agent's return value is ignored and the real response goes to Squishling's own
-  caller, so output still leaves only through `InvalidOutputError#raw`, `squawk`, and an apprentice's `report:`. The
+  caller, so `around`'s `Call`/`Usage` never carry output, and output still leaves only through `InvalidOutputError#raw`,
+  `squawk`, an agent's deliberate `report`, and an apprentice's `report:`. The
   `Call` also holds `call_id`/`request_id`/`apprentice`, and an outer-loop agent's optional `apprentice(review)` gets the Ruby
   result (see the apprentice bullet), never the model's output. An optional `invalid_output(rejection)` gets an
   `OuterLoopAgent::Rejection` for each response that failed the output check (request id, where it sat, and the
@@ -245,8 +248,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   outer-loop agent sends each message as `dislike` feedback from one bounded background worker
   (`OuterLoopAgents::Coolhand.feedback_runner`, an `Apprentice::ThreadRunner` of one thread and at most 100 pending
   batches; extras are dropped and logged), unless `config.coolhand_rejection_feedback` is false (default true: Coolhand
-  already receives the logged response, but these messages are a second copy of what it can quote). An outer-loop
-  agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
+  already receives the logged response, but these messages are a second copy of what it can quote). An optional `report(output:, metadata:, error:)` (checked at assignment to take keywords only, like
+  the squawk hook) gets the very reports `squawk` gets (`Run::Reports`, one path, same metadata, same
+  `squawk_on:` gate, the stopped call's final report once, on the thread that makes the report), after the squawk hook.
+  Its `metadata` carries the sanitized `input` exactly as squawk's does (`around`'s `Call` still has no input).
+  It is a destination for squawk's reports, not a second mechanism: `squawk: false` at any level (method, class,
+  `config.squawk`) silences it too, so no output reaches an agent for a call that opted out, and an agent without
+  `report` (the Coolhand one among them) is never sent output however squawk is set. It is called whether or not a
+  squawk hook is set, since defining `report` is the deliberate opt-in. `Testing::OuterLoopAgent` forwards it.
+  An outer-loop agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
   the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
@@ -309,7 +319,8 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
 `Squishling::OuterLoopAgents::Coolhand`, or your own), `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
-(with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`),
+(with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`), an outer-loop agent's optional `report` (with `squawk`'s
+`output:`/`metadata:`/`error:` keywords),
 `Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,

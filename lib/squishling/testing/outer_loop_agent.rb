@@ -33,6 +33,17 @@ module Squishling
         @previous.apprentice(review) if @previous.respond_to?(:apprentice)
       end
 
+      # So does a report, when the app's outer-loop agent defines one (see Squishling::OuterLoopAgent.reporter). It
+      # takes the keywords that agent's report declares, so it claims report only when the app's agent has one:
+      # this wrapper must never make an agent that doesn't take output look like one that does.
+      def report(**payload)
+        KeywordHook.call(@previous.method(:report), **payload)
+      end
+
+      def respond_to?(name, *)
+        name == :report ? @previous.respond_to?(:report) : super
+      end
+
       # So does a rejected reply (see Squishling::OuterLoopAgent.rejected).
       def invalid_output(rejection)
         @previous.invalid_output(rejection) if @previous.respond_to?(:invalid_output)

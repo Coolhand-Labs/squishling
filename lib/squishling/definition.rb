@@ -190,9 +190,11 @@ module Squishling
 
     # The observability hook: the method's, else the class's, else the configured one. `false` at a level
     # silences the levels above it.
-    def squawk
-      [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? } || nil
-    end
+    def squawk = squawk_setting || nil
+
+    # Whether `squawk: false` (the method's, else the class's, else the configuration's) silences reports for this
+    # method. It also keeps them from an outer-loop agent's report (see OuterLoopAgent.reporter).
+    def squawk_silenced? = squawk_setting == false
 
     # Which attempts reach the hook (see Squawk): the method's, else the class's, else the configured one.
     def squawk_on
@@ -291,6 +293,9 @@ module Squishling
     end
 
     private
+
+    # The first level that sets squawk (a hook, or false to silence), nil when none does.
+    def squawk_setting = [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? }
 
     def check_context!(context)
       return if context.nil? || (context.is_a?(Hash) && context.each_key.all?(NAME_KEY))

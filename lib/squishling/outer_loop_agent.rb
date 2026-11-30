@@ -5,9 +5,13 @@ module Squishling
   # declared workload), which squawk's after-the-fact report can't do. An outer-loop agent is any object responding to
   # around(call), which yields once to make the request. See docs/outer-loop-agents.md.
   #
-  # Outer-loop agents get call metadata (Call) and, back from the yield, the request's token Usage: never the model's
-  # output or the method's inputs. One that also responds to invalid_output is told the messages of each rejected
-  # response (Rejection), which can quote text the model chose, but never the response itself.
+  # around gives an outer-loop agent call metadata (Call) and, back from the yield, the request's token Usage: never the
+  # model's output or the method's inputs. One that also responds to invalid_output is told the messages of each
+  # rejected response (Rejection), which can quote text the model chose, but never the response itself.
+  #
+  # The one way an outer-loop agent receives output is a report(output:, metadata:, error:) method it defines on
+  # purpose: it is sent the same reports squawk is (see Squawk and .reporter), so an agent that doesn't define it
+  # never sees output, however it is configured.
   module OuterLoopAgent
     # What an outer-loop agent is told about one provider request. handed_off is true when squish! or squish_rescue sent
     # the call to the LLM (typically from a rescue) and false when squish_when or a missing implementation did. role is
@@ -42,6 +46,8 @@ module Squishling
       :apprentice)
 
     BUILT_IN = %i[coolhand].freeze
+    # The keywords report is called with (the squawk hook's).
+    REPORT_KEYWORDS = Squawk::KEYWORDS
 
     module_function
 
@@ -56,11 +62,22 @@ module Squishling
         raise ConfigurationError, "#{where} outer-loop agent must be one of #{BUILT_IN.map(&:inspect).join(', ')}, " \
                                   "an object that responds to around, or false, got #{Appendices.describe(agent)}"
       end
-      return agent if agent.respond_to?(:around)
-
-      raise ConfigurationError, "#{where} outer-loop agent must respond to around(call) { ... } (or be false), " \
-                                "got #{Appendices.describe(agent)}"
+      unless agent.respond_to?(:around)
+        raise ConfigurationError, "#{where} outer-loop agent must respond to around(call) { ... } (or be false), " \
+                                  "got #{Appendices.describe(agent)}"
+      end
+      validate_report(agent, where)
+      agent
     end
+
+    # An agent's optional report is called with keywords only, so a mismatch fails at setup, not inside a call.
+    def validate_report(agent, where)
+      return unless agent.respond_to?(:report)
+
+      KeywordHook.check_parameters(agent.method(:report).parameters, "#{where} outer-loop agent's report",
+        REPORT_KEYWORDS)
+    end
+    private_class_method :validate_report
 
     # The outer-loop agent that wraps a request: the configured one, the Coolhand outer-loop agent when nothing is
     # configured and Coolhand is loaded and set up, or nil.
@@ -115,6 +132,16 @@ module Squishling
     def review(review)
       agent = resolve(Squishling.config.outer_loop_agent)
       agent.apprentice(review) if agent.respond_to?(:apprentice)
+    end
+
+    # The resolved outer-loop agent's report(output:, metadata:, error:) as a callable, or nil when the agent doesn't
+    # define report: the one way output reaches an outer-loop agent, and only by its own choice. A Run sends it the
+    # same reports, under the same squawk_on: gate, as the squawk hook (and none when squawk is false for the method),
+    # calling it like the hook, with the keywords it declares (all of them when it takes **). It is called on the
+    # thread that makes the report, and the agent's exceptions are its own and propagate.
+    def reporter
+      agent = resolve(Squishling.config.outer_loop_agent)
+      agent.method(:report) if agent.respond_to?(:report)
     end
 
     # Tells the resolved outer-loop agent about a response that failed the output check (see Rejection), when it takes

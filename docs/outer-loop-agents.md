@@ -25,8 +25,10 @@ outer-loop agent are visible to the HTTP call. What `around` returns is ignored.
 raises `ConfigurationError`.
 
 An outer-loop agent *observes* the loop; it does not steer it. It sees the request's metadata, its token usage, and (if it
-asks for them) the failure messages of rejected responses. It never sees the method's inputs, its context, or the model's
-output. What it returns is ignored, and it can't change the request, the retries, or the result.
+asks for them) the failure messages of rejected responses. Through `around` it never sees the method's inputs, its context,
+or the model's output; it sees the model's output (and the sanitized `input`, as `squawk` does) only if it defines a
+[`report`](#reports-and-output-report) method on purpose. What it returns is
+ignored, and it can't change the request, the retries, or the result.
 
 > **Renamed from "observer".** Before this rename it was `config.observer`, `Squishling::Observer`,
 > `Squishling::Observers::Coolhand`, and `Squishling::Testing::Observer`. The old names are gone, with no aliases:
@@ -50,7 +52,7 @@ class SpendAgent
 end
 ```
 
-Usage never includes the model's output; Squishling returns the real response to its own caller, whatever `around`
+Neither `Usage` nor the `call` includes the model's output; Squishling returns the real response to its own caller, whatever `around`
 returns. If the request fails, the error is raised through `yield`, so a `begin/ensure` in `around` still runs.
 
 ## `config.outer_loop_agent`
@@ -84,11 +86,11 @@ Anything else raises `ConfigurationError` when you assign it.
 | `request_id` | This request: `"<call_id>.<n>"`, numbered in the order the call's requests start |
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
 
-It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach an
-outer-loop agent (the two exceptions are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages
-`invalid_output(rejection)` gets, which can quote a key name the model chose or a value your own validators put in
-their messages; see below): it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route
-for output.
+It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
+`around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through
+[`report`](#reports-and-output-report) (or [`squawk`](failures.md#observing-every-attempt-squawk)). (The other exceptions
+are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages `invalid_output(rejection)`
+gets, which can quote a key name the model chose or a value your own validators put in their messages; see below.)
 
 ## Supplying your own call id
 
@@ -196,9 +198,54 @@ your own messages to the field and the constraint, never the value.
 It carries messages, never the response. The [Coolhand outer-loop agent](coolhand.md#validation-feedback) uses it to send each
 message as feedback on the request. An exception it raises propagates, like any outer-loop agent's.
 
+## Reports and output (`report`)
+
+An outer-loop agent that defines `report(output:, metadata:, error:)` is sent the same reports [`squawk`](failures.md#observing-every-attempt-squawk)
+makes, so one object can both wrap the request and record what came back, instead of also configuring a `squawk` hook:
+
+```ruby
+class TracingAgent
+  def around(call, &) = Tracer.in_span("squishling #{call.label}", &)
+
+  def report(output:, metadata:, error:)
+    Tracer.current_span.add_event("attempt", attributes: { "attempt" => metadata[:attempt], "ok" => error.nil? })
+    ErrorTracker.capture(error, extra: { output: }) if error
+  end
+end
+```
+
+The keywords, and every `metadata` key (`attempt`, `final`, `repeated`, `role`, `sample`, `stopped`, `call_id`,
+`apprentice`, ...), are those of `squawk`: see its [table](failures.md#observing-every-attempt-squawk). `report` takes
+only the keywords it declares, or all of them with `**`; it is checked when you assign the agent, so a `report` that takes
+positional arguments, or requires an unknown keyword, raises `ConfigurationError` at setup.
+
+This is the one place output reaches an outer-loop agent, and it only does if the agent defines `report`. An agent
+with only `around` (or `apprentice`, or `invalid_output`) is never sent output, so output can't reach an agent by
+accident. Like `apprentice` and `invalid_output`, it is called only when the agent defines it, an exception it raises
+propagates unchanged, and it runs on the thread that makes the report: the caller's, for samples too, since only a
+sample's request runs on a worker. The Coolhand outer-loop agent doesn't define `report`.
+
+**It follows squawk's scoping.** `report` is another destination for squawk's reports, not a second mechanism with its
+own rules:
+
+- `squawk_on:` (config, class, method) narrows what `report` receives exactly as it does the `squawk` hook, and a
+  [stopped call](failures.md#a-call-that-is-stopped) is reported to it once, with no output.
+- `squawk: false` (on a method, a class, or `config.squawk`) silences `report` too. That is the per-class and
+  per-method off switch for output leaving the process, so a class that handles sensitive data can still opt out, and
+  an agent can't route around it.
+- Nothing else is needed: `report` is called whether or not a `squawk` hook is also set. With both, the `squawk` hook
+  runs first, and an exception it raises propagates before `report` is called for that attempt.
+
+A method named `report` on an outer-loop agent is taken as this hook, so an agent that already had an unrelated
+`report` needs it renamed (one with positional arguments raises `ConfigurationError` when assigned).
+
+`squawk` itself is unchanged and stays the way to send output somewhere for one class or method, with a hook of its
+own. Use `squawk` for a per-class sink (this class's rejections to an error tracker), and `report` when the tool that
+wraps your requests should also get what came back.
+
 ## Errors
 
-An outer-loop agent is your code: an exception it raises propagates unchanged, and is never retried, escalated, or handed to
+An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method) propagates unchanged, and is never retried, escalated, or handed to
 `squish_fallback`. Squishling maps a failed request onto `LLMError` or `ConfigurationError` inside the block, so `around` sees those and
 can rescue them or let them pass. If `around` rescues one and returns normally, Squishling raises it again: an
 outer-loop agent can watch a failure, not swallow it.

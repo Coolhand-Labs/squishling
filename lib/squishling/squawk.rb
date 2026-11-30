@@ -3,9 +3,10 @@
 module Squishling
   # The opt-in observability hook: a callable run after every LLM attempt (or only the rejected and retried
   # ones, see squawk_on:) with the attempt's raw output, so it can be sent somewhere (an error tracker, a
-  # tracing tool). It's the one sanctioned way for model output to leave the process; nothing runs unless one
-  # is configured. A call that a token budget or a disagreement stops gets one more report, with the error and no
-  # output (metadata's stopped:), since neither has an attempt of its own.
+  # tracing tool). It's a sanctioned way for model output to leave the process (an outer-loop agent that defines
+  # report is sent the same reports, see OuterLoopAgent.reporter); nothing runs unless one is configured. A call
+  # that a token budget or a disagreement stops gets one more report, with the error and no output (metadata's
+  # stopped:), since neither has an attempt of its own.
   module Squawk
     KEYWORD_TYPES = KeywordHook::KEYWORD_TYPES
     POSITIONAL_TYPES = KeywordHook::POSITIONAL_TYPES
