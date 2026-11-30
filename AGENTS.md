@@ -66,8 +66,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   usable, a `ConfigurationError` at resolution naming the skipped ones, never their options, and never a fall back to
   auto-detection; asked each time, never cached; the `config.adapter` reader returns the `Candidates` for a list).
   `SQUISHLING_ADAPTER=<name>` (`Adapter::Override`, read at resolution, never at load) replaces the default adapter
-  ahead of `config.adapter`: it names a `config.adapters` entry, else a candidate, else `config.adapter` itself of that
-  class, else a registered adapter built bare; an unknown name is a `ConfigurationError` that never repeats the value; a
+  ahead of `config.adapter`: it names a `config.adapters` entry, else a candidate, else the one adapter already
+  configured (in `config.adapters`, the candidates, or `config.adapter`) of that registered class (a single
+  `config.adapter` of exactly that class, else exactly that class, else a subclass instance; more than one is a
+  `ConfigurationError` naming where they are configured, never options),
+  else a registered adapter built bare; an unknown name is a `ConfigurationError` that never repeats the value; a
   step's `adapter:` still wins for that step, and `Testing`'s `adapter_override` (`Configuration#adapter_for`, nil name
   included) wins over everything. `config.adapters` names
   more (built when assigned), and an escalation step picks one with `adapter:` (nil is the default), so one escalation

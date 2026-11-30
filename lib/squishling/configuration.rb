@@ -207,8 +207,8 @@ module Squishling
     def resolved_adapter
       override = Adapter::Override.requested
       if override
-        adapters, current = @adapter_lock.synchronize { [@adapters, @adapter || @detected_adapter] }
-        return @override.adapter(override, adapters:, current:)
+        adapters, current, detected = @adapter_lock.synchronize { [@adapters, @adapter, @detected_adapter] }
+        return @override.adapter(override, adapters:, current:, detected:)
       end
 
       chosen = @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
