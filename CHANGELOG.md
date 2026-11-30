@@ -92,6 +92,14 @@ back on itself is now a `ConfigurationError`.
 - `Squishling.verify` checks the `include_when:` keywords of an escalation step declared on a `squish_rescue`, which
   it skipped, so a mismatched one failed with an `ArgumentError` at runtime once the rescue fired. (#136, thanks @yorzi)
 
+- A URL that `Image.from_url` refuses, or an OpenAI-compatible `base_url` the parser refuses, no longer stays on the
+  error as its `cause`: the parser's message quotes the whole URL, query string and credentials included, and error
+  trackers walk the cause chain.
+- A judged harness no longer raises a bare `JSON::NestingError` when a candidate reply sits at JSON's own nesting limit
+  (100) and the judge's wrapper around it goes past it.
+- Concurrent sample requests are stopped, rather than left running unobserved, when a later request thread can't be
+  created.
+
 ### Internal
 
 - The Pages workflow is split into build and deploy jobs, so the deploy no longer races the artifact upload and a failed

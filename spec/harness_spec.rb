@@ -498,6 +498,24 @@ RSpec.describe "Squishling harnesses" do
       expect(JSON.parse(calls.last[:input])).to include("candidates")
     end
 
+    it "sends the judge candidates that sit at JSON's own nesting limit, which the wrapper around them goes past" do
+      tree = Class.new do
+        include Squishling
+
+        squishling purpose: "Outline.", harness: :judged_squishsum, escalation: %w[claude-haiku-4-5 claude-sonnet-5-5]
+        output_schema type: "object", additionalProperties: false, required: %w[label children],
+          properties: { label: { type: "string" }, children: { type: "array", items: { "$ref" => "#" } } }
+      end
+      outline = lambda do |label|
+        node = { "label" => label, "children" => [] }
+        49.times { node = { "label" => label, "children" => [node] } }
+        node
+      end
+      stub_llm_chats([outline.call("a")], [outline.call("b")], [{ "verdict" => "a", "reason" => "first" }])
+
+      expect(tree.call(text: "x").label).to eq("a")
+    end
+
     it "reports only the judge's retry under squawk_on: :retries" do
       calls = []
       klass.squishling(escalation: ["claude-haiku-4-5", { model: "claude-sonnet-5-5", attempts: 2 }],

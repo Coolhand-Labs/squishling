@@ -154,11 +154,15 @@ module Squishling
       prompt = Invoker::Prompt.new(
         instructions: "#{judge_instructions}\n\nThe operation's purpose:\n<purpose>\n#{@purpose}\n" \
                       "</purpose>\n\n#{INPUT_NOTE}#{Invoker.file_notes(@files)}",
-        schema: Schema.for(VERDICT_SCHEMA), input: JSON.generate(state(candidates)), role: :judge, files: @files
+        schema: Schema.for(VERDICT_SCHEMA), input: candidates_json(candidates), role: :judge, files: @files
       )
       result = @escalate.call(@steps, prompt)
       Verdict.new(choice: result[:verdict].to_sym, reason: result[:reason], detail: nil)
     end
+
+    # A candidate may sit at JSON's own nesting limit (a reply is parsed up to it), and the wrapper around it goes two
+    # levels past, so generating has no limit of its own: the depth is already bounded by what was parsed.
+    def candidates_json(candidates) = JSON.generate(state(candidates), max_nesting: false)
 
     def judgment(candidates)
       input = { purpose: @purpose, **state(candidates) }
