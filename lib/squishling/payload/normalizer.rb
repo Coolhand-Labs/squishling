@@ -79,8 +79,8 @@ module Squishling
 
       # An Exception is sent as its class and message, the message as any String is.
       def error(value, path)
-        { "class" => exception_class_name(value.class),
-          "message" => text(value.message.to_s, Payload.join(path, "message")) }
+        { Payload.key_name(:class) => exception_class_name(value.class),
+          Payload.key_name(:message) => text(value.message.to_s, Payload.join(path, :message)) }
       end
 
       def utf8(value, path)
@@ -174,10 +174,10 @@ module Squishling
 
         within(value, containers) do |inner|
           pairs.each_with_object({}) do |(key, item), members|
-            name = key.to_s
+            name = Payload.key_name(key)
             raise duplicate_key(path) if members.key?(name)
 
-            members[name] = call(item, inner, Payload.join(path, key))
+            members[name] = call(item, inner, Payload.join(path, name))
           end
         end
       end

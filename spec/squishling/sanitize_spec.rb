@@ -327,6 +327,56 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
       expect(fake.requests).to be_empty
     end
 
+    it "masks every String Hash key in a rejection's path, and quotes a Symbol key" do
+      klass.squish_sanitize { |value:, reject:, **| value == "x" ? reject.call("no") : value }
+
+      expect { sent_request(chart: { "jane_doe" => "x", mrn: { "MRN12345" => "x" } }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.mrn[key]"])
+          expect(error.message).not_to include("jane_doe", "MRN12345")
+        }
+    end
+
+    it "masks a String key the sanitizer returns, and quotes a Symbol one" do
+      klass.squish_sanitize do |value:, reject:, **|
+        next { "jane_doe" => "x", chosen: "x" } if value == { "seed" => 1 }
+
+        value == "x" ? reject.call("no") : value
+      end
+
+      expect { sent_request(chart: { "seed" => 1 }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.chosen"])
+      }
+    end
+
+    it "quotes the fixed keys of an Exception, and a Struct's members, but masks a to_squishling Hash's String keys" do
+      klass.squish_sanitize { |value:, reject:, **| %w[boom x].include?(value) ? reject.call("no") : value }
+      model = Class.new { def to_squishling = { "jane_doe" => "x" } }.new
+      record = Struct.new(:note).new("x")
+
+      expect { sent_request(error: RuntimeError.new("boom"), record:, model:) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path))
+            .to eq(["arguments.error.message", "arguments.record.note", "arguments.model[key]"])
+        }
+    end
+
+    it "quotes a Symbol key a sanitizer returns from a String one, and masks the reverse" do
+      klass.squish_sanitize do |value:, reject:, **|
+        next value.transform_keys(&:to_sym) if value == { "a" => "x" }
+        next value.transform_keys(&:to_s) if value == { "a" => "y" }
+
+        value.is_a?(String) ? reject.call("no") : value
+      end
+
+      expect { sent_request(up: { "a" => "x" }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.up.a"])
+      }
+      expect { sent_request(down: { a: "y" }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.down[key]"])
+      }
+    end
+
     it "is not absorbed by squish_fallback" do
       klass.squish_sanitize { |value:, reject:, **| reject.call("no") if value == "x" || value }
       klass.squish_fallback { |*| { total: 0 } }

@@ -55,8 +55,9 @@ every object except a `String` (a String subclass is sent as its own text), `Ima
 as containers (their members, elements, or message), before any file shape is considered.
 
 A file that is empty, can't be read, or is over a limit raises `InputRejectedError` before any request, naming where it
-was (`arguments.scan`) but never the file. A Hash key that isn't a plain identifier (a name, an MRN) appears as `[key]` in
-that path. A binary String that is neither a known file nor UTF-8 text is refused too.
+was (`arguments.scan`) but never the file. Only an identifier-shaped Symbol Hash key (a name you chose in code)
+appears in that path; every String key, identifier-shaped or not (`"MRN12345"`, `"jane_doe"`), appears as `[key]`. A
+binary String that is neither a known file nor UTF-8 text is refused too.
 
 ### Arrays of files
 
@@ -131,8 +132,13 @@ process as input. The squawk report's `input`, a judge, and escalation all build
 - The purpose and `append_to_purpose` (your own text and source).
 - The Ruby path, `squish_when`, and `squish_fallback`, which get the input as it was passed. An
   [apprentice](apprentice.md) therefore compares the Ruby result on the raw input with the model's on the sanitized one.
-- Hash keys, which are never offered: don't put values in them. (They are masked in an error's path, not in what
-  is sent.)
+- Hash keys. A sanitizer is offered every value, never a key, so it can neither redact nor reject one, and a key is
+  sent to the model as it is. Squishling treats keys as schema (field names you chose), not data, and a sanitizer is
+  about data, so don't put an identifier (a name, an MRN, an email) in a key: key the Hash by a field name and put the
+  identifier in a value, where a sanitizer can reach it. The same rule keeps keys out of error messages: an
+  `InputRejectedError` path quotes a Symbol key and masks every String key as `[key]`, since a String key may be data
+  and error trackers collect messages. (A Symbol key can't be told from a name you chose, so it is quoted: don't build
+  Symbols from data either, as `JSON.parse(symbolize_names: true)`, `symbolize_keys`, or `OpenStruct.new(hash)` would.)
 - What the model returns: a rejected output is forwarded to the next escalation step as the model wrote it.
 - Your own `squish_validate` and field `validate:` code, which get the raw input as keywords. A message they return goes
   back to the model in the re-ask, into `InvalidOutputError#message`, and to any outer-loop agent that defines
