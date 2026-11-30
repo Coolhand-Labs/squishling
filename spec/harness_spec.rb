@@ -146,6 +146,25 @@ RSpec.describe "Squishling harnesses" do
       expect(overlapped).to eq([true, true])
     end
 
+    it "stops the requests already started when a later thread can't be created" do
+      release = Queue.new
+      stub_llm_chats([high], [high], on_ask: ->(_chat) { release.pop })
+      created = []
+      allow(Thread).to receive(:new).and_wrap_original do |original, *args, &block|
+        raise ThreadError, "can't create Thread" if created.size == 1
+
+        created << original.call(*args, &block)
+        created.last
+      end
+
+      begin
+        expect { klass.call(text: "x") }.to raise_error(ThreadError)
+        expect(created.map(&:alive?)).to eq([false])
+      ensure
+        created.each { |thread| thread.kill.join }
+      end
+    end
+
     it "carries the adapter's request context over to the request threads" do
       seen = Queue.new
       stub_llm_chats([high], [high], on_ask: lambda { |_chat|
@@ -477,6 +496,24 @@ RSpec.describe "Squishling harnesses" do
       expect(calls.size).to eq(3)
       expect(calls.last).to include(model: "claude-sonnet-5-5", final: true)
       expect(JSON.parse(calls.last[:input])).to include("candidates")
+    end
+
+    it "sends the judge candidates that sit at JSON's own nesting limit, which the wrapper around them goes past" do
+      tree = Class.new do
+        include Squishling
+
+        squishling purpose: "Outline.", harness: :judged_squishsum, escalation: %w[claude-haiku-4-5 claude-sonnet-5-5]
+        output_schema type: "object", additionalProperties: false, required: %w[label children],
+          properties: { label: { type: "string" }, children: { type: "array", items: { "$ref" => "#" } } }
+      end
+      outline = lambda do |label|
+        node = { "label" => label, "children" => [] }
+        49.times { node = { "label" => label, "children" => [node] } }
+        node
+      end
+      stub_llm_chats([outline.call("a")], [outline.call("b")], [{ "verdict" => "a", "reason" => "first" }])
+
+      expect(tree.call(text: "x").label).to eq("a")
     end
 
     it "reports only the judge's retry under squawk_on: :retries" do

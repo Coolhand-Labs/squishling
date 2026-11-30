@@ -53,7 +53,7 @@ module Squishling
 
       def snapshot!
         @ruby = snapshot(@ruby)
-        @inputs = copy(@inputs, {}.compare_by_identity)
+        @inputs = copy(@inputs, {}.compare_by_identity, 0)
       end
 
       # A copy of the Ruby result the caller can't reach: a typed result's nested arrays and hashes stay mutable, and a
@@ -67,27 +67,32 @@ module Squishling
       # so that the caller changing one after the call returned is not seen by compare:, squish_validate,
       # include_when:, or the report. What isn't plain data (a model, a Struct, an Image, an IO) can't be copied
       # without running its code, and is shared: an Image is immutable, and the others are the caller's own objects.
-      def copy(value, seen)
+      # An input nested past JSON's own limit is refused here (as the pipeline would), not left to overflow the stack.
+      def copy(value, seen, depth)
         return seen[value] if seen.key?(value)
 
+        if depth > Payload::Normalizer::MAX_DEPTH
+          raise InputRejectedError.single(Payload::TOO_DEEP, label: @definition.label)
+        end
+
         case value
-        when Hash then copy_hash(value, seen)
-        when Array, Set then copy_collection(value, seen)
+        when Hash then copy_hash(value, seen, depth)
+        when Array, Set then copy_collection(value, seen, depth)
         when String then value.frozen? ? value : value.dup
         else value
         end
       end
 
       # Each container is recorded before its contents are copied, so one that holds itself reaches its own copy.
-      def copy_hash(hash, seen)
+      def copy_hash(hash, seen, depth)
         copied = seen[hash] = hash.dup.clear
-        hash.each { |key, item| copied[key] = copy(item, seen) }
+        hash.each { |key, item| copied[key] = copy(item, seen, depth + 1) }
         copied
       end
 
-      def copy_collection(collection, seen)
+      def copy_collection(collection, seen, depth)
         copied = seen[collection] = collection.dup.clear
-        collection.each { |item| copied << copy(item, seen) }
+        collection.each { |item| copied << copy(item, seen, depth + 1) }
         copied
       end
 

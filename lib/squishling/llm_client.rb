@@ -58,10 +58,11 @@ module Squishling
 
       adapters = steps.map { |step| adapter_for(step) }
       contexts = captured_contexts(adapters)
-      threads = jobs.zip(adapters).map do |job, adapter|
+      threads = []
+      jobs.zip(adapters).each do |job, adapter|
         thread = Thread.new { with_context(adapter, contexts.fetch(adapter)) { capture(job) } }
         thread.report_on_exception = false
-        thread
+        threads << thread # one at a time, so the ensure can stop the started ones if a later Thread.new raises
       end
       threads.map(&:value)
     ensure

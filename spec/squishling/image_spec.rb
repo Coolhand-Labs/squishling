@@ -126,6 +126,11 @@ RSpec.describe Squishling::Image do
       expect { described_class.from_url("https://example.com/a b.png?token=s3cret") }
         .to raise_error(Squishling::ConfigurationError) { |error| expect(error.message).not_to include("s3cret") }
     end
+
+    it "keeps a refused URL out of the cause chain too, where an error tracker looks" do
+      expect { described_class.from_url("https://example.com/a b.png?token=s3cret") }
+        .to raise_error(Squishling::ConfigurationError) { |error| expect(error.cause).to be_nil }
+    end
   end
 
   it "takes :low or :high detail, as a Symbol or a String" do

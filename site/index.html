@@ -243,21 +243,19 @@
 </header>
 
 <aside class="release" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.8.0 · <time datetime="2026-11-28">November 28, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.8.0 lets a method take
-  real files, puts you in control of exactly what the model is sent, and lets you measure a model against your Ruby
-  before it serves a single call.</p>
+  <p class="kicker">Latest release · v0.8.1 · <time datetime="2026-11-30">November 30, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.8.1 makes a rate-limited
+  model move on instead of being retried, lets one app pick its adapter from a list or the environment, and tightens
+  what a call can send and what it reports.</p>
   <ul>
-    <li>📄 <strong>Files as plain inputs:</strong> pass a blob, upload, <code>File</code>, or <code>Pathname</code> and the model reads the image, PDF, or text (HL7, FHIR, CSV), with no wrapping step</li>
-    <li>🧼 <strong>Sanitize everything sent:</strong> <code>squish_sanitize</code> sees every part of the input before any request, so you can redact, convert a fax's TIFF or an iPhone's HEIC, or refuse the call</li>
-    <li>🛡️ <strong>No accidental data leaks:</strong> an argument that isn't plain data, such as an ActiveRecord model, is now refused instead of sent with every attribute. Pass a Hash or define <code>to_squishling</code></li>
-    <li>🩹 <strong>Let the LLM recover declared errors:</strong> <code>squish_rescue</code> hands a call to the model when your Ruby raises an error you named, once per class (<a href="https://github.com/agrberg">@agrberg</a>)</li>
-    <li>🧑‍🎓 <strong>Apprentice mode and your own call ids:</strong> run the LLM alongside your Ruby and compare the two results, and name each call with <code>Squishling.with_call_id</code> so feedback lands on the request that answered</li>
-    <li>✅ <strong>Rules on the field:</strong> put <code>validate:</code> on an <code>output_schema</code> field and a wrong value is sent back to the model with the field's name. If the rule has a <code>description</code>, the model reads it too, so the prompt and the check can't drift apart</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> the prompt cache now stops at the end of the system prompt, so a call with different data still reads the stable prompt back (set <code>cache: true</code> for the old whole-request point), the RubyLLM adapter now needs ruby_llm 2.2 or newer, and the Coolhand integration now sends dislike feedback for rejected responses (<code>config.coolhand_rejection_feedback = false</code> turns it off)</li>
-    <li>🛠️ <strong>Squishsum and judges handle any output shape:</strong> when two samples disagree on a String or Array schema, you now get a <code>DisagreementError</code> (and your <code>squish_fallback</code>) instead of a crash (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>🚦 <strong>Rate limits are their own error:</strong> a 429 raises <code>RateLimitError</code> with <code>retry_after</code>, and the escalation moves to the next model instead of retrying the one that is throttled</li>
+    <li>🔌 <strong>Pick the adapter once:</strong> give <code>config.adapter</code> a list of candidates, or set <code>SQUISHLING_ADAPTER</code>, and the first usable one wins</li>
+    <li>📡 <strong>Outer-loop agents can take reports:</strong> define <code>report</code> and get the same reports <code>squawk</code> does, and every sample of a round now reaches <code>squawk</code> (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>🧩 <strong>Schemas that reference themselves:</strong> results are typed through chained and recursive <code>$ref</code>s, and a schema that loops back on itself is refused up front (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>🛡️ <strong>Tighter inputs:</strong> a new 100 MB cap on the files of one call, and String Hash keys no longer show up in input errors</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> a 429 no longer spends a step's remaining attempts, a call sending over 100 MB of files is refused (<code>config.max_total_file_bytes = nil</code> lifts it), and a self-referencing schema is now a <code>ConfigurationError</code></li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.8.0">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.8.1">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 

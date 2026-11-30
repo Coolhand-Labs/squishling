@@ -781,6 +781,11 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
   end
 
   describe "options" do
+    it "keeps a base_url the parser refuses, credentials and all, out of the cause chain" do
+      expect { described_class.new(base_url: "http://user:s3cret@exa mple.com/v1") }
+        .to raise_error(Squishling::ConfigurationError) { |error| expect(error.cause).to be_nil }
+    end
+
     {
       { base_url: "ftp://x" } => /base_url must be an http\(s\) URL/,
       { base_url: "not a url" } => /base_url/,

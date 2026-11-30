@@ -7,6 +7,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-30
+
+A typed error for rate limits that moves on to the next model instead of retrying the same one, an adapter chosen from a
+list of candidates or by `SQUISHLING_ADAPTER`, an outer-loop agent that can take `squawk`'s reports, and fixes from the
+0.8.0 red-team: a cap on the files of one call, Hash keys that no longer show up in input errors, results typed through
+chained and recursive `$ref`s, and every sample of a round reaching `squawk`. Read **Changed** before upgrading: a 429 no
+longer spends a step's remaining attempts, a call sending more than 100 MB of files is refused, and a schema that loops
+back on itself is now a `ConfigurationError`.
+
+### Added
+
+- `Squishling::RateLimitError`, a subclass of `LLMError` raised for an HTTP 429 once the adapter's own retries are used
+  up, with `retry_after` (the provider's `Retry-After` in seconds, capped at an hour, or `nil`) so a background job can
+  requeue itself. A `rescue LLMError` and `squish_fallback` still catch it. Both built-in adapters raise it; a custom
+  adapter gets it through `http_failure(status, retry_after:)`. The OpenAI-compatible adapter's own backoff now honors an
+  HTTP-date `Retry-After` too. Squishling never sleeps. `Squishling::Testing` scripts it with `fail(:rate_limit,
+  retry_after: 30)` and `stub_squishling_error(klass, :rate_limit, retry_after:)`. See
+  [Failures](docs/failures.md#rate-limits). (#147)
+- `config.adapter` takes a list of candidates, such as `[{ type: :apple_fm }, :ruby_llm]`, and uses the first that is
+  registered, has its gem, and answers `available?` (a new optional `Adapter::Base` hook, `true` by default). A custom
+  adapter that raises `Adapter::MissingGemError` is skipped the same way, and the RubyLLM one now does. With no usable
+  entry the first call, and `Squishling.verify`, raises a `ConfigurationError` naming each skipped candidate, never its
+  options. See [Adapters](docs/adapters.md#choosing-from-candidates-and-squishling_adapter). (#148)
+- `SQUISHLING_ADAPTER=<name>` replaces the default adapter ahead of `config.adapter`, so a developer or a deploy can pick
+  another one without a code change. The name is a `config.adapters` entry or candidate, else the adapter you configured
+  of that class (so `SQUISHLING_ADAPTER=openai_compatible` uses your `base_url`, not OpenAI's), else a registered adapter
+  built with no options; two configured adapters of one class is a `ConfigurationError` asking you to name one. An
+  escalation step's own `adapter:` and `Squishling::Testing` still win, an unknown name is a `ConfigurationError` that
+  never repeats the value, and unset or blank changes nothing. `Squishling.verify` checks it. (#148, #167)
+- An outer-loop agent can define an optional `report(output:, metadata:, error:)` and be sent the reports `squawk` gets:
+  same keywords, same `squawk_on:` gate, the stopped call's final report once. It is the deliberate opt-in to output
+  reaching an agent: `around` and an agent without `report` (the Coolhand one among them) still never see it, and
+  `squawk: false` silences `report` too. See [Outer-loop agents](docs/outer-loop-agents.md#reports-and-output-report).
+  (#145)
+- `config.max_total_file_bytes` (100 MB), a cap on the bytes of all the files one call sends together, enforced before
+  each read where the size is known so the file that would cross it is refused unread. See **Changed** and
+  [Inputs](docs/inputs.md#limits). (#146)
+
+### Changed
+
+- **Behavior change:** after a `RateLimitError`, an escalation step's remaining same-model attempts are skipped and the
+  next step is used; with no next step the error is raised (or handed to `squish_fallback`). A sample raises it at once,
+  and a judge skips the same way. `squawk` reports `final: true` on the attempt that ends the call. Before, a 429 was a
+  plain `LLMError` and was retried on the same model. A test that scripted `fail(:rate_limit)` and relied on that retry
+  now moves to the next step: use `:server_error` for a retryable failure. (#147)
+- **Behavior change:** a call that sends more than 100 MB of files in total now raises `InputRejectedError` before any
+  request. That is above what any provider takes in one request, so such a call was already failing, after the bytes had
+  been read and encoded. Set `config.max_total_file_bytes = nil` to restore the old behavior. `Image.from_path` now holds
+  a file to `max_file_bytes` as well, checking its size before reading it. (#146)
+- **Behavior change:** an `InputRejectedError` path quotes only a Symbol Hash key shaped like an identifier (a name you
+  chose). Every String key is masked as `[key]`, including ones like `"jane_doe"` or `"MRN12345"` that are data, not
+  schema. Sanitizers were never offered Hash keys, and that is now stated in [Inputs](docs/inputs.md). (#144)
+- **Behavior change:** in a sample round (`:squishsum`, `:judged_squishsum`, a custom harness), every sample that was
+  asked is now reported to `squawk` and the outer-loop agent before the first terminal error is raised, where before
+  the later samples were paid for and never seen. A sample that could still retry reports `final: true` when another
+  sample's last attempt or repeated reply ends the call, and the log no longer says "retrying" for it. The error the
+  caller gets is the same, but a sibling's output is now checked after another sample has failed for good: an exception
+  from `squish_validate`, a field's `validate:`, the `squawk` hook or an outer-loop agent raised there replaces the
+  sample's error, so a `squish_fallback` that would have run before doesn't. (#153, thanks @yorzi, and #156)
+- A `BudgetExhaustedError` raised before a sample round lists each completed round's distinct models in `models`, not
+  only the first sample's. (#153, thanks @yorzi)
+- A schema whose reference leads back to itself while still describing the same value (a `$ref` to itself, or through
+  nothing but `allOf`, `anyOf`, `oneOf`, `not` or `if`) is now a `ConfigurationError` when the schema is built, and
+  `Squishling.verify` reports it, instead of overflowing the validator's stack after a request was paid for. Recursion
+  through `properties` or `items` is fine. To migrate, remove the self-reference. A schema first reached through a longer
+  `$ref` chain now gets the checks an inline one gets, so `properties` without `type: "object"`, or a reserved property
+  name, raises there too. Set `type: "object"` or rename the field. (#152, thanks @yorzi)
+- An outer-loop agent that already has an unrelated method named `report` is now treated as this hook, and positional
+  arguments raise `ConfigurationError` when it is assigned. Rename the method. (#145)
+- `Data.define(:"a=")`'s `ArgumentError` while building a result class is now a `ConfigurationError`, so
+  `Squishling.verify` collects it. Perplexity's `preset` is a reserved `params:` key. (#146)
+
+### Fixed
+
+- A result that was typed through a `$ref` chain longer than two hops, an escaped name, or an array index, or through a
+  recursive schema, lost its fields and came back as a plain Hash (or raised). The builder now follows json_schemer's
+  resolved references for as long as nothing typed it, and a result that was typed before is typed the same. (#152,
+  thanks @yorzi)
+- A result is produced only once `Run#samples` returns, so a custom harness that escalates after a sample failed can't
+  have `accepted_request_id` name the dropped sample, and two agreeing boolean samples name the request of the sample
+  that is returned. (#153, thanks @yorzi)
+- An apprentice running on a non-inline runner now gets a copy of the call's inputs (Hashes, Arrays, Sets and Strings,
+  all the way down), so a caller changing them after returning can't alter what `compare:`, `squish_validate`,
+  `include_when:` or the report's `inputs:` see. Non-plain objects are still shared. (#146)
+- `Squishling.verify` checks the `include_when:` keywords of an escalation step declared on a `squish_rescue`, which
+  it skipped, so a mismatched one failed with an `ArgumentError` at runtime once the rescue fired. (#136, thanks @yorzi)
+
+- A URL that `Image.from_url` refuses, or an OpenAI-compatible `base_url` the parser refuses, no longer stays on the
+  error as its `cause`: the parser's message quotes the whole URL, query string and credentials included, and error
+  trackers walk the cause chain.
+- A judged harness no longer raises a bare `JSON::NestingError` when a candidate reply sits at JSON's own nesting limit
+  (100) and the judge's wrapper around it goes past it.
+- Concurrent sample requests are stopped, rather than left running unobserved, when a later request thread can't be
+  created.
+
+### Internal
+
+- The Pages workflow is split into build and deploy jobs, so the deploy no longer races the artifact upload and a failed
+  deploy can be retried alone. (#155)
+
+### Thanks
+
+- Thank you to @yorzi for #136 (`include_when:` checks for `squish_rescue` escalations), #152 (results typed through
+  chained and recursive schema references) and #153 (every completed sample reaching `squawk`).
+
 ## [0.8.0] - 2026-11-28
 
 Files and PDFs as plain inputs, a sanitizer over everything sent, a way to declare which Ruby errors the LLM recovers,

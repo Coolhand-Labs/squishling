@@ -29,7 +29,8 @@ module Squishling
 
         URI.parse("#{uri}/chat/completions")
       rescue URI::InvalidURIError
-        raise ConfigurationError, INVALID_BASE_URL
+        # cause: nil, since the parser's message quotes the whole URL, which may carry credentials.
+        raise ConfigurationError, INVALID_BASE_URL, cause: nil
       end
 
       # The media types the server takes (some of Image::MEDIA_TYPES and Document::MEDIA_TYPES): the given list, or
