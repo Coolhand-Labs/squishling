@@ -2,6 +2,11 @@ name: Pages
 
 # Publishes the static explainer page in site/ to GitHub Pages.
 # One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+#
+# Build and deploy are separate jobs on purpose. In a single job, deploy-pages can query the
+# artifact list the instant the upload finishes, before GitHub's API lists it, and fail with
+# "No artifacts named github-pages were found". The job boundary gives the artifact time to
+# appear, and a failed deploy can be retried alone with "Re-run failed jobs".
 
 on:
   push:
@@ -17,16 +22,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy site
+  build:
+    name: Build site
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       contents: read
-      pages: write
-      id-token: write
 
     steps:
       - name: Checkout code
@@ -42,6 +42,18 @@ jobs:
         with:
           path: site
 
+  deploy:
+    name: Deploy site
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
