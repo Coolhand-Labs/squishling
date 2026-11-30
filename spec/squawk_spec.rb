@@ -1,5 +1,9 @@
 # frozen_string_literal: true
 
+require "logger"
+require "squishling/testing"
+require "stringio"
+
 RSpec.describe "Squishling squawk" do
   let(:calls) { [] }
   let(:recorder) { ->(**payload) { calls << payload } }
@@ -22,6 +26,234 @@ RSpec.describe "Squishling squawk" do
       stub_llm({ "label" => "ok" })
 
       expect(klass.call(text: "x").label).to eq("ok")
+    end
+  end
+
+  describe "when a sample fails in its last round" do
+    include Squishling::Testing::RSpec
+
+    before { klass.squishling(harness: :squishsum, model: "test-model", squawk: recorder) }
+
+    it "reports an accepted sibling before raising a terminal rejection" do
+      klass.squishling(squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+        expect(calls.map { |call| call[:error] }).to eq([error, nil])
+      end
+    end
+
+    it "reports both rejections to squawk and the outer-loop agent, then raises the first" do
+      rejections = []
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &request| request.call }
+      agent.define_singleton_method(:invalid_output) { |rejection| rejections << rejection }
+      Squishling.config.outer_loop_agent = agent
+      klass.squishling(squawk_on: :rejections)
+      fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: 2).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+        expect(calls.first[:error]).to be(error)
+        expect(rejections.map(&:sample)).to eq(%w[a b])
+      end
+    end
+
+    it "reports an accepted sibling before raising a terminal LLM error" do
+      klass.squishling(squawk_on: :all)
+      error = Squishling::LLMError.new("request timed out")
+      fake_squishling do |llm|
+        llm.sample("a").reply(error).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::LLMError) { |raised| expect(raised).to be(error) }
+      expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+    end
+
+    it "reports the sibling of a sample that repeats its rejected reply, then raises that rejection" do
+      klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 3 }], squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply({ label: 1 }, { label: 1 })
+        llm.sample("b").reply({ label: 2 }, { label: "ok" })
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :attempt, :repeated) })
+          .to eq([["a", 1, false], ["b", 1, false], ["a", 2, true], ["b", 2, false]])
+        expect(calls[2][:error]).to be(error)
+      end
+    end
+
+    it "raises a setup error before recording any sample of the round" do
+      klass.squishling(squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply(Squishling::ConfigurationError.new("bad key")).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::ConfigurationError)
+      expect(calls).to be_empty
+    end
+
+    it "raises a later sample's terminal error when an earlier sample could still retry" do
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
+      Squishling.register_harness(:two_stages) { def call(run) = run.samples(run.stages.first(2)).first }
+      klass.squishling(escalation: [{ model: "slow", attempts: 3 }, "fast"], harness: :two_stages, squawk_on: :all)
+      adapter = fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: 2).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :final) }).to eq([["a", false], ["b", true]])
+        expect(calls.last[:error]).to be(error)
+      end
+      expect(adapter.requests.size).to eq(2)
+      expect(log.string).not_to include("retrying")
+    end
+
+    it "doesn't log a retry of the sibling that the failed round will never make" do
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
+      Squishling.register_harness(:two_stages) { def call(run) = run.samples(run.stages.first(2)).first }
+      klass.squishling(escalation: ["fast", { model: "slow", attempts: 3 }], harness: :two_stages)
+      adapter = fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: 2).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+      expect(adapter.requests.size).to eq(2)
+      expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+      expect(log.string).not_to include("retrying")
+    end
+
+    it "logs a retry when every sample can go on" do
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
+      klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 2 }])
+      fake_squishling do |llm|
+        llm.sample("a").reply(Squishling::LLMError.new("timed out"), { label: "ok" })
+        llm.sample("b").reply({ label: 2 }, { label: "ok" })
+      end
+
+      expect(klass.call(text: "x").label).to eq("ok")
+      expect(log.string).to include("sample a attempt 1 of 2 (slow) failed, retrying: timed out")
+        .and include("sample b attempt 1 of 2 (slow) failed, retrying: value at `/label`")
+    end
+
+    it "reports a failed re-ask with the params it was sent with" do
+      klass.squishling(model: nil, escalation: [{ model: "slow", params: { temperature: 0 }, attempts: 2,
+                                                  retry_temperature: 1 }])
+      fake_squishling do |llm|
+        llm.sample("a").reply({ label: 1 }, Squishling::LLMError.new("timed out"))
+        llm.sample("b").reply({ label: "ok" })
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::LLMError)
+      expect(calls.last[:metadata]).to include(sample: "a", attempt: 2, final: true, params: { temperature: 1 })
+    end
+
+    it "lets the user's own exception about a sibling replace the terminal error, past squish_fallback" do
+      fake_squishling do |llm|
+        llm.sample("a").reply(Squishling::LLMError.new("timed out")).once
+        llm.sample("b").reply({ label: "ok" }).once
+      end
+      klass.squish_validate { |_result, **| raise "a bug in squish_validate" }
+      klass.squish_fallback { |**| { label: "fallback" } }
+
+      expect { klass.call(text: "x") }.to raise_error(RuntimeError, "a bug in squish_validate")
+    end
+
+    it "names the request behind the sample it returned, even when its sibling passed in an earlier round" do
+      klass.output_schema("type" => "boolean")
+      klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 2 }])
+      fake_squishling do |llm|
+        llm.sample("a").reply("not a boolean", true)
+        llm.sample("b").reply(true).once
+      end
+
+      accepted = Squishling.with_call_id("agreeing-call") do |handle|
+        klass.call(text: "x")
+        handle.accepted_request_id
+      end
+      expect(accepted).to eq("agreeing-call.3")
+    end
+
+    it "names the request a sample was accepted from when an adapter reuses its Response in a later round" do
+      shared = Squishling::Adapter::Response.new(content: { "label" => "ok" })
+      replies = { "a" => [Squishling::Adapter::Response.new(content: { "label" => 1 }), shared], "b" => [shared] }
+      agent = Object.new
+      agent.define_singleton_method(:around) do |call, &request|
+        Thread.current[:sample] = call.sample
+        request.call
+      end
+      Squishling.configure do |config|
+        config.outer_loop_agent = agent
+        config.adapter = Class.new(Squishling::Adapter::Base) do
+          define_method(:complete) { |_request| replies.fetch(Thread.current[:sample]).shift }
+        end.new
+      end
+      Squishling.register_harness(:second_sample) { def call(run) = run.samples([run.stages.first] * 2).last }
+      klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 2 }], harness: :second_sample)
+
+      accepted = Squishling.with_call_id("reused-response") do |handle|
+        klass.call(text: "x")
+        handle.accepted_request_id
+      end
+      expect(accepted).to eq("reused-response.2")
+    end
+
+    # true is one object, so an accepted sibling must not claim the result of a later request.
+    describe "when a harness recovers with a boolean result" do
+      before do
+        Squishling.register_harness(:recovering) do
+          def call(run)
+            run.samples([run.stages.first] * 2).first
+          rescue Squishling::InvalidOutputError
+            run.escalate(run.stages.last)
+          end
+        end
+        klass.output_schema("type" => "boolean")
+      end
+
+      def accepted_request
+        Squishling.with_call_id("recovering-call") do |handle|
+          klass.call(text: "x")
+          handle.accepted_request_id
+        end
+      end
+
+      it "names the request that answered, not a sibling accepted in the failed round" do
+        klass.squishling(escalation: %w[fast slow], harness: :recovering)
+        fake_squishling do |llm|
+          llm.sample("a").reply("not a boolean").once
+          llm.sample("b").reply(true).once
+          llm.step("slow").reply(true)
+        end
+
+        expect(accepted_request).to eq("recovering-call.3")
+      end
+
+      it "names the request that answered, not a sibling accepted in an earlier round" do
+        klass.squishling(escalation: [{ model: "fast", attempts: 2 }, "slow"], harness: :recovering)
+        fake_squishling do |llm|
+          llm.sample("a").reply(true).once
+          llm.sample("b").reply("not a boolean", "still not a boolean")
+          llm.step("slow").reply(true)
+        end
+
+        expect(accepted_request).to eq("recovering-call.4")
+      end
     end
   end
 

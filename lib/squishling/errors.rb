@@ -92,9 +92,9 @@ module Squishling
     end
     Detail::SOURCES = %i[schema validator parse squishling].freeze
 
-    # models: the model ids tried, one per attempt (nil entries mean the adapter's default model). finish_reason: why
-    # the provider stopped on the last attempt (a Symbol such as :stop or :max_tokens; nil when unknown or not from
-    # an LLM).
+    # models: the model ids tried, one per attempt (nil entries mean the adapter's default model; a budget stop in
+    # Run#samples lists each round's distinct models instead). finish_reason: why the provider stopped on the last
+    # attempt (a Symbol such as :stop or :max_tokens; nil when unknown or not from an LLM).
     # errors: Strings, or Details; a String counts as :squishling text.
     attr_reader :errors, :error_details, :raw, :attempts, :models, :finish_reason
 

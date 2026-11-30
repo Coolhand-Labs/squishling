@@ -147,7 +147,9 @@ requests and raises `Squishling::BudgetExhaustedError`. It is an `InvalidOutputE
   so far (`{ input_tokens:, output_tokens: }`).
 - `errors` starts with the budget line, followed by the validation errors of the last rejected output, which is in
   `raw` (`nil` when no output was rejected, e.g. the samples were valid but there was no budget left for the judge);
-  `attempts` and `models` are the requests made.
+  `attempts` and `models` describe the attempts already made. For a budget stop before a sample round, `attempts`
+  counts completed rounds, and each round adds its distinct models to `models` in sample order, so a retried model
+  appears again.
 - Like any other error message, it carries no model output.
 
 Things to know:
@@ -205,7 +207,8 @@ end
   `squish :triage, squawk_on: ...`. It resolves on its own, method then class then configured, so
   `config.squawk_on = :retries` filters every hook, including a class's own, unless that class or method overrides it.
   Under a [harness](harnesses.md), `attempt`, `attempts` and `final` count per sample or judge, so a sample's
-  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge.
+  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge
+  (not for a sample with attempts left when another sample's failure ends the call).
 - Any object that responds to `call` works. The hook receives only the keywords it declares, unless it takes `**`,
   so a lambda that wants just `error:` is fine and new metadata fields won't break it.
 - It runs inline, so keep it quick. Exceptions it raises propagate unchanged and fail the call, like any of your own
@@ -213,6 +216,9 @@ end
 - `output` is the same object the result is built from, so treat it as read-only.
 - Under a [harness](harnesses.md), it runs for every sample and judge attempt too, each with its own `input`, and
   `role`/`sample` say which one it was. A [custom harness](harnesses.md#reporting-to-squawk) reports the same way.
+  When a sample fails for good (on its last attempt, or with a repeated reply), the other samples of that round are
+  still checked and reported before its error is raised. An exception your own code raises for one of them (in
+  `squish_validate`, a field's `validate:`, the hook, or an outer-loop agent) propagates in place of that error.
 - It isn't called for a `ConfigurationError`, for deterministic and fallback returns, or for an attempt where your own
   `squish_validate` raises (that exception propagates first).
 
