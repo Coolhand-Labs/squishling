@@ -59,7 +59,8 @@ A reply is one of:
 
 | Intent | Raises |
 |---|---|
-| `:rate_limit`, `:server_error`, `:overloaded`, `:timeout`, `:context_length` | `LLMError` (the next attempt is tried) |
+| `:server_error`, `:overloaded`, `:timeout`, `:context_length` | `LLMError` (the next attempt is tried) |
+| `:rate_limit` (with `retry_after:` seconds, e.g. `.fail(:rate_limit, retry_after: 30)`) | `RateLimitError`, an `LLMError` (the next step is tried, not the same model again) |
 | `:bad_request`, `:unauthorized`, `:forbidden` | `ConfigurationError` (never retried, never given to a fallback) |
 
 **Selecting what a rule answers.** `step(model)`, `step(provider: :vertexai)`, `step(adapter: :local)`, and `step(:any)`
@@ -135,7 +136,7 @@ stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # 
 stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
 stub_squishling_error(PatternGenerator, :invalid_output, errors: ["bad"], raw: "{}", attempts: 2, models: %w[a b])
-stub_squishling_error(PatternGenerator, :llm_error)           # also :configuration, :disagreement (candidates:, verdict:, reason:)
+stub_squishling_error(PatternGenerator, :llm_error)           # also :rate_limit (retry_after:), :configuration, :disagreement (candidates:, verdict:, reason:)
 ```
 
 Attributes that don't satisfy the method's `output_schema` raise `Squishling::Testing::SetupError` when you stub, so a

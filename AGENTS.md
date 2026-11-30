@@ -66,19 +66,22 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   unknown name is a `ConfigurationError` when a call starts, before its first request. Every adapter keeps this
   contract on its own; a `ConfigurationError` from any of them still ends the call.
 - **Classifying a provider failure is the adapter's job; what happens next is Squishling's.** The line is fixed:
-  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: rate limit, 5xx,
-    timeout, connection, a prompt too long for the model), `ConfigurationError` (credentials, billing, model or
-    endpoint), or `RequestRejectedError` (the provider refused the request). Only it knows its provider's status codes,
-    error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure` is the shared status mapping
-    (408/413/429/5xx, no status, or a success status → `LLMError`; 401/402/403/404/3xx → `ConfigurationError`; every
-    other 4xx → `RequestRejectedError`), and `Adapter::Base#context_length?` is the hook where an adapter decides a
-    rejection is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
+  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: 5xx, timeout,
+    connection, a prompt too long for the model; its `RateLimitError` subclass for a rate limit), `ConfigurationError`
+    (credentials, billing, model or endpoint), or `RequestRejectedError` (the provider refused the request). Only it
+    knows its provider's status codes, error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure`
+    is the shared status mapping (429 → `RateLimitError`, an `LLMError` carrying `retry_after` from the `Retry-After`
+    header the adapter passes in as `retry_after:`, parsed to seconds and capped by the internal `Adapter::RetryAfter`;
+    408/413/5xx, no status, or a success status → `LLMError`; 401/402/403/404/3xx → `ConfigurationError`; every other
+    4xx → `RequestRejectedError`), and `Adapter::Base#context_length?` is the hook where an adapter decides a rejection
+    is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
     An adapter may match a provider's documented wording for an overflow (the OpenAI-compatible one does, narrowly; a
     match is never repeated), but
     where it can't tell it raises the general error, which errs toward `RequestRejectedError`: that is never
     absorbed by a fallback, so a misjudged setup mistake can't be hidden.
   - *Squishling manages* what follows from the class it is given: retry and escalation (`LLMError` and invalid
-    output move on; `ConfigurationError` never does), `squish_fallback` (absorbs `LLMError`, never a
+    output move on, except that a `RateLimitError` skips the rest of its step's attempts; `ConfigurationError` never
+    does), `squish_fallback` (absorbs `LLMError`, a `RateLimitError` included, never a
     `ConfigurationError`), the token budget, and `squawk`. Squishling core never inspects a provider's status,
     code, or message; it sees only the adapter's error classes.
 - **Same type from both paths.** Deterministic returns (and fallback returns) are validated against the
@@ -95,7 +98,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   drops it from a call before rotation; a call left with no steps raises `ConfigurationError`.
   Invalid output and `LLMError` move on to the next attempt (a same-chat retry that returns the reply it was just
   rejected for skips the rest of its step's attempts, reported as `repeated:` in `squawk` metadata);
-  `ConfigurationError` never does.
+  `ConfigurationError` never does. A `RateLimitError` (an `LLMError`) is no use retrying on the same model, so it skips
+  the rest of its step's attempts and moves to the next step (`Rejections#next_attempt`; a sample, which is one model,
+  raises it at once, and a judge skips the same way); with no next step it is raised (or goes to `squish_fallback`),
+  and `squawk` reports it `final: true`. Squishling never sleeps on it: `retry_after` is the caller's to use.
 - **A budget stops a call, never a request.** `max_total_output_tokens`/`max_total_input_tokens` (config, class,
   method, `squish!`; layered limit by limit, `false` lifts one) are checked before each request the call's `Run` makes
   (escalation attempts, sample rounds, judge attempts), against the tokens its `LLMClient` has tallied from the
@@ -107,7 +113,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (setup mistakes; never retried, escalated, or passed to fallbacks; a provider 400 or other rejected 4xx is its
   `RequestRejectedError` subclass), `InvalidOutputError` (bad output after every attempt in the escalation;
   `BudgetExhaustedError` is its subclass for a spent token budget), `LLMError` (provider/transport failure after the
-  adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below), `InputRejectedError`
+  adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below; `RateLimitError` is its
+  subclass for an HTTP 429, with `retry_after`, the provider's `Retry-After` in seconds or nil), `InputRejectedError`
   (an input refused before any request; see the pipeline invariant below). Never wrap or swallow
   exceptions raised by the user's own Ruby code.
 - **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, an
@@ -292,8 +299,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter`,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
-`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
-helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
+`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure` (with its `retry_after:`)/`context_length?`
+classification helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
 (with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
 adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)
 and `Squishling::Document` (`data`, `media_type`, `data_uri`, `filename`, `bytesize`, and `Document::MEDIA_TYPES`) with the
@@ -324,7 +331,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
-`RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
+`RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `RateLimitError#retry_after`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
 `max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys

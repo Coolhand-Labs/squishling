@@ -16,7 +16,8 @@ module Squishling
       @hooks = {}
 
       ERRORS = {
-        invalid_output: :invalid_output_error, llm_error: :llm_error, configuration: :configuration_error,
+        invalid_output: :invalid_output_error, llm_error: :llm_error, rate_limit: :rate_limit_error,
+        configuration: :configuration_error,
         disagreement: :disagreement_error
       }.freeze
 
@@ -29,7 +30,8 @@ module Squishling
         end
 
         # The method raises this kind of error: :invalid_output (errors:, raw:, attempts:, models:), :llm_error
-        # (message:), :configuration (message:), or :disagreement (candidates:, verdict:, reason:, models:).
+        # (message:), :rate_limit (message:, retry_after:), :configuration (message:), or :disagreement (candidates:,
+        # verdict:, reason:, models:).
         def error(klass, kind, method: :call, **options, &)
           builder = ERRORS.fetch(kind) do
             raise ArgumentError, "unknown error #{kind.inspect} (one of #{ERRORS.keys.map(&:inspect).join(', ')})"
@@ -96,6 +98,10 @@ module Squishling
 
         def llm_error(definition, message: "stubbed LLM failure")
           LLMError.new("#{definition.label}: #{message}")
+        end
+
+        def rate_limit_error(definition, message: "stubbed rate limit", retry_after: nil)
+          RateLimitError.new("#{definition.label}: #{message}", retry_after:)
         end
 
         def configuration_error(definition, message: "stubbed configuration error")

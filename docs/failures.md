@@ -8,7 +8,8 @@ A failed attempt moves on to the next one; once the last fails, the error is rai
 
 | Failure | What Squishling does |
 |---|---|
-| Rate limit, 5xx, overload, timeout, connection error | The [adapter](adapters.md) retries at the HTTP level first (RubyLLM: `RubyLLM.config.max_retries`, default 3; OpenAI-compatible: `max_retries:`, default 2). If it still fails, moves to the next attempt in a fresh chat; on the last attempt, raises `Squishling::LLMError` with a `cause` when the adapter has one: the RubyLLM adapter always does, a [sanitized stand-in](#the-cause-of-a-provider-failure); the OpenAI-compatible adapter only for transport errors (the error itself, which carries no response body), not for HTTP statuses. |
+| 5xx, overload, timeout, connection error | The [adapter](adapters.md) retries at the HTTP level first (RubyLLM: `RubyLLM.config.max_retries`, default 3; OpenAI-compatible: `max_retries:`, default 2). If it still fails, moves to the next attempt in a fresh chat; on the last attempt, raises `Squishling::LLMError` with a `cause` when the adapter has one: the RubyLLM adapter always does, a [sanitized stand-in](#the-cause-of-a-provider-failure); the OpenAI-compatible adapter only for transport errors (the error itself, which carries no response body), not for HTTP statuses. |
+| Rate limit (HTTP 429) | The [adapter](adapters.md) retries at the HTTP level first, as above. If it still fails, the escalation does not spend the rest of that step's attempts on the same model, since another request would land in the same quota window: it moves to the next *step* in a fresh chat, and raises `Squishling::RateLimitError` (an `LLMError`, so a fallback or `rescue Squishling::LLMError` still catches it) when there is none, whatever `attempts:` the last step has. A sample or a judge that is rate limited raises it at once, and a step skipped over makes no request, so nothing is added to the token budget. See [Rate limits](#rate-limits). |
 | Bad API key, billing or quota problem (402), unknown model or endpoint (404), missing provider config | Raises `Squishling::ConfigurationError`. Never escalated, never sent to the fallback. |
 | Provider rejects the request (400 Bad Request, or another 4xx such as 409 or 422), e.g. an unsupported `temperature` or a schema it won't accept | Raises `Squishling::RequestRejectedError` (a `ConfigurationError`) naming the error class, the HTTP status, and the provider's error status/code when its body carries one (`INVALID_ARGUMENT`, `invalid_request_error`). They are also on `error.provider_status` and `error.provider_code` (nil when absent); only plain tokens are kept, never the provider's message. The message points at a param only when the provider named it, and otherwise says the params, output schema, or input may be invalid. The provider's own message is not on `cause` either unless you opt in (see [the cause of a provider failure](#the-cause-of-a-provider-failure)). It is never retried, so if you know a given code means "this input was bad", rescue it and decide for yourself. A 400 that reports an overlong input is the exception: the adapter raises an `LLMError` for it (the built-in adapters recognize the structured `context_length_exceeded` code; RubyLLM's own `ContextLengthExceededError` is honored too, and the OpenAI-compatible adapter also recognizes the usual wording of servers that send none), since a bigger model may take it. Which of the two a failure is, is the adapter's call (see [the error contract](adapters.md#the-error-contract)); a wording it doesn't recognize stays a rejected request. Never escalated, never sent to the fallback, so a setup mistake can't be silently covered up on every call. |
 | Empty or `nil` response (e.g. a refusal or a max-tokens cutoff) | Moves to the next attempt, then raises `Squishling::InvalidOutputError`. When the provider reported a max-tokens cutoff, the error says so and [`truncated?`](#a-cutoff-or-a-wrong-answer) is true. |
@@ -290,13 +291,36 @@ end
 | `Squishling::DisagreementError` | A subclass of `InvalidOutputError`: a [squishsum harness](harnesses.md#when-the-harness-fails)'s samples disagreed and no judge accepted either. `candidates`, `verdict`, and `reason` describe what happened |
 | `Squishling::BudgetExhaustedError` | A subclass of `InvalidOutputError`: the call used up its [token budget](#capping-a-calls-cost-token-budgets) before an attempt was accepted. `limit`, `max`, and `used` describe the budget |
 | `Squishling::LLMError` | The provider call failed on the last attempt in the escalation, after the adapter's own retries, including context-length errors (`cause` holds a [sanitized stand-in](#the-cause-of-a-provider-failure), when the adapter has one) |
+| `Squishling::RateLimitError` | A subclass of `LLMError`: the provider rate limited the request (HTTP 429) after the adapter's own retries. `retry_after` is the provider's wait in seconds (nil when it sent no `Retry-After`), see [Rate limits](#rate-limits) |
 
 Errors raised by your own Ruby code are not wrapped.
+
+## Rate limits
+
+A 429 raises `Squishling::RateLimitError`, an `LLMError` that carries `retry_after`: the provider's `Retry-After`
+header in seconds (a number of seconds or an HTTP date, capped at an hour), or `nil` when it sent none or the value
+isn't readable. Matching the error's message is never needed:
+
+```ruby
+begin
+  TicketTriager.new.call(text: body)
+rescue Squishling::RateLimitError => e
+  RetryJob.set(wait: e.retry_after || 60).perform_later(body) # requeue with the provider's own delay
+end
+```
+
+Both adapters retry a 429 themselves first (the OpenAI-compatible adapter honoring `Retry-After`, RubyLLM with its
+global `retry_*` settings: see [the adapters](adapters.md#ruby_llm)). What is left is quota that a retry within the next
+second or two won't clear, so Squishling doesn't spend another same-model attempt on it: the rest of that step's
+`attempts:` are skipped and the escalation continues with the next step (a different model or provider, which has
+its own quota). With no next step the `RateLimitError` is raised, or handed to `squish_fallback` like any
+`LLMError`. `squawk` still reports each failed attempt, with `final: true` on the one that ends the call; the skipped
+attempts make no request and report nothing. Squishling never sleeps: waiting is yours to do with `retry_after`.
 
 ## Fallbacks
 
 Use `squish_fallback` to decide what happens when the LLM path fails with `InvalidOutputError` (including a
-`DisagreementError` or `BudgetExhaustedError`) or `LLMError`. It's the one fallback for every [harness](harnesses.md).
+`DisagreementError` or `BudgetExhaustedError`) or `LLMError` (a `RateLimitError` too). It's the one fallback for every [harness](harnesses.md).
 It receives the error plus the method's inputs as keywords, and runs against the instance:
 
 ```ruby

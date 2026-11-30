@@ -46,7 +46,7 @@ module Squishling
     # files: the call's Images and Documents, which a chat judge is sent with the input; a :judgment judge can't take
     # them.
     def initialize(definition:, receiver:, client:, judge:, instructions:, path:, purpose:, payload:, escalate:,
-      log_failure:, guard:, budget_check:, harness_type:, files: [])
+      log_failure:, guard:, budget_check:, harness_type:, next_attempt:, files: [])
       @definition = definition
       @receiver = receiver
       @client = client
@@ -57,6 +57,7 @@ module Squishling
       check_judgments!
       @guard = guard
       @budget_check = budget_check
+      @next_attempt = next_attempt
       @harness_type = harness_type
       @purpose = purpose
       @payload = payload
@@ -189,15 +190,21 @@ module Squishling
       Verdict.new(choice: :neither, reason: text, detail: text)
     end
 
-    # A judgment always matches its questions, so only a failed request (LLMError) moves on to the next attempt.
+    # A judgment always matches its questions, so only a failed request (LLMError) moves on to the next attempt, and a
+    # rate limit skips the rest of its step's attempts, as in an escalation.
     def judge_with_retries(input, questions)
-      @steps.each.with_index(1) do |step, attempt|
-        @budget_check.call(attempts: attempt - 1)
-        return @client.wrapped_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
+      attempt = 1
+      made = 0
+      loop do
+        @budget_check.call(attempts: made)
+        made += 1
+        return @client.wrapped_judgment(input, questions:, step: @steps[attempt - 1], attempt:, attempts: @steps.size)
       rescue LLMError => e
-        raise if attempt == @steps.size
+        following = @next_attempt.call(@steps, attempt, e.is_a?(RateLimitError))
+        raise unless following
 
-        @log_failure.call(:judge, attempt, @steps, e.message)
+        @log_failure.call(:judge, attempt, @steps, e.message, following:)
+        attempt = following
       end
     end
 

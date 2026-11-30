@@ -29,9 +29,9 @@ module Squishling
         self
       end
 
-      # A provider failure named by intent (see Failures::INTENTS).
-      def fail(intent)
-        @replies << Failure.new(Failures.check!(intent))
+      # A provider failure named by intent (see Failures::INTENTS). retry_after: (seconds) goes with :rate_limit.
+      def fail(intent, retry_after: nil)
+        @replies << Failure.new(Failures.check!(intent, retry_after:), retry_after)
         self
       end
 
@@ -113,13 +113,13 @@ module Squishling
         self
       end
 
-      def fail(intent)
-        @chat.fail(intent)
+      def fail(intent, **)
+        @chat.fail(intent, **)
         self
       end
 
-      def fail_judgment(intent)
-        @judgment.fail(intent)
+      def fail_judgment(intent, **)
+        @judgment.fail(intent, **)
         self
       end
 

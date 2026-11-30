@@ -206,9 +206,10 @@ module Squishling
       end
 
       # Transient HTTP failures are already retried by RubyLLM; anything that still fails is surfaced as an
-      # LLMError, which moves on to the next attempt of the escalation (or propagates from the last one), or as a
-      # ConfigurationError for a setup mistake (see #http_failure for which statuses are which): escalating or a
-      # fallback would otherwise hide it on every call.
+      # LLMError (a RateLimitError for a 429, with the response's Retry-After as retry_after), which moves on to the
+      # next attempt of the escalation (or propagates from the last one), or as a ConfigurationError for a setup
+      # mistake (see #http_failure for which statuses are which): escalating or a fallback would otherwise hide it on
+      # every call.
       # A provider's or transport's own message never goes into ours: a provider can echo request content or part of
       # an API key in it, and ours reach logs and error trackers.
       # Error trackers report the whole cause chain, and RubyLLM's error message and response hold the provider's
@@ -233,7 +234,14 @@ module Squishling
         return llm_error(request, via) if error.is_a?(::RubyLLM::ContextLengthExceededError)
 
         status = response_field(error.response, :status) || class_status(error)
-        http_failure(request, status:, body: response_field(error.response, :body), via:)
+        http_failure(request, status:, body: response_field(error.response, :body), via:,
+          retry_after: retry_after_of(error.response))
+      end
+
+      # The value of the response's Retry-After header (any capitalization), which RubyLLM has already normalized from
+      # a provider's other hints (retry-after-ms), or nil. Only the header is read, never the body.
+      def retry_after_of(response)
+        response_field(response, :headers).to_h.find { |name, _| name.to_s.casecmp?("retry-after") }&.last
       end
 
       # The status RubyLLM's classes stand for, for an error raised without a response.
@@ -243,6 +251,7 @@ module Squishling
         when ::RubyLLM::PaymentRequiredError then 402
         when ::RubyLLM::ForbiddenError then 403
         when ::RubyLLM::BadRequestError then 400
+        when ::RubyLLM::RateLimitError then 429
         end
       end
 

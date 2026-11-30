@@ -109,6 +109,16 @@ RSpec.describe Squishling::Testing::Stubs do
       }
     end
 
+    it "raises a RateLimitError with retry_after, naming the method" do
+      stub_squishling_error(klass, :rate_limit, retry_after: 30)
+
+      expect { klass.call }.to raise_error(Squishling::RateLimitError, /Proposer#call/) do |e|
+        expect(e.retry_after).to eq(30)
+      end
+      stub_squishling_error(klass, :rate_limit)
+      expect { klass.call }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to be_nil }
+    end
+
     it "raises an LLMError and a ConfigurationError naming the method" do
       stub_squishling_error(klass, :llm_error)
       expect { klass.call }.to raise_error(Squishling::LLMError, /Proposer#call/)

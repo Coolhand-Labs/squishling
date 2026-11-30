@@ -26,7 +26,7 @@ RSpec.describe "Provider failure classification" do # rubocop:disable RSpec/Desc
       301 => Squishling::ConfigurationError,
       408 => Squishling::LLMError,
       413 => Squishling::LLMError,
-      429 => Squishling::LLMError,
+      429 => Squishling::RateLimitError,
       500 => Squishling::LLMError,
       503 => Squishling::LLMError
     }.each do |status, error_class|
@@ -154,7 +154,7 @@ RSpec.describe "Provider failure classification" do # rubocop:disable RSpec/Desc
 
     it "keeps RubyLLM's original error as the cause of every classification with keep_cause: true" do
       adapter = described_class.new(keep_cause: true)
-      [[400, Squishling::RequestRejectedError], [401, Squishling::ConfigurationError], [429, Squishling::LLMError],
+      [[400, Squishling::RequestRejectedError], [401, Squishling::ConfigurationError], [429, Squishling::RateLimitError],
        [200, Squishling::LLMError]].each do |status, error_class|
         error = fail_with(status, body_with)
 
