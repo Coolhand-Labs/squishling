@@ -8,10 +8,11 @@ RSpec.describe Squishling::Adapters::RubyLLM do
   let(:fake_chat_class) do
     reply = reply_class
     Class.new do
-      attr_reader :options, :instructions, :schema, :added, :asked, :attached, :generation
+      attr_reader :options, :context, :instructions, :boundary, :schema, :added, :asked, :attached, :generation
 
       def initialize(options, responses)
-        @options = options
+        @context = options[:context]
+        @options = options.except(:context)
         @responses = responses
         @added = []
         @asked = []
@@ -19,7 +20,13 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         @generation = {}
       end
 
-      def with_instructions(text) = tap { @instructions = text }
+      def with_instructions(text, cache_until_here: false)
+        tap do
+          @instructions = text
+          @boundary = cache_until_here
+        end
+      end
+
       def with_schema(schema) = tap { @schema = schema }
       def with_temperature(value) = tap { @generation[:temperature] = value }
       def with_max_output_tokens(value) = tap { @generation[:max_output_tokens] = value }
@@ -67,12 +74,12 @@ RSpec.describe Squishling::Adapters::RubyLLM do
     expect { instance.send(:initialize) }.to raise_error(Squishling::ConfigurationError, /needs the ruby_llm gem/)
   end
 
-  it "refuses a ruby_llm older than 2.1, which lacks the APIs it uses" do
-    old = instance_double(Gem::Specification, version: Gem::Version.new("2.0.3"))
+  it "refuses a ruby_llm older than 2.2, which lacks the APIs it uses (Attachment's mime_type:)" do
+    old = instance_double(Gem::Specification, version: Gem::Version.new("2.1.1"))
     allow(Gem).to receive(:loaded_specs).and_return("ruby_llm" => old)
 
     expect { described_class.new }
-      .to raise_error(Squishling::ConfigurationError, /needs ruby_llm 2\.1 or newer, got 2\.0\.3/)
+      .to raise_error(Squishling::ConfigurationError, /needs ruby_llm 2\.2 or newer, got 2\.1\.1/)
   end
 
   it "supports judgments" do
@@ -150,11 +157,51 @@ RSpec.describe Squishling::Adapters::RubyLLM do
       expect(sources).to eq(["https://example.com/r.png"])
     end
 
-    it "reports a failure building a history attachment as an LLMError, like one from the request" do
+    it "builds each chat in a RubyLLM context that doesn't upload large files to a provider's Files API" do
       stub_chat("{}")
-      linked = Squishling::Image.from_url("https://example.com/r")
-      allow(RubyLLM::Attachment).to receive(:new).and_raise(Faraday::ConnectionFailed, "down")
+
+      adapter.complete(adapter_request)
+
+      expect(chats.first.context).to be_a(RubyLLM::Context)
+      expect(chats.first.context.config.auto_upload_large_files).to be(false)
+      expect(RubyLLM.config.auto_upload_large_files).to be(true)
+    end
+
+    it "gives an image URL its media type, so RubyLLM never downloads it to find the type out" do
+      stub_chat("{}")
+      byext = Squishling::Image.from_url("https://example.com/r.png")
+      given = Squishling::Image.from_url("https://example.com/get/123?sig=1", media_type: "image/jpeg")
+      content = [{ type: :text, text: "go" }, { type: :image, image: byext }, { type: :image, image: given }]
+
+      adapter.complete(adapter_request(messages: [{ role: :user, content: }]))
+
+      expect(chats.first.attached.flatten).to contain_exactly(
+        have_attributes(mime_type: "image/png"), have_attributes(mime_type: "image/jpeg")
+      )
+    end
+
+    it "refuses an image URL that doesn't say what it is, before RubyLLM could download it" do
+      stub_chat("{}")
+      linked = Squishling::Image.from_url("https://example.com/get/123?token=s3cret")
+      allow(RubyLLM::Attachment).to receive(:new).and_call_original
       messages = [{ role: :user, content: [{ type: :image, image: linked }] }, { role: :assistant, content: "bad" },
+                  { role: :user, content: "again" }]
+
+      expect { adapter.complete(adapter_request(messages:)) }
+        .to raise_error(Squishling::ConfigurationError, /media type of an image given by URL.*media_type:/m) { |error|
+          expect(error.message).not_to include("s3cret")
+        }
+      expect(RubyLLM::Attachment).not_to have_received(:new)
+      expect(chats.first.asked).to be_empty
+    end
+
+    it "reports a failure replaying the history as an LLMError, like one from the request" do
+      allow(RubyLLM).to receive(:chat) do |**options|
+        fake_chat_class.new(options, ["{}"]).tap do |chat|
+          chat.define_singleton_method(:add_message) { |_attributes| raise Faraday::ConnectionFailed, "down" }
+        end
+      end
+      messages = [{ role: :user, content: "first" }, { role: :assistant, content: "bad" },
                   { role: :user, content: "again" }]
 
       expect { adapter.complete(adapter_request(messages:)) }.to raise_error(Squishling::LLMError)
@@ -200,6 +247,36 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         adapter.complete(adapter_request)
 
         expect(chats.first.generation).not_to have_key(:caching)
+        expect(chats.first.boundary).to be(false)
+      end
+
+      it "leaves the system prompt without a cache point for a request-scope cache" do
+        stub_chat("{}", "{}")
+
+        adapter.complete(adapter_request(cache: {}))
+        adapter.complete(adapter_request(cache: { scope: :request, ttl: "1h" }))
+
+        expect(chats.map(&:boundary)).to eq([false, false])
+        expect(chats.map { |chat| chat.generation[:caching] }).to eq([{}, { ttl: "1h" }])
+      end
+
+      it "puts the cache point at the end of the system prompt, and none on the request, for a system-scope cache" do
+        stub_chat("{}", "{}")
+
+        adapter.complete(adapter_request(cache: { scope: :system }))
+        adapter.complete(adapter_request(cache: { scope: :system, ttl: "1h" }))
+
+        expect(chats.map(&:boundary)).to eq([true, { ttl: "1h" }])
+        expect(chats.map(&:generation)).to all(satisfy { |generation| !generation.key?(:caching) })
+      end
+
+      it "turns an option RubyLLM can't put on a system prompt into a ConfigurationError" do
+        allow(RubyLLM).to receive(:chat).and_return(fake_chat = fake_chat_class.new({}, []))
+        allow(fake_chat).to receive(:with_instructions)
+          .and_raise(ArgumentError, "cache_until_here accepts true, false, or ttl:, got {:bogus=>1}")
+
+        expect { adapter.complete(adapter_request(cache: { scope: :system, bogus: 1 })) }
+          .to raise_error(Squishling::ConfigurationError, /Klass#call: invalid cache.*cache_until_here accepts/)
       end
 
       it "turns an option RubyLLM rejects when it renders the request into a ConfigurationError" do
@@ -230,6 +307,14 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         expect { adapter.complete(adapter_request(cache: {})) }.to raise_error(ArgumentError, message)
       end
 
+      it "turns a cache-point error RubyLLM raises while rendering the request into a ConfigurationError" do
+        allow(adapter).to receive(:raised_by_ruby_llm?).and_return(true)
+        allow_any_instance_of(fake_chat_class).to receive(:ask).and_raise(ArgumentError, "bad cache_until_here ttl") # rubocop:disable RSpec/AnyInstance
+
+        expect { adapter.complete(adapter_request(cache: { scope: :system, ttl: "9y" })) }
+          .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request, cache.*cache_until_here ttl/)
+      end
+
       it "propagates unchanged when it isn't about caching" do
         allow(adapter).to receive(:raised_by_ruby_llm?).and_return(true)
         allow_any_instance_of(fake_chat_class).to receive(:ask).and_raise(ArgumentError, "bad thinking") # rubocop:disable RSpec/AnyInstance
@@ -255,6 +340,22 @@ RSpec.describe Squishling::Adapters::RubyLLM do
           temperature: 0.1, max_output_tokens: 800, thinking: { effort: :low },
           provider_options: { top_p: 0.9, max_tokens: 500 }
         )
+      end
+
+      it "refuses cache_control, which would put a cache point on the whole request, before any request" do
+        stub_chat("{}")
+
+        expect { adapter.complete(adapter_request(params: { cache_control: { type: "ephemeral" } })) }
+          .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params.*use cache:/)
+        expect(chats.first.asked).to be_empty
+      end
+
+      it "lets prompt_cache_key through, which only routes requests and doesn't move the cache point" do
+        stub_chat("{}")
+
+        adapter.complete(adapter_request(params: { prompt_cache_key: "triage" }))
+
+        expect(chats.first.generation).to eq(provider_options: { prompt_cache_key: "triage" })
       end
 
       it "sends nothing extra when no params are set" do

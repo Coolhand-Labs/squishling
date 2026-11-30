@@ -11,6 +11,21 @@ RSpec.describe Squishling::Schema do
   end
 
   describe "#validate" do
+    it "keeps the schema's own text whole, however long, and cuts only the pointer a hostile key makes" do
+      values = Array.new(60) { |n| "allowed_value_number_#{n}" }
+      schema = described_class.new("type" => "object", "additionalProperties" => false, "required" => ["pick"],
+        "properties" => { "pick" => { "type" => "string", "enum" => values } })
+
+      errors = schema.validate({ "pick" => "nope", "bad`key\n#{'k' * 300}" => 1 })
+
+      enum_error = errors.find { |message| message.include?("allowed_value_number_59") }
+      expect(enum_error.length).to be > 1_000
+      expect(enum_error).to include(*values)
+      key_error = errors.find { |message| message.include?("disallowed additional property") }
+      expect(key_error).to match(%r{\Aobject property at `/bad`key k+…` is a disallowed additional property\z})
+      expect(key_error.length).to be < 200
+    end
+
     # A root without any object type is refused when the schema is built; a union that includes "object" still
     # lets a non-object through validation, so #validate catches it.
     it "rejects a non-object when a raw Hash schema's type is a union that includes object" do
@@ -260,6 +275,28 @@ RSpec.describe Squishling::Schema do
       expect(validation.validate({ "home" => { "city" => "Oslo" } })).to be_empty
       expect(validation.validate({ "home" => { "city" => 7 } })).not_to be_empty
       expect(validation.validate({ "home" => {} })).not_to be_empty
+    end
+  end
+
+  describe ".plain" do
+    let(:schema) do
+      described_class.new({ "type" => "object", "properties" => { "name" => { "type" => "string" } },
+                            "required" => ["name"], "additionalProperties" => false })
+    end
+
+    it "returns a typed result as string-keyed JSON data" do
+      expect(described_class.plain(schema.build({ "name" => "a" }, squished: true))).to eq("name" => "a")
+    end
+
+    it "returns bare JSON values as themselves" do
+      expect(described_class.plain("yes")).to eq("yes")
+      expect(described_class.plain(%w[foo bar])).to eq(%w[foo bar])
+    end
+
+    it "unwraps typed results held in an Array" do
+      typed = schema.build({ "name" => "a" }, squished: false)
+
+      expect(described_class.plain([typed])).to eq([{ "name" => "a" }])
     end
   end
 end

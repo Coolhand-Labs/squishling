@@ -18,6 +18,7 @@ require_relative "squishling/document"
 require_relative "squishling/attachment"
 require_relative "squishling/adapter/error_body"
 require_relative "squishling/adapter"
+require_relative "squishling/adapters/ruby_llm_attachments"
 require_relative "squishling/adapters/ruby_llm"
 require_relative "squishling/adapters/openai_options"
 require_relative "squishling/adapters/openai_transport"
@@ -25,8 +26,8 @@ require_relative "squishling/adapters/openai_content"
 require_relative "squishling/adapters/openai_compatible"
 require_relative "squishling/keyword_hook"
 require_relative "squishling/squawk"
-require_relative "squishling/observer"
-require_relative "squishling/observers/coolhand"
+require_relative "squishling/outer_loop_agent"
+require_relative "squishling/outer_loop_agents/coolhand"
 require_relative "squishling/model_path"
 require_relative "squishling/rotation"
 require_relative "squishling/harness/option_types"
@@ -37,6 +38,7 @@ require_relative "squishling/harness/squishsum"
 require_relative "squishling/harness/judged_squishsum"
 require_relative "squishling/harness"
 require_relative "squishling/result"
+require_relative "squishling/field_validation"
 require_relative "squishling/schema"
 require_relative "squishling/payload"
 require_relative "squishling/payload/normalizer"
@@ -80,14 +82,14 @@ module Squishling
     end
 
     # Runs the block with call_id as the id of the first squished call it starts, instead of a generated UUID. The id
-    # reaches observers (Observer::Call#call_id, and "<call_id>.<n>" as each request_id, which the Coolhand observer
-    # sends as client_unique_id), squawk metadata and apprentice reports, never the provider. Any other squished call in
-    # the block gets a generated id; the first keeps the id even when it only runs Ruby. Keeping ids unique across
-    # blocks is up to the caller. Raises ConfigurationError for an id that isn't a String of 1-250 characters without
-    # surrounding whitespace or control or invisible characters. Returns the block's value. The block is given a
-    # CallId::Handle: #call_id, and #accepted_request_id, the request whose output the call accepted (requests are
-    # numbered as they start, so after a retry it is not always "<call_id>.1"; nil until the call ends, and when it
-    # only ran Ruby or a squish_fallback answered). See docs/observers.md.
+    # reaches outer-loop agents (OuterLoopAgent::Call#call_id, and "<call_id>.<n>" as each request_id, which the
+    # Coolhand outer-loop agent sends as client_unique_id), squawk metadata and apprentice reports, never the provider.
+    # Any other squished call in the block gets a generated id; the first keeps the id even when it only runs Ruby.
+    # Keeping ids unique across blocks is up to the caller. Raises ConfigurationError for an id that isn't a String of
+    # 1-250 characters without surrounding whitespace or control or invisible characters. Returns the block's value. The
+    # block is given a CallId::Handle: #call_id, and #accepted_request_id, the request whose output the call accepted
+    # (requests are numbered as they start, so after a retry it is not always "<call_id>.1"; nil until the call ends,
+    # and when it only ran Ruby or a squish_fallback answered). See docs/outer-loop-agents.md.
     def with_call_id(call_id, &)
       raise ConfigurationError, "with_call_id needs a block" unless block_given?
 
@@ -174,11 +176,13 @@ module Squishling
 
   # Build the typed result for the squished method currently executing, validating it against
   # the output schema. Use this from the deterministic path so both paths return the same type.
-  def squishling_result(attrs = nil, **kwargs)
+  def squishling_result(*args, **kwargs)
     frame = Router.current_frame(self)
     raise Error, "#{self.class}#squishling_result called outside a squished method" unless frame
+    raise ArgumentError, "squishling_result takes one value or keywords, got #{args.size} values" if args.size > 1
 
-    frame.definition.build_result(attrs || kwargs, squished: false)
+    # A value that is false or nil is a result too (a boolean or nullable schema), so test for it being given.
+    frame.definition.build_result(args.empty? ? kwargs : args.first, squished: false)
   end
 
   # Included separately, and only when the class has no `result` of its own, so `result` never shadows an

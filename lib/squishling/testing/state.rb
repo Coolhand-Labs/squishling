@@ -2,8 +2,8 @@
 
 module Squishling
   module Testing
-    # What the helpers changed in Squishling.config (the adapter and observer), remembered so Testing.reset! puts
-    # back exactly that: not an app's other settings (which Squishling.reset_config! would also clear), and not a
+    # What the helpers changed in Squishling.config (the adapter and outer-loop agent), remembered so Testing.reset!
+    # puts back exactly that: not an app's other settings (which Squishling.reset_config! would also clear), and not a
     # value a test assigned itself after the helpers did.
     module State
       LOCK = Mutex.new

@@ -112,7 +112,9 @@ module Squishling
       end
 
       def deliver(llm:, match:, error:, invoker:, llm_seconds:)
-        origin = llm.nil? ? nil : invoker&.origin(llm)
+        # A nil `llm` is a result too (a nullable schema) when the run succeeded, and has an origin; after a failure it
+        # is just "none", and an earlier sample's request id would mislead.
+        origin = invoker&.origin(llm) unless error && llm.nil?
         # The invoker has no id until its Run starts; a failure before that still reports the one resolved above.
         call_id = invoker&.call_id || @call_id
         log(match, error)
@@ -126,9 +128,9 @@ module Squishling
           ruby: Schema.plain(@ruby), match:, error: error&.class))
       end
 
-      # The observer hears the review when it takes them (see Observer.review).
+      # The outer-loop agent hears the review when it takes them (see OuterLoopAgent.review).
       def review(review)
-        Observer.review(review)
+        OuterLoopAgent.review(review)
       end
 
       def log(match, error)

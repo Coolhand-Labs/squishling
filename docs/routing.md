@@ -105,6 +105,10 @@ end
 - `max_total_output_tokens:` and `max_total_input_tokens:` (see [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets))
 - `when:`, a predicate proc
 - `validate:` and `fallback:` (see [Failure handling](failures.md))
+- `sanitize:` (see [Sanitizing inputs](inputs.md#sanitizing-inputs)), `apprentice_mode:` (see
+  [Apprentice mode](apprentice.md)), `call_id:` (see
+  [Declaring the call id](outer-loop-agents.md#declaring-the-call-id)), and `squawk:`/`squawk_on:` (see
+  [Measuring token spend](measuring-tokens.md))
 
 `squish` can come before or after the method's `def`.
 
@@ -145,7 +149,7 @@ end
 | `append_to_purpose:` | Added to the declared sections; `false` (alone or first in an Array) drops them for this call |
 | `purpose:` | Replaces the purpose |
 | `model:` or `escalation:`, `provider:`, `params:` | E.g. send this call to a stronger model, or a whole [escalation](configuration.md#models-and-escalation), when Ruby fails. A `provider:` needs a `model:` or `escalation:`; `params:` merge key by key over the declared ones. |
-| `cache:` | Replaces the declared [prompt caching](configuration.md#prompt-caching) setting; `false` turns it off for this call |
+| `cache:` | Replaces the declared [prompt caching](configuration.md#prompt-caching) setting (`:system`, `true`, a Hash); `false` turns it off for this call |
 | `harness:` | Replaces the declared [harness](harnesses.md), e.g. `harness: :judged_squishsum` to double-check a hand-off |
 | `max_total_output_tokens:`, `max_total_input_tokens:` | Cap what this call may spend, e.g. a tighter budget for a hand-off; `false` lifts a declared cap. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 
@@ -296,14 +300,18 @@ Arguments and context are converted to JSON before they are sent. A `Struct`, `D
 object of its members (its `to_h`, which must return a Hash, is the hook: a `to_json` on these types is not consulted,
 and the class name is not sent), a `Set` as an array, and Hashes and Arrays are walked
 recursively. An exception goes as its class and message. A value that contains itself raises a `ConfigurationError`.
-All members are sent, so pass a Hash or define `to_h` to leave a field out.
+All members are sent, so pass a Hash or define `to_squishling` (or `to_h`) to leave a field out. An input nested about
+100 levels deep (JSON's own limit) raises `InputRejectedError`.
 
 `nil`, booleans, Strings, Symbols, numbers, `Time`, `Date`, and `URI` go as they are, and a file (an upload, a blob, a
 `File`, a `Pathname`; see [Inputs](inputs.md)) is read. Any other object (a `Range`, a plain object, an ActiveRecord model) raises a `ConfigurationError` that names its class, before any
 request: serializing it with `as_json` or `to_json` would send every attribute, and an easy mistake would leak them.
 Pass a Hash instead, or define `to_squishling` on the class to return what the model should see; its return value (a
-Hash, a Struct, or anything else listed here) is converted the same way. `to_squishling` is for these other objects: a
-`Struct`, `Data`, `OpenStruct`, or Hash subclass is sent as its members, so use `to_h` to shape one.
+Hash, a Struct, or anything else listed here) is converted the same way. `to_squishling` is checked first, before
+anything is guessed about the object and for any class but a `String` (a String subclass is sent as its own text),
+including a `Struct`, `Data`, exception, or `Hash`/`Array` subclass (where it is how you leave a field out), so a presenter that also answers `download` or `content_type` is sent
+as what `to_squishling` returns and is never read as a [file](inputs.md). Without it, a `Struct`, `Data`, `OpenStruct`,
+or Hash subclass is sent as its members, and an `OpenStruct` is never read as a file.
 
 ```ruby
 class Receipt

@@ -18,8 +18,9 @@ module Squishling
     # (see Params). label ("Class#method") prefixes the adapter's error messages. model and provider are the step's
     # (nil when it names none). adapter is the name this adapter was configured under (config.adapters), nil for the
     # default adapter. cache is the prompt caching to ask the provider for: false (none), or a Hash of options
-    # ({} for the provider's default, { ttl: "1h" }), see Cache. An adapter whose provider has no prompt caching, or
-    # caches on its own, ignores it.
+    # ({} for the provider's default, { ttl: "1h" }), see Cache. Its scope: key is Squishling's own (:system, the
+    # default, puts the cache point at the end of the system prompt; :request, at the end of the whole request): strip
+    # it before the provider. An adapter whose provider has no prompt caching, or caches on its own, ignores it.
     Request = Data.define(:label, :model, :provider, :instructions, :messages, :schema, :params, :cache,
       :adapter) do
       def initialize(label:, model:, provider:, instructions:, messages:, schema:, params:, cache: false,

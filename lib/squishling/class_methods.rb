@@ -15,8 +15,9 @@ module Squishling
     # parent's provider.
     # params: are generation params merged over the configured defaults (see Configuration#default_params):
     #   squishling params: { temperature: 0.1, top_p: 0.9 }
-    # cache: asks the provider to cache the stable prompt (true by default, see Cache); false opts the class out, and
-    # a Hash such as { ttl: "1h" } passes options through:
+    # cache: asks the provider to cache the stable prompt (:system by default, up to the end of the system prompt, see
+    # Cache); true caches up to the end of the whole request, false opts the class out, and a Hash such as
+    # { scope: :system, ttl: "1h" } passes options through:
     #   squishling cache: false
     # append_to_purpose: adds sections after the purpose (see #append_to_purpose):
     #   squishling append_to_purpose: ["The Ruby that handles well-formed input:", self]
@@ -139,7 +140,7 @@ module Squishling
     def output_schema(schema = nil, &block)
       return squishling_lookup(:@squishling_output_schema) if schema.nil? && block.nil?
 
-      @squishling_output_schema = block ? Schematist::Schema.create(&block) : schema
+      @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
     # Routing predicate, called with the method's inputs as keywords and evaluated against the
@@ -225,7 +226,7 @@ module Squishling
       provider: nil, params: nil, cache: nil, harness: nil, when: nil, fallback: nil, validate: nil,
       sanitize: nil, squawk: nil, squawk_on: nil, max_total_output_tokens: nil, max_total_input_tokens: nil,
       apprentice_mode: nil, call_id: nil, &schema_block)
-      schema = schema_block ? Schematist::Schema.create(&schema_block) : output_schema
+      schema = schema_block ? FieldValidation.create(&schema_block) : output_schema
       model = ModelPath.declare(model, escalation, "#{self} squish")
       raise ConfigurationError, "#{self} squish: provider: needs a model: or escalation:" if provider && !model
 
@@ -243,10 +244,13 @@ module Squishling
       call_id = CallId.normalize_source(call_id, "#{self} squish")
       options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:, harness:,
                   predicate: binding.local_variable_get(:when), fallback:, validator: validate,
-                  sanitizer: sanitize, squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
+                  squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
 
       names.map(&:to_sym).each do |name|
         (@squishling_methods ||= {})[name] = options
+        # Kept apart from the rest of the declaration, which a redeclaration (here or in a subclass) replaces: a
+        # sanitizer must keep running, so each declaration's adds to the ones before it.
+        ((@squishling_method_sanitizers ||= {})[name] ||= []) << sanitize if sanitize
         @squishling_wrapper.wrap(name)
       end
     end
@@ -272,7 +276,14 @@ module Squishling
 
     def squishling_definition(name)
       options = squished_methods.fetch(name.to_sym) { raise Error, "#{self}##{name} is not squished" }
-      Definition.new(klass: self, name: name.to_sym, **options)
+      Definition.new(klass: self, name: name.to_sym, **options, sanitizer: squishling_method_sanitizers(name.to_sym))
+    end
+
+    # The method-level sanitizers of every declaration of the method along the class chain, a superclass's first.
+    def squishling_method_sanitizers(name)
+      inherited = []
+      inherited = superclass.squishling_method_sanitizers(name) if superclass.respond_to?(:squishling_method_sanitizers)
+      inherited + (@squishling_method_sanitizers&.fetch(name, nil) || [])
     end
 
     # Service-object shortcut: InvoiceParser.call(...) == InvoiceParser.new.call(...)

@@ -7,7 +7,7 @@ Two adapters ship, separate gems add more (below), and you can write your own.
 
 | Adapter | Reaches | Needs |
 |---|---|---|
-| [`:ruby_llm`](#ruby_llm) | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, OpenRouter, and every provider [RubyLLM](https://rubyllm.com) supports | `gem "ruby_llm"` |
+| [`:ruby_llm`](#ruby_llm) | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, OpenRouter, and every provider [RubyLLM](https://rubyllm.com) supports | `gem "ruby_llm"` (2.2 or newer) |
 | [`:openai_compatible`](#openai-compatible-endpoints) | Any server that speaks OpenAI's Chat Completions API: OpenAI, Ollama, vLLM, LM Studio, llama.cpp, Together, Groq, … | nothing (Ruby's `Net::HTTP`) |
 | [`squishling-apple_fm`](https://github.com/Coolhand-Labs/squishling-apple-fm-adapter) (separate gem) | The on-device model built into macOS (Apple Intelligence): free and offline, for development | `gem "squishling-apple_fm"`, macOS 26+ on Apple Silicon |
 | [`squishling-claude_code`](https://github.com/Coolhand-Labs/squishling-claude-code-adapter) (separate gem) | Your local Claude Code CLI (`claude -p`), on your own Claude subscription instead of API billing, for development | `gem "squishling-claude_code"`, Claude Code installed and logged in |
@@ -36,14 +36,20 @@ raises `Squishling::ConfigurationError` saying what to add.
 
 ### Known risk: the RubyLLM adapter downloads some image URLs itself
 
-When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL to RubyLLM, which
-downloads it from your process whenever it can't tell the image type from the URL's path (any path with no image
-extension) or the provider can't fetch URLs itself. That download follows redirects and doesn't filter hosts, so a URL
+When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL and the image's media
+type to RubyLLM. Because the type is given, RubyLLM doesn't download the URL to find it out: an image whose URL has no
+image extension and no `media_type:` is a `ConfigurationError` before any request (`Image.from_url(url,
+media_type: "image/png")`). RubyLLM can still download the URL from your process when the provider can't fetch URLs
+itself. That download follows redirects and doesn't filter hosts, so a URL
 that points at `localhost`, a private address, or a cloud metadata endpoint is fetched, and what comes back is sent to
 the provider. If a user can choose an image URL, that is a server-side request forgery risk that comes with the RubyLLM
 adapter: allow-list the URL's host and scheme before building the `Image`, or download it yourself and pass the bytes
 with `Image.new(data:)`. The OpenAI-compatible adapter never downloads an image: it sends the URL on for the provider
 to fetch.
+
+The RubyLLM adapter builds each chat in a copy of RubyLLM's configuration with `auto_upload_large_files` off, so an
+image or PDF always goes with the request and never to a provider's Files API; RubyLLM's global configuration is not
+changed.
 
 ## Mixing adapters in one escalation
 
@@ -88,7 +94,7 @@ Each value takes anything `config.adapter` does and is built when assigned. A st
   vendor. Set `forward_rejected: false` on a step that shouldn't see it.
 - **A judge's adapter sees the full input**, like any judge's provider (see [the judge](harnesses.md#the-judge)).
   `type: :judgment` judges need an adapter with judgments; the check is on the judge's own adapter.
-- **Observers and tests** are told the name: `Observer::Call#adapter`, `Adapter::Request#adapter` (handed to your
+- **Outer-loop agents and tests** are told the name: `OuterLoopAgent::Call#adapter`, `Adapter::Request#adapter` (handed to your
   adapter, `nil` for the default), and `Testing::Request#adapter`.
 
 ## `:ruby_llm`
@@ -238,14 +244,14 @@ Squishling.register_adapter(:acme, AcmeAdapter)
 | `messages` | The conversation so far, ending with the user message to answer. After invalid output, Squishling appends your previous answer and a retry message; you never keep history. Each `content` is a String, except a chat's first user message in a call with [images](#images-and-documents). |
 | `schema` | `{ "name", "description", "schema", "strict" => true }`: the strict structured-output payload, without the conditional keywords providers can't take. |
 | `params` | The resolved [generation params](configuration.md#generation-params): the portable `:temperature`, `:max_output_tokens`, `:thinking`, plus provider-specific keys. Squishling has already rejected the keys it owns. Translate the portable ones for your provider; pass the rest through if it takes them. |
-| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Ignore it if your provider has no prompt caching or caches on its own. |
+| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Its `scope:` key (Squishling's own, so don't pass it to the provider) says where the cache point goes: `:system` puts it at the end of the system prompt, so per-call data isn't written to the cache; `:request` (or no `scope:`) puts it at the end of the whole request. Squishling's default is `{ scope: :system }`. Ignore the whole thing if your provider has no prompt caching or caches on its own. |
 
 ### The response
 
 `Squishling::Adapter::Response.new(content:, model:, tokens:, finish_reason:)`. `content` is the model's output as a
 String, or a Hash if you parsed it; `nil` or empty counts as invalid output and is retried. `model` is the id the
 provider reports. `tokens` is a Hash (`:input_tokens`, which leaves out the tokens read from or written to the prompt cache, `:output_tokens`, `:cache_read_tokens`, `:cache_write_tokens`, and anything else you have); `{}` when
-unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [observer](observers.md)'s `Usage`, and the
+unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [outer-loop agent](outer-loop-agents.md)'s `Usage`, and the
 [token budget](failures.md#capping-a-calls-cost-token-budgets), which counts `:input_tokens`, `:cache_write_tokens` and
 `:output_tokens`, and `:cache_read_tokens` only with `budget_counts_cache_reads` (a response with none never exhausts a
 budget).
@@ -303,8 +309,9 @@ exception propagates unwrapped and is never retried, so map your transport's err
 A call can carry [images](images.md) and PDFs ([inputs](inputs.md)). A chat's first user message then has an Array of
 content parts instead of a String: `{ type: :text, text: String }`, then `{ type: :image, image: Squishling::Image }`
 per image and `{ type: :file, file: Squishling::Document }` per document. An `Image` gives you `data` (the bytes) with
-`media_type`, `data_uri`, and `filename`, or, for `url?` images, the `url` for the provider to fetch, plus the `detail`
-asked for (`:low`, `:high`, or `nil`). A `Document` gives you `data`, `media_type` (`application/pdf`), `data_uri`, and
+`media_type`, `data_uri`, and `filename`, or, for `url?` images, the `url` for the provider to fetch and its
+`media_type` (`nil` when neither a `media_type:` nor an image extension in the URL says what it is, so check `url?`
+before trusting it), plus the `detail` asked for (`:low`, `:high`, or `nil`). A `Document` gives you `data`, `media_type` (`application/pdf`), `data_uri`, and
 a generic `filename` ("document.pdf").
 
 `media_types(step)` says which types the adapter takes for a step's model: any of `Squishling::Image::MEDIA_TYPES` and

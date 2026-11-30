@@ -41,9 +41,18 @@ Squishling recognizes these by what they respond to, so no ActiveStorage or Rack
 | A binary String that starts with a known file signature (PDF, PNG, JPEG, GIF, WebP, TIFF, HEIC) | that file: what `download`, `File.binread`, or a webhook body returns |
 | An `http(s)` `URI` whose path ends in an image extension | an image URL the provider fetches |
 
-What a file is comes from its bytes, then its declared type, then its name's extension. A text String is never read
-as a file: a string that names a path would let input choose which file leaves the process, and a text String that
-happens to start with `%PDF-` is still text. Only the LLM path reads files: the Ruby path gets exactly what was passed.
+What a file is comes from its bytes, then its declared type, then its name's extension.
+
+A text String is never read as a file: a string that names a path would let input choose which file leaves the process,
+and a text String that happens to start with `%PDF-` is still text. Only the LLM path reads files: the Ruby path gets
+exactly what was passed.
+
+An object is recognized by the methods it answers (`download`, `read`, `attachment`, and so on), which is a guess, so
+anything you said explicitly comes first. In order: a class that defines `to_squishling` is sent as what that returns
+(and if it returns a file, the file is read); an `OpenStruct` is sent as its members, even when they are named
+`download` or `content_type`; then the shapes in the table above are read as files. `to_squishling` is checked first on
+every object except a `String` (a String subclass is sent as its own text), `Image`, and `Document`, so it also shapes a `Struct`, `Data`, exception, or `Hash`/`Array` subclass; without it those are walked
+as containers (their members, elements, or message), before any file shape is considered.
 
 A file that is empty, can't be read, or is over a limit raises `InputRejectedError` before any request, naming where it
 was (`arguments.scan`) but never the file. A Hash key that isn't a plain identifier (a name, an MRN) appears as `[key]` in
@@ -63,9 +72,10 @@ call's final files are counted once more. Filter your own Array first to send on
 
 `config.max_files` (20) and `config.max_file_bytes` (20 MB, per file) bound a call, explicit `Squishling::Image`s and
 `Squishling::Document`s included; set either to `nil` to lift it. A file's size is checked before it is read when it is
-known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the limit, so an
-oversized file is refused without being loaded whole. Text isn't capped by these: bound it in a sanitizer, or with a
-[token budget](failures.md#capping-a-calls-cost-token-budgets).
+known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the
+limit, so an oversized file is refused without being loaded whole. A file always goes inline with the request: the
+RubyLLM adapter turns off RubyLLM's automatic upload of large files to a provider's Files API. Text isn't capped by
+these: bound it in a sanitizer, or with a [token budget](failures.md#capping-a-calls-cost-token-budgets).
 
 ## Sanitizing inputs
 
@@ -108,7 +118,9 @@ Declare only the keywords you use. Evaluated against the instance, so it can cal
 - **Failing closed.** A sanitizer that raises stops the call with its own exception, and nothing is sent.
 - **Levels compose.** `config.sanitizer = hook` (or a list), `squish_sanitize` on a class (a subclass adds to its
   parent's), and `squish :method, sanitize: hook` all run, in that order, each over what the one before returned. None
-  can switch another off, `false` is refused, and `squish!` has no way around them.
+  can switch another off, `false` is refused, and `squish!` has no way around them. A method's `sanitize:` adds to the
+  ones declared for it before, in the same class or a parent (a subclass's `squish :m` doesn't replace its parent's),
+  parent first; a sanitizer declared at both levels runs twice.
 
 ### What it covers
 
@@ -122,6 +134,11 @@ process as input. The squawk report's `input`, a judge, and escalation all build
 - Hash keys, which are never offered: don't put values in them. (They are masked in an error's path, not in what
   is sent.)
 - What the model returns: a rejected output is forwarded to the next escalation step as the model wrote it.
+- Your own `squish_validate` and field `validate:` code, which get the raw input as keywords. A message they return goes
+  back to the model in the re-ask, into `InvalidOutputError#message`, and to any outer-loop agent that defines
+  `invalid_output` (the Coolhand outer-loop agent sends it to Coolhand as feedback by default), so a message that
+  interpolates an input value carries it past the sanitizer. Keep those messages to the field and the constraint,
+  never the value.
 
 A sanitizer is a place to enforce a policy, not a compliance program: whether a provider may receive health data at all
 is for your agreements and counsel.

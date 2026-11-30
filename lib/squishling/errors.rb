@@ -66,8 +66,10 @@ module Squishling
     CUTOFF_NOTE = "cut off at the output token limit"
 
     # One entry of #error_details: the message and where it came from.
-    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property)
-    #   :validator   your own squish_validate message, verbatim (so it holds model values only if you interpolate them)
+    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property), as a
+    #                JSON pointer kept to one line and POINTER_LIMIT characters (see Schema#validate)
+    #   :validator   your own squish_validate or field validate: message, verbatim (so it holds model values only if you
+    #                interpolate them)
     #   :parse       a message about a response or return value that didn't parse (not valid JSON, empty,
     #                a value JSON can't represent)
     #   :squishling  any other text Squishling or a custom harness wrote
@@ -80,7 +82,8 @@ module Squishling
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
-        super
+        # Frozen: the same String goes to the outer-loop agent, the re-ask message, and InvalidOutputError#errors.
+        super(message: -message.to_s, source:)
       end
 
       # Whether the message can contain text the model chose, so a sink with its own control syntax should escape
@@ -117,7 +120,9 @@ module Squishling
 
   # A harness's samples (the squishsum harnesses', or a custom one's) were valid but didn't agree, and either no
   # judge was declared (verdict nil) or the judge rejected both (verdict :neither, with its reason). candidates
-  # holds the typed results, so a squish_fallback can still return one of them, and raw all of them as Hashes.
+  # holds the typed results (or bare JSON values for non-object schemas), so a squish_fallback can still return one
+  # of them, and raw holds them as plain data: to_h (symbol keys) for a typed result, the bare value otherwise. Unlike
+  # the candidates a judge is sent (Schema.plain), raw is not JSON round-tripped, so its keys stay symbols.
   # models names the model behind each role (sample a, sample b, then the judge if one ran), not one entry per
   # attempt; attempts is nil.
   class DisagreementError < InvalidOutputError
@@ -132,7 +137,8 @@ module Squishling
       @reason = reason
       error = verdict ? "the judge rejected both samples" : "the two samples disagreed"
       error += " (#{detail})" if detail
-      super(errors: [error], raw: candidates.map(&:to_h), models:)
+      raw = candidates.map { |candidate| Result.deep_to_h(candidate) }
+      super(errors: [error], raw:, models:)
     end
   end
 

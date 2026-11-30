@@ -211,7 +211,7 @@ RSpec.describe Squishling::Testing::Adapter do
       request = fake.requests.first
 
       expect(request).to have_attributes(label: "Rater#call", type: :chat, role: nil, model: "flash",
-        provider: :vertexai, params: { temperature: 0 }, cache: {}, attempt: 1, attempts: 3,
+        provider: :vertexai, params: { temperature: 0 }, cache: { scope: :system }, attempt: 1, attempts: 3,
         conversation: 0)
       expect(request.arguments).to eq({ "text" => "hello" })
       expect(request.context).to eq({ "tenant" => "acme" })
@@ -249,7 +249,22 @@ RSpec.describe Squishling::Testing::Adapter do
     end
   end
 
-  describe "working without the observer" do
+  describe "an app outer-loop agent that takes rejected output" do
+    it "is still told of rejections once Testing is installed" do
+      told = []
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| block.call }
+      agent.define_singleton_method(:invalid_output) { |rejection| told << rejection }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
+      fake_squishling { |llm| llm.step(:any).reply({ "label" => "ok", "score" => 9 }, answer) }
+
+      klass.call(text: "x")
+
+      expect(told.map(&:attempt)).to eq([1])
+    end
+  end
+
+  describe "working without the outer-loop agent" do
     it "still records the requests, inferring what it can" do
       adapter = described_class.new
       adapter.script.step(:any).reply(answer)

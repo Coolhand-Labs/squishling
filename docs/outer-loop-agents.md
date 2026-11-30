@@ -1,14 +1,14 @@
-# Observers
+# Outer-loop agents
 
-An observer wraps every provider request Squishling makes, so another tool can see it while it happens: open a
+An outer-loop agent wraps every provider request Squishling makes, so another tool can see it while it happens: open a
 tracing span, tag the request, set a thread-local. It is the around-style counterpart to [`squawk`](failures.md#observing-every-attempt-squawk),
 which reports each attempt only after it is over.
 
 Squishling ships one, for [Coolhand Labs](coolhand.md), and uses it automatically when the `coolhand` gem is configured.
-Any object that responds to `around(call)` is an observer:
+Any object that responds to `around(call)` is an outer-loop agent:
 
 ```ruby
-class TracingObserver
+class TracingAgent
   def around(call)
     Tracer.in_span("squishling #{call.label}", attributes: { "model" => call.model, "role" => call.role.to_s }) do
       yield
@@ -16,22 +16,32 @@ class TracingObserver
   end
 end
 
-Squishling.configure { |config| config.observer = TracingObserver.new }
+Squishling.configure { |config| config.outer_loop_agent = TracingAgent.new }
 ```
 
-`around` must yield exactly once. The block makes the request, so the observer runs around it, on the thread that
+`around` must yield exactly once. The block makes the request, so the outer-loop agent runs around it, on the thread that
 makes it: for the concurrent samples of the squishsum harnesses, that is a worker thread, so thread-locals set by the
-observer are visible to the HTTP call. What `around` returns is ignored. One that never yields, or yields twice,
+outer-loop agent are visible to the HTTP call. What `around` returns is ignored. One that never yields, or yields twice,
 raises `ConfigurationError`.
+
+An outer-loop agent *observes* the loop; it does not steer it. It sees the request's metadata, its token usage, and (if it
+asks for them) the failure messages of rejected responses. It never sees the method's inputs, its context, or the model's
+output. What it returns is ignored, and it can't change the request, the retries, or the result.
+
+> **Renamed from "observer".** Before this rename it was `config.observer`, `Squishling::Observer`,
+> `Squishling::Observers::Coolhand`, and `Squishling::Testing::Observer`. The old names are gone, with no aliases:
+> use `config.outer_loop_agent`, `Squishling::OuterLoopAgent` (with `Call`, `Usage`, and `Rejection`),
+> `Squishling::OuterLoopAgents::Coolhand`, and `Squishling::Testing::OuterLoopAgent`. The hooks your object defines
+> (`around`, `apprentice`, `invalid_output`) keep their names, so an existing object works as it is.
 
 ## What `yield` returns
 
-The block returns a `Squishling::Observer::Usage`: the request's `input_tokens` and `output_tokens`, the
+The block returns a `Squishling::OuterLoopAgent::Usage`: the request's `input_tokens` and `output_tokens`, the
 `cache_read_tokens` and `cache_write_tokens` of [prompt caching](configuration.md#prompt-caching) (each nil when the
 provider didn't report them) and the `model` that answered. That is enough to meter spend:
 
 ```ruby
-class SpendObserver
+class SpendAgent
   def around(call)
     usage = yield
     Metrics.increment("squishling.tokens.in", usage.input_tokens.to_i, tags: ["label:#{call.label}"])
@@ -43,20 +53,20 @@ end
 Usage never includes the model's output; Squishling returns the real response to its own caller, whatever `around`
 returns. If the request fails, the error is raised through `yield`, so a `begin/ensure` in `around` still runs.
 
-## `config.observer`
+## `config.outer_loop_agent`
 
 | Value | Meaning |
 |---|---|
-| `nil` (default) | The Coolhand observer when `coolhand` is loaded and configured, otherwise none |
-| `:coolhand` | The Coolhand observer, always. Raises `ConfigurationError` if the gem is missing or too old |
-| any object responding to `around` | That observer |
+| `nil` (default) | The Coolhand outer-loop agent when `coolhand` is loaded and configured, otherwise none |
+| `:coolhand` | The Coolhand outer-loop agent, always. Raises `ConfigurationError` if the gem is missing or too old |
+| any object responding to `around` | That outer-loop agent |
 | `false` | None, even when Coolhand is configured |
 
 Anything else raises `ConfigurationError` when you assign it.
 
 ## The `call`
 
-`around` receives a `Squishling::Observer::Call` (a `Data`) describing the request:
+`around` receives a `Squishling::OuterLoopAgent::Call` (a `Data`) describing the request:
 
 | Field | |
 |---|---|
@@ -75,7 +85,10 @@ Anything else raises `ConfigurationError` when you assign it.
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach an
-observer: it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route for output.
+outer-loop agent (the two exceptions are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages
+`invalid_output(rejection)` gets, which can quote a key name the model chose or a value your own validators put in
+their messages; see below): it gets the request's token [`Usage`](#what-yield-returns) back, and `squawk` is the route
+for output.
 
 ## Supplying your own call id
 
@@ -115,7 +128,9 @@ class RecordTriage
 
   squishling model: "claude-haiku-4-5", call_id: :record_id # an input of the method
 
-  def call(record_id:, text:) = ...
+  def call(record_id:, text:)
+    # the Ruby implementation
+  end
 end
 
 RecordTriage.call(record_id: "rec-42", text: "...") # call_id "rec-42", requests "rec-42.1", ...
@@ -137,13 +152,13 @@ Squishling logs a warning once per method the first time it sees a declared id t
 ids (naming the method, never the id), since feedback matched by `client_unique_id` can't tell such calls apart. Declare an id unique to each call if you
 send feedback by it.
 
-The id reaches observers, `squawk` metadata, apprentice reports and, through the Coolhand observer, Coolhand
+The id reaches outer-loop agents, `squawk` metadata, apprentice reports and, through the Coolhand outer-loop agent, Coolhand
 (see [Correlating with your own ids](coolhand.md#correlating-with-your-own-ids)). It never goes to the provider. Because it
 leaves your process to those tools, don't put personal data in it.
 
 ## Apprentice reviews
 
-An observer that also responds to `apprentice(review)` is told how each [apprentice](apprentice.md) shadow run went, after
+An outer-loop agent that also responds to `apprentice(review)` is told how each [apprentice](apprentice.md) shadow run went, after
 its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 
 - `label`: `"Class#method"`.
@@ -155,15 +170,35 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
   `InvalidOutputError` carries the model's output.
 
-It never carries the model's output. Because it does carry the Ruby result, a reviewing observer sees the method's
+It never carries the model's output. Because it does carry the Ruby result, a reviewing outer-loop agent sees the method's
 output, which a request's `around` never does.
 
-The [Coolhand observer](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
+The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
 request.
+
+## Invalid output
+
+An outer-loop agent that also responds to `invalid_output(rejection)` is told about every response that failed the output check
+(not a failed request: with no response, there is nothing to attach to), as it is rejected and before the call retries,
+escalates or raises. The `Squishling::OuterLoopAgent::Rejection` (a `Data`) has:
+
+- `label`, `call_id`, `request_id`: the method, the call, and the request whose response was rejected.
+- `role`, `sample`, `attempt`, `attempts`, `model`, `apprentice`: where the request sat, as in [the call](#the-call).
+- `errors`: the `InvalidOutputError::Detail` list (`message`, `source`) that goes back to the model: parse, schema,
+  field `validate:` and `squish_validate` messages. A detail with `model_derived?` can quote a key name the model chose
+  (kept to one line and cut to 100 characters), and your own `validate:` and `squish_validate` messages can
+  interpolate the values they checked.
+
+Every outer-loop agent that defines the hook gets these messages, whatever it does with them, and so do the re-ask the model
+receives and `InvalidOutputError#message`; the sanitizer doesn't see them (they are built from the raw input). Keep
+your own messages to the field and the constraint, never the value.
+
+It carries messages, never the response. The [Coolhand outer-loop agent](coolhand.md#validation-feedback) uses it to send each
+message as feedback on the request. An exception it raises propagates, like any outer-loop agent's.
 
 ## Errors
 
-An observer is your code: an exception it raises propagates unchanged, and is never retried, escalated, or handed to
+An outer-loop agent is your code: an exception it raises propagates unchanged, and is never retried, escalated, or handed to
 `squish_fallback`. Squishling maps a failed request onto `LLMError` or `ConfigurationError` inside the block, so `around` sees those and
 can rescue them or let them pass. If `around` rescues one and returns normally, Squishling raises it again: an
-observer can watch a failure, not swallow it.
+outer-loop agent can watch a failure, not swallow it.

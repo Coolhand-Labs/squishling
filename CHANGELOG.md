@@ -7,6 +7,194 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
+Files and PDFs as plain inputs, a sanitizer over everything sent, a way to declare which Ruby errors the LLM recovers,
+apprentice mode to measure a model against your Ruby, field-level validation rules, rejected-response feedback in
+Coolhand, and caller-supplied call ids. Read **Changed** before upgrading: an argument that isn't plain data is now
+refused rather than serialized, a `Pathname` argument now reads the file, the `:ruby_llm` adapter needs ruby_llm 2.2, the
+default prompt-cache point moves to the end of the system prompt, the Coolhand outer-loop agent now sends feedback for
+rejected responses, and observers are renamed to outer-loop agents.
+
+### Added
+
+- Files as plain inputs. Callers no longer wrap a file in `Squishling::Image`: a blob (Active Storage), upload, `File`,
+  `StringIO`, `Pathname`, or binary String passed as an argument (or inside a Hash or Array, or as a `squish_context`
+  value) is read as an image, a PDF (`Squishling::Document`), or text (HL7, FHIR, CSV). The JSON input carries
+  `{"attached_image": N}` or `{"attached_document": N}` in its place, and the same file passed twice is attached once.
+  `config.max_files` (20) and `config.max_file_bytes` (20 MB) cap what one call sends. Adapters declare what they take
+  with `Adapter::Base#media_types(step)`: the RubyLLM adapter reads each model's modalities, and the OpenAI-compatible
+  adapter sends PDFs as `file` parts, by default only to `api.openai.com`. A custom adapter that only defines `images?`
+  keeps getting images. See [Inputs](docs/inputs.md). (#130)
+- `squish_sanitize` (also `squish ... sanitize:` and `config.sanitizer`): a block offered every node of the input before
+  any request, which returns what the model gets. Redact a value, convert a fax's TIFF or an iPhone's HEIC, or refuse
+  with `reject.call`. The class, method, and config levels compose and none can be switched off; the Ruby path and
+  `squish_fallback` still see the raw input. See [Inputs](docs/inputs.md). (#130)
+- `Squishling::InputRejectedError`: raised before any request when a sanitizer rejects, a file is empty, unreadable, over
+  `max_files`/`max_file_bytes`, or of a type no adapter sends. `rejections` lists each problem by input path, never a
+  value, bytes, or a file name. It is not a `ConfigurationError`, and `squish_fallback` doesn't absorb it. (#130)
+- `squish_rescue`: declares, once per class, which errors from the Ruby implementation the LLM recovers, in place of a
+  hand-written `rescue ParseError => e; squish!(..., context: { error: e })` in every method. It takes the options of
+  `squish!` plus `as:`, the context key of the error (`:error` by default). Only the Ruby path is rescued; a Squishling
+  error is never rescued, and the first matching declaration wins. The error reaches the provider as its class and
+  message, like any exception in context. `Squishling.verify` checks each declaration. See
+  [Rescuing declared errors](docs/routing.md#rescuing-declared-errors-with-squish_rescue). (#126, thanks @agrberg)
+- Apprentice mode: `apprentice_mode:` (class or method, with `when:`, `compare:`, and `report:`) returns the validated
+  Ruby result to the caller and runs the LLM path on the same inputs alongside it, on every call or a sample, then
+  compares the two typed results and hands them to a report hook and to outer-loop agents. A failure of the shadow run goes to
+  the hook's `error:` and a log line, never to the caller. `config.apprentice_runner` (`:inline`, a `:thread` pool, or a
+  callable) keeps the LLM off the caller's thread, and `config.apprentice_enabled = false` is a kill switch.
+  `Squishling::Testing` gains `disable_apprentice!`/`without_apprentice`, `script.apprentice`,
+  `requests_for(apprentice:)`, and `with_apprentice`. See [Apprentice mode](docs/apprentice.md). (#113)
+- Every call has a `call_id` and every request a `request_id` (`"<call_id>.<n>"`), on `OuterLoopAgent::Call`, `squawk`
+  metadata, and apprentice reports. With the `coolhand` gem the Coolhand outer-loop agent tags each log with it and sends the
+  Ruby result as feedback on the accepted request; with coolhand 0.13 or later that feedback waits for its own log
+  when it was queued in the same process. (#113)
+- `Squishling.with_call_id("ticket-123") { ... }` gives the first squished call started in the block your id instead of
+  a generated UUID, and `call_id:` on `squishling` and `squish` takes each call's id from an input or a Proc. The id is
+  validated up front, goes to outer-loop agents, `squawk`, and reports, and never to the provider; `Squishling.verify` checks a
+  declared one. See [Outer-loop agents](docs/outer-loop-agents.md). (#127)
+- The block of `with_call_id` is yielded a `CallId::Handle` with `call_id` and `accepted_request_id`, the request that
+  answered the call (`nil` for a Ruby-only call or a fallback). After a retry or an escalation that is `.2` or higher, so
+  send feedback to it, not to `.1`. A block, lambda, or method that takes no argument keeps working. (#129)
+- A class may define `to_squishling` to say what the model sees of it; see **Changed**. It is checked first, for any
+  class but a `String` (a String subclass is sent as its text), `Image`, or `Document`: it shapes a `Struct`, `Data`, exception, or `Hash`/`Array` subclass too (so a field can be left out), and a
+  presenter that also answers `download` is sent as what it returns instead of being guessed to be a file. An
+  `OpenStruct` whose members are named `download` or `content_type` is sent as its members. See
+  [Inputs](docs/inputs.md). (#128, #131)
+- `Squishling::Image.from_url(url, media_type:)`: the media type of an image given by URL, which is otherwise read from
+  the path's extension (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`). A URL image with a known type is now checked against
+  the adapter's `media_types` like any other file, so an adapter limited to `image/png` refuses a `.gif` URL. (#131)
+- Field-level rules in `output_schema`: a top-level field can declare `validate: rule`, any callable taking the field's
+  value and the method's inputs as keywords (`->(value, files:, **) { ... }`). It runs after the schema check and before
+  `squish_validate`, and takes what `squish_validate` takes (`nil`/`true` to pass, `false`, a String, or an Array of
+  Strings). Every failing field is re-asked in one message, each prefixed with the field's name, as
+  `InvalidOutputError#error_details` entries with source `:validator`; an `optional` field the model left `null` is
+  skipped. A rule that responds to `#description` has it appended to the field's `description:`, so the prompt and the
+  check can't drift apart. `validate:` on a nested, unnamed, or non-callable field raises `ConfigurationError`, and
+  `Squishling.verify` checks that each rule is callable and that a Proc's required keywords are inputs of the method.
+  See [Rules for one field](docs/schemas.md#rules-for-one-field-validate). (#139)
+- `cache: :system`: the prompt-cache point goes at the end of the system prompt, so per-call data is never written to the
+  cache and a later call with different data still reads the stable prompt back. `cache: true` keeps the old
+  whole-request point, and a Hash takes `scope: :system | :request` plus provider options (`ttl:`). `scope:` is
+  Squishling's own key: `Adapter::Request#cache` carries it, the RubyLLM adapter strips it, and a custom adapter that
+  reads `request.cache` reads `request.cache[:scope]` (the OpenAI-compatible adapter and the separate Apple FM and
+  Claude Code adapters ignore `cache`, as before). See
+  [Prompt caching](docs/configuration.md#prompt-caching). (#140)
+- Outer-loop agents may define `invalid_output(rejection)`: it is told of every response that fails the output check (a parse
+  error, the schema, a field `validate:` rule, or `squish_validate`) with an `OuterLoopAgent::Rejection` (`label`, `call_id`,
+  `request_id`, `role`, `sample`, `attempt`, `attempts`, `model`, `errors`, `apprentice`): the failure messages, never
+  the response, before the call retries, escalates, or raises. `Squishling::Testing` forwards it. See
+  [Outer-loop agents](docs/outer-loop-agents.md). (#141)
+- The Coolhand outer-loop agent uses it to send one `dislike` feedback per failure message on the request that produced the
+  rejected response, so Coolhand shows what the model got wrong. It is sent from one bounded background worker (at most
+  100 rejections wait; a burst or a slow Coolhand drops the rest, logged), so the call doesn't wait on it, and it needs
+  a coolhand gem that tags logs with client ids (0.12+; from 0.13 the feedback also waits for its log).
+  `config.coolhand_rejection_feedback = false` turns it off. See
+  [Coolhand Labs](docs/coolhand.md). (#141)
+
+### Changed
+
+- **Breaking:** observers are now outer-loop agents, with no deprecated aliases (observers shipped in 0.7.0, so update
+  these names when you upgrade). `config.observer` is `config.outer_loop_agent`; `Squishling::Observer` and its `Call`,
+  `Usage` and `Rejection` are `Squishling::OuterLoopAgent` and `OuterLoopAgent::Call`, `Usage` and `Rejection`;
+  `Squishling::Observers::Coolhand` is `Squishling::OuterLoopAgents::Coolhand`; and `Squishling::Testing::Observer` is
+  `Squishling::Testing::OuterLoopAgent`. The values are unchanged (`nil` auto-detects Coolhand, `false` turns it off,
+  `:coolhand`, or your own object), and so are the hooks an object defines (`around(call)`, `apprentice(review)`,
+  `invalid_output(rejection)`) and the contract: it sees metadata, usage, and rejection messages, never the inputs,
+  context, or output. `docs/observers.md` is now [`docs/outer-loop-agents.md`](docs/outer-loop-agents.md). (#143)
+- **Behavior change:** with the Coolhand outer-loop agent active, a rejected response now sends `dislike` feedback to Coolhand
+  (on by default; set `config.coolhand_rejection_feedback = false` to opt out). The messages can quote key names the
+  model chose, or any value your own `squish_validate` or `validate:` messages interpolate, so keep those messages to
+  the field and the constraint, never the value; an explanation is cut to 1,000 characters. (#141)
+- A schema error that quotes a key the model chose now shows the JSON pointer to it on one line and cut to 100
+  characters (whitespace, control and format characters, such as a newline or a bidi override, become a space), before
+  it reaches the re-ask, `InvalidOutputError#message`, an outer-loop agent's `invalid_output`, or Coolhand. The rest of the
+  message, the schema's own text such as an enum's values, is left whole, and a normal message is unchanged. Messages
+  from your own `squish_validate` and `validate:` are never touched. (#131)
+- **Behavior change:** with the RubyLLM adapter, a `params:` that sets `cache_control` now raises `ConfigurationError`
+  when the call is made (before any request), pointing to `cache:`. Squishling's `cache:` decides where the cache point
+  sits, and a `cache_control` param would put one on the whole request again, which is what the new `:system` default
+  avoids. Use `cache: true`, or `cache: { scope: :request }` with its provider options. The OpenAI-compatible adapter
+  doesn't act on `cache`, so it still passes a `cache_control` param on to the server, and `prompt_cache_key` and other
+  routing hints are not affected by either adapter. (#131)
+- **Behavior change:** the default prompt-cache point moves from the whole request to the end of the system prompt
+  (`Configuration::DEFAULT_CACHE` is `{ scope: :system }`). With the RubyLLM adapter on Anthropic Claude, each call used
+  to write "system prompt + this call's data", which a later call with different data never read; now it writes the
+  stable prompt once and reads it back. If you relied on the whole-request point (a long conversation re-sent across
+  retries, or a class called repeatedly with the same input), set `cache: true`. A bare `{ ttl: "1h" }` at any level is
+  request scope and replaces the `:system` default, so write `{ scope: :system, ttl: "1h" }` to keep the system scope,
+  which takes only `ttl:` as a provider option. `default_cache = nil` restores the new default. If a provider or model
+  rejects cache controls (a 400, raised as `RequestRejectedError`), set `cache: false` for it: with the RubyLLM adapter
+  that includes AWS Bedrock models other than Claude and Nova, which don't take a cache point. Whether a model takes
+  one is for the adapter (RubyLLM) to know, and Squishling doesn't second-guess it. (#140)
+- A `squish_validate` that returns more than 20 messages is now capped like a schema failure's: the first 20 are kept
+  and a "... and N more errors" notice is added, the same as for field rules. (#139)
+- **Breaking:** an argument or `squish_context` value that isn't plain data now raises `ConfigurationError`, naming its
+  class and never its values, before any request. Plain data is `nil`, booleans, Strings, Symbols, numbers, `Time`,
+  `Date`, `URI`, Hashes, Arrays, `Set`, `Struct`, `Data`, `OpenStruct`, exceptions, and files. Before, anything else went
+  through `as_json`/`to_json`, so an ActiveRecord model sent every attribute. A custom `to_json` or `as_json` no longer
+  controls what is sent (ActiveSupport defines both on every object): pass a Hash, or define `to_squishling` on the class
+  to return what the model should see (cycle-guarded, and converted like any argument). `Testing.preview` and the scripted
+  adapter apply the same check. See [Routing](docs/routing.md). (#128, #130)
+- **Breaking:** the `:ruby_llm` adapter now needs `ruby_llm` 2.2 or newer (it was 2.1), because it passes an image URL's
+  media type to `RubyLLM::Attachment`, whose `mime_type:` keyword arrived in 2.2. On 2.1 the adapter raises
+  `ConfigurationError` when it is built; run `bundle update ruby_llm`. The OpenAI-compatible adapter needs no gem. (#131)
+- **Behavior change:** with the RubyLLM adapter, an image given by URL that has no known media type (a path with no image
+  extension, and no `media_type:`) now raises `ConfigurationError` before any request. RubyLLM used to download such a
+  URL from your process to read its type, from any host it could reach, redirects followed, which made a user-chosen URL
+  a server-side request forgery risk; the type is now passed to RubyLLM instead, so it doesn't. Pass
+  `Image.from_url(url, media_type: "image/png")` or use a URL that ends in an image extension. RubyLLM can still
+  download a URL image for a provider that can't fetch URLs itself (see
+  [Adapters](docs/adapters.md#known-risk-the-rubyllm-adapter-downloads-some-image-urls-itself)); the OpenAI-compatible
+  adapter never downloads. (#131)
+- An input nested about 100 levels deep (JSON's own limit; the call's own arguments and context count toward it), or a sanitizer that keeps wrapping what it returns, raises
+  `InputRejectedError` naming where it got too deep, instead of overflowing the stack (a `SystemStackError`, which isn't
+  a `StandardError`). (#131)
+- **Behavior change:** the RubyLLM adapter builds each chat in a RubyLLM context with `auto_upload_large_files` off. RubyLLM's default sends an
+  attachment over a provider's size threshold to that provider's Files API, which isn't what a squished call's files
+  are for; they go with the request, bounded by `max_file_bytes`. The global RubyLLM configuration is not changed.
+  (#131)
+- **Behavior change:** a `Pathname` argument used to go out as text and now reads the file. The default `max_files` and
+  `max_file_bytes` limits also apply to an explicit `Squishling::Image`, and a Hash's keys reach a sanitizer as Strings.
+  (#130)
+- `Squishling.with_call_id`'s block is yielded a `CallId::Handle`; code whose block takes no argument works unchanged.
+  (#129)
+
+### Fixed
+
+- A `:squishsum` or `:judged_squishsum` call whose output schema isn't an object (a String enum, an Array) raised
+  `NoMethodError` or `TypeError` when the two samples disagreed, instead of `DisagreementError`, so `squawk` never got
+  its stop report and `squish_fallback` never ran; a judge crashed the same way before it could be asked. Both now work
+  on the bare JSON values: `DisagreementError#candidates` and `#raw` hold them as they are (a typed result still shows
+  as its `to_h` with symbol keys in `#raw`), and the judge is sent them. `Squishling::Testing.stub_error(...,
+  :disagreement)` accepts them too. (#135, thanks @yorzi)
+
+- `squishsum`/`judged_squishsum` with a boolean or nullable output schema no longer raise `NoMethodError` when a sample
+  returns `false` or `nil`: a valid falsy result was mistaken for one still to be asked. In the same family,
+  `result(false)` and `result(nil)` now build a result (they built `{}`, which failed validation), and
+  `Testing.stub_result` takes a bare value, so a boolean or nullable result can be stubbed. On an object schema,
+  `result(nil)` and `result(false)` now say "value at root is not an object" where they said "missing required
+  properties", and `stub_result(klass, nil, name: "x")` (a value and keywords) raises `ArgumentError`. (#131)
+- A method's `sanitize:` is no longer dropped when a subclass, or the same class, declares the method again with
+  `squish`: the declarations' sanitizers add up, parent first. (#131)
+- An apprentice run whose LLM result is `nil` (a nullable schema) now reports its request id and model, so the Coolhand
+  feedback is sent for it too; two agreeing `false`/`nil`/`true` samples name the first sample's request as the
+  accepted one; and, with the `:thread` apprentice runner, the last run's Coolhand feedback is sent when the process
+  exits. (#131)
+
+### Internal
+
+- Development dependencies: `ruby_llm` 2.2.3, `coolhand` 0.13, RuboCop 1.92.3, and WebMock 3.36.0; `ruby/setup-ruby` 1.343.0 in CI;
+  `rubygems/release-gem` 1.4.2 in the Publish workflow, which fixes the `await-release` step that turned the v0.7.0
+  Publish run red after the gem was pushed. (#112, #114, #115, #117, #118)
+
+### Thanks
+
+- Welcome and thank you to @agrberg, whose first contribution to Squishling, #126, adds `squish_rescue`.
+- Welcome and thank you to @yorzi, whose first contribution to Squishling, #135, fixes a crash when samples disagree
+  on an output schema that isn't an object.
+
 ## [0.7.0] - 2026-11-23
 
 Images as call inputs, mixing adapters in one escalation, and structured Ruby values that now reach the model as
@@ -267,7 +455,7 @@ behavior that used to work, so read **Changed** before upgrading.
   that makes it, so a `:squishsum` sample's observer runs on its worker thread. It is told the request's `Observer::Call`
   and gets back only an `Observer::Usage` (token counts and model), never the response. An observer that yields twice
   or never raises `ConfigurationError`, and one that rescues the request's error has it raised again. See
-  [Observers](docs/observers.md). (#25, #40)
+  [Observers](docs/outer-loop-agents.md). (#25, #40)
 - A bundled Coolhand observer (`observer = :coolhand`) that declares each call's workload (`Class#method`) and template
   (`squish:L<n>`, `sample:a`, or `judge`) through `Coolhand.with_context`. The workload's description is
   `Class#method`, or `Class#method (rescue)` when a `squish!` call handed the call to the LLM (`Observer::Call#handed_off`),

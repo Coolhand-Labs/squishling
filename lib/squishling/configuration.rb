@@ -2,6 +2,9 @@
 
 module Squishling
   class Configuration
+    # Prompt caching up to the end of the system prompt (Cache's :system), the default_cache of a fresh configuration.
+    DEFAULT_CACHE = { scope: :system }.freeze
+
     # Model used by every squishling class that doesn't declare its own (a single attempt).
     # When neither this nor default_escalation is set, the adapter's own default model is used.
     attr_reader :default_model
@@ -24,8 +27,10 @@ module Squishling
     # adapter for its provider; any other key (top_p, seed, ...) is passed to the provider as-is.
     attr_reader :default_params
 
-    # Whether requests ask the provider to cache the stable prompt: true (the default), false, or a Hash of options
-    # such as { ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per squish! call.
+    # Whether requests ask the provider to cache the stable prompt: :system (the default: up to the end of the system
+    # prompt), true (up to the end of the whole request), false, or a Hash of options such as
+    # { scope: :system, ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per
+    # squish! call.
     attr_reader :default_cache
 
     # Whether the tokens a request reads from the provider's prompt cache count toward max_total_input_tokens: false
@@ -60,10 +65,10 @@ module Squishling
     # them. Also settable per class and per method.
     attr_reader :squawk_on
 
-    # Optional around-style hook wrapped around every provider request (see Observer): an object responding to
-    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand observer when the coolhand gem is
+    # Optional around-style hook wrapped around every provider request (see OuterLoopAgent): an object responding to
+    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand outer-loop agent when the coolhand gem is
     # loaded and configured, and nothing otherwise; false never wraps.
-    attr_reader :observer
+    attr_reader :outer_loop_agent
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
     # (ruby:, llm:, match:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
@@ -77,6 +82,11 @@ module Squishling
     # Whether apprentice mode runs at all: true (the default), or false to stop every shadow run, whatever the classes
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
+
+    # Whether the Coolhand outer-loop agent sends a disliking feedback for each message of every rejected response (see
+    # OuterLoopAgents::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
+    # It changes nothing for other outer-loop agents, which are told of rejections whatever it says.
+    attr_reader :coolhand_rejection_feedback
 
     # Squishling::Testing only: a callable told every apprentice report (with the report hook's keywords), after the
     # report hook, whichever hook the class declares (see Testing.with_apprentice).
@@ -109,13 +119,13 @@ module Squishling
       @adapter_override = nil
       @detected_adapter = nil
       @adapter_lock = Mutex.new
-      @observer = nil
+      @outer_loop_agent = nil
       @default_model = nil
       @default_escalation = nil
       @default_model_path = nil
       @default_provider = nil
       @default_params = {}
-      @default_cache = true
+      @default_cache = DEFAULT_CACHE
       @budget_counts_cache_reads = false
       @default_harness = nil
       @logger = nil
@@ -127,6 +137,7 @@ module Squishling
       @apprentice_report = nil
       @apprentice_runner = :inline
       @apprentice_enabled = true
+      @coolhand_rejection_feedback = true
       @apprentice_listener = nil
     end
 
@@ -229,20 +240,20 @@ module Squishling
       @apprentice_runner = Apprentice.validate_runner(runner, "Squishling.configure:")
     end
 
-    def observer=(observer)
-      Observer.validate(observer, "Squishling.configure")
-      # A named observer is built now, so a missing gem fails at setup rather than on the first request.
-      Observer.resolve(observer) if observer.is_a?(Symbol)
-      @observer = observer
+    def outer_loop_agent=(agent)
+      OuterLoopAgent.validate(agent, "Squishling.configure")
+      # A named outer-loop agent is built now, so a missing gem fails at setup rather than on the first request.
+      OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+      @outer_loop_agent = agent
     end
 
     def default_params=(params)
       @default_params = Params.normalize(params, "default_params")
     end
 
-    # nil restores the default (true).
+    # nil restores the default (:system).
     def default_cache=(cache)
-      @default_cache = cache.nil? || Cache.normalize(cache, "default_cache")
+      @default_cache = cache.nil? ? DEFAULT_CACHE : Cache.normalize(cache, "default_cache")
     end
 
     # true or false; unlike default_cache=, nil is not accepted.
@@ -253,6 +264,11 @@ module Squishling
     # true or false.
     def apprentice_enabled=(enabled)
       @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
+    end
+
+    # true or false.
+    def coolhand_rejection_feedback=(enabled)
+      @coolhand_rejection_feedback = boolean!(:coolhand_rejection_feedback, enabled)
     end
 
     def default_harness=(harness)

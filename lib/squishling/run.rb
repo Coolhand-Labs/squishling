@@ -19,7 +19,7 @@ module Squishling
     private_constant :Messages, :Rejections, :Reports
 
     # One of #samples' outputs, between rounds.
-    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask)
+    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask, :done)
 
     SAMPLE_NAMES = ("a".."z").to_a.freeze
     private_constant :Sample, :SAMPLE_NAMES
@@ -55,9 +55,7 @@ module Squishling
     def origin(value) = @produced[value]
 
     # The squished method, as "Class#method".
-    def label
-      @definition.label
-    end
+    def label = @definition.label
 
     # The escalation's steps grouped into stages: runs of identical consecutive steps, the attempts of one model.
     def stages
@@ -118,7 +116,7 @@ module Squishling
 
       samples = stages.zip(SAMPLE_NAMES).map { |sample_stage, name| Sample.new(name, sample_stage) }
       (1..stages.map(&:size).max).each do |attempt|
-        pending = samples.reject(&:result)
+        pending = samples.reject(&:done)
         break if pending.empty?
 
         check_budget!(attempts: attempt - 1, models: samples.first.stage.first(attempt - 1).map(&:model),
@@ -226,6 +224,7 @@ module Squishling
         following = next_attempt(path, attempt, repeated)
         error = invalid_output(response, errors, models.size, models.dup, prompt.role == :judge ? "Judge" : "LLM")
         squawk(prompt, path, attempt, response, error, reask:, repeated:, final: following.nil?)
+        report_rejection(response, error, path, attempt, role: prompt.role)
         raise error unless following
 
         rejected = [response.content, error.errors]
@@ -276,6 +275,7 @@ module Squishling
       result, errors = @output_check.call(response.content, @prompt)
       if errors.empty?
         squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
+        sample.done = true # not `result`: a valid result can be false or nil (a boolean or nullable schema)
         return sample.result = produce(result, @prompt, response)
       end
 
@@ -284,6 +284,7 @@ module Squishling
       invalid = invalid_output(response, errors, attempt, stage.first(attempt).map(&:model))
       squawk(@prompt, stage, attempt, response, invalid, sample:, reask: sample.reask, repeated:,
         final: last || repeated)
+      report_rejection(response, invalid, stage, attempt, role: :sample, sample: sample.name)
       raise invalid if last || repeated
 
       sample.rejected = [response.content, invalid.errors]
@@ -293,7 +294,9 @@ module Squishling
     # Remembers a result of the method's own output (a judge's verdict isn't one), so a harness can only return
     # what a primitive produced.
     def produce(result, prompt, response)
-      @produced[result] = @client.origin_of(response) unless prompt.role == :judge
+      # The first request to produce a value keeps it: false, nil and true are one object, so two agreeing samples of
+      # them would otherwise name the later one's request, though the harness returns the first.
+      @produced[result] ||= @client.origin_of(response) unless prompt.role == :judge
       result
     end
 

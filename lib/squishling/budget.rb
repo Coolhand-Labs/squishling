@@ -40,11 +40,11 @@ module Squishling
         @lock = Mutex.new
       end
 
-      # Counts a response's tokens: an Adapter::Response, or a judgment (see Observer.usage). The input total includes
-      # the tokens written to the prompt cache, and those read from it only when cache_reads is set; adapters report
-      # both apart from input_tokens.
+      # Counts a response's tokens: an Adapter::Response, or a judgment (see OuterLoopAgent.usage). The input total
+      # includes the tokens written to the prompt cache, and those read from it only when cache_reads is set; adapters
+      # report both apart from input_tokens.
       def add(response)
-        usage = Observer.usage(response)
+        usage = OuterLoopAgent.usage(response)
         @lock.synchronize do
           @used[:input_tokens] += input_count(usage)
           @used[:output_tokens] += count(usage.output_tokens)

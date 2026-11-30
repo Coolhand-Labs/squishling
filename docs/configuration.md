@@ -33,15 +33,16 @@ end
 | `default_escalation` | `nil` | The universal [escalation](#models-and-escalation): models tried in order. Assigning it clears `default_model`, and vice versa. |
 | `default_provider` | `nil` | The provider for `default_model`/`default_escalation` steps that don't name one. What it means depends on the adapter: RubyLLM needs it only for models missing from its registry (see below); the OpenAI-compatible adapter ignores it. |
 | `default_params` | `{}` | Generation params for every call (temperature, reasoning effort, top_p, …), overridable per class, per method, and per escalation step. See [Generation params](#generation-params). |
-| `default_cache` | `true` | Asks the provider to cache the stable prompt on every request: `true`, `false`, or a Hash of options such as `{ ttl: "1h" }`. Overridable per class, per method, per escalation step, and per `squish!` call. See [Prompt caching](#prompt-caching). |
+| `default_cache` | `:system` | Asks the provider to cache the stable prompt on every request: `:system` (up to the end of the system prompt), `true` (up to the end of the whole request), `false`, or a Hash of options such as `{ scope: :system, ttl: "1h" }`. Overridable per class, per method, per escalation step, and per `squish!` call. See [Prompt caching](#prompt-caching). |
 | `default_max_total_output_tokens`, `default_max_total_input_tokens` | `nil` (no limit) | The most output (or input) tokens one call may use across all its requests; once reached, the call raises `BudgetExhaustedError` instead of making another attempt. Overridable per class (`squishling max_total_output_tokens: ...`), per method, and per `squish!` call. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 | `budget_counts_cache_reads` | `false` | Whether the input tokens a request reads from the provider's prompt cache count toward `max_total_input_tokens`. Off by default, since reads are cheap; tokens written to the cache always count. Global only. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 | `squawk` | `nil` | A callable run after every LLM attempt (see `squawk_on`), and once more when a token budget or a disagreement stops the call, with the raw output, for sending it to an error tracker or tracing tool. Also settable per class and per method. See [Observing every attempt](failures.md#observing-every-attempt-squawk). |
 | `squawk_on` | `:all` | Which attempts reach the `squawk` hook: `:all`, `:rejections` (errors only), `:retries` (errors plus any accepted attempt after the first), `:final` (the last attempt the escalation allows), or a list of them (any one holding runs the hook). A call [stopped](failures.md#a-call-that-is-stopped) by a token budget or a disagreement is always reported. Also settable per class and per method. |
-| `observer` | `nil` | An around-style hook for every provider request: `:coolhand`, any object responding to `around(call)`, or `false` for none. `nil` uses the [Coolhand observer](coolhand.md) when the `coolhand` gem is configured. See [Observers](observers.md). |
+| `outer_loop_agent` | `nil` | An around-style hook for every provider request: `:coolhand`, any object responding to `around(call)`, or `false` for none. `nil` uses the [Coolhand outer-loop agent](coolhand.md) when the `coolhand` gem is configured. See [Outer-loop agents](outer-loop-agents.md). |
 | `apprentice_report` | `nil` | The report hook of every [apprentice](apprentice.md) that doesn't declare its own `report:`: a callable taking keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`). |
 | `apprentice_runner` | `:inline` | Where an [apprentice's](apprentice.md#running-it-in-the-background) shadow run happens: `:inline` (on the caller's thread, after the Ruby result), `:thread` (the built-in background pool), a `Squishling::Apprentice::ThreadRunner`, or any callable that takes the job and calls it. |
 | `apprentice_enabled` | `true` | Set `false` to stop every [apprentice](apprentice.md#turning-it-off) shadow run, whatever the classes declare (a kill switch). |
+| `coolhand_rejection_feedback` | `true` | Whether the [Coolhand outer-loop agent](coolhand.md#validation-feedback) sends a `dislike` feedback for each message of every rejected response. Set `false` to leave rejections out of Coolhand. Global only. |
 | `default_harness` | `nil` (`:escalation`) | How every squishling class that doesn't declare its own uses its escalation: `:escalation`, `:squishsum`, `:judged_squishsum`, a [registered custom harness](harnesses.md#custom-harnesses), or a Hash with `type:` and options. See [Harnesses](harnesses.md). |
 | `sanitizer` | `[]` | A callable, or a list of them, run over everything every squished call sends, before any class's or method's own: filter, redact, or convert inputs. Keywords `value:`, `path:`, `reject:`. None can be switched off. See [Sanitizing inputs](inputs.md#sanitizing-inputs). |
 | `max_files`, `max_file_bytes` | `20`, `20_000_000` | The most files one call may send, and the most bytes in one; `nil` lifts a limit. A call over one raises `InputRejectedError` before any request. See [Limits](inputs.md#limits). |
@@ -85,7 +86,7 @@ Each step is a model name, or a Hash with:
 | `retry_temperature:` | none | A Numeric `temperature` for this step's retries in the same chat (not its first attempt), to nudge a model that keeps sending the same rejected reply. Don't use it on a step that sets `thinking`, since reasoning models reject `temperature`. |
 | `forward_rejected:` | `true` | Set `false` to start this step from the original input alone, without the previous step's rejected output and its errors (see below). |
 | `params:` | `{}` | [Generation params](#generation-params) for this step, merged over the class and method params key by key. |
-| `cache:` | the level's `cache:` | [Prompt caching](#prompt-caching) for this step: `false`, `true`, or a Hash of options. It replaces the level's value, since caching behaves differently per model and provider. |
+| `cache:` | the level's `cache:` | [Prompt caching](#prompt-caching) for this step: `false`, `true`, `:system`, or a Hash of options. It replaces the level's value, since caching behaves differently per model and provider. |
 
 Without `priority:`, steps run in the order written. With it, the order is explicit and doesn't depend on position:
 
@@ -271,23 +272,35 @@ end
 
 Squishling puts the stable text (the purpose and the note on the inputs) in the system prompt and the
 per-call data in the user message, which is the order provider prompt caches want. With the RubyLLM adapter, caching is
-on by default: each request goes out with RubyLLM's `with_caching`, so Anthropic Claude (whose caching is opt-in) caches
-the prompt, and a call's retries within one escalation step reuse it. The cache point RubyLLM sets covers the request up
-to its last message, so the per-call data is written to the cache too, and only a later request that shares that prefix
-reads it back. The OpenAI-compatible adapter ignores the setting, and providers that cache on their own (OpenAI, Google
-Gemini) still do.
+on by default, and the cache point goes at the end of the system prompt (`:system`): Anthropic Claude (whose caching is
+opt-in) caches the stable prompt, and every later call with the same prompt reads it back, whatever its data. The
+OpenAI-compatible adapter and the separate Apple FM and Claude Code adapters ignore the setting, and providers that
+cache on their own (OpenAI, Google Gemini) still do.
 
-`cache` is `true`, `false`, or a Hash of options for the provider (`{ ttl: "1h" }`). Each level overrides the one above
-it, and `nil` inherits; a Hash replaces the level above's rather than merging into it:
+`cache` is `:system`, `true`, `false`, or a Hash of options for the provider (`{ ttl: "1h" }`). Each level overrides the
+one above it, and `nil` inherits; a Hash replaces the level above's rather than merging into it:
+
+- **`:system`** (the default) caches up to the end of the system prompt. Per-call data is never written to the cache,
+  so a class called with a different document each time pays the cache-write premium once and reads the prompt back
+  on nearly every call. A retry within a step, and any other step on the same model, re-sends the system prompt
+  first, so it reads it too.
+- **`true`** caches up to the end of the whole request, per-call data included. It only pays back when a later request
+  shares that whole prefix: a long conversation re-sent across retries, or a class whose calls repeat the same input.
+  Otherwise every call writes a cache entry nothing reads.
+- **A Hash** takes the provider's options (`ttl:`) and a `scope:` of `:system` or `:request` (the whole request, as with
+  `true`; the default for a Hash). `:system` is shorthand for `{ scope: :system }`; to keep the system scope and set a
+  lifetime, write `{ scope: :system, ttl: "1h" }`. A bare `{ ttl: "1h" }` is request scope, so at any level it
+  replaces the `:system` default and moves that call to the whole request. With the RubyLLM adapter, `:system` scope
+  takes only `ttl:` as an option; other provider options (OpenAI's `key:`, say) need request scope.
 
 ```ruby
-Squishling.configure { |c| c.default_cache = false }              # every call (default: true)
+Squishling.configure { |c| c.default_cache = false }              # every call (default: :system)
 
 class Triager
   include Squishling
   squishling cache: false                                         # this class (and subclasses)
 
-  squish :triage, cache: { ttl: "1h" } do                         # one method
+  squish :triage, cache: { scope: :system, ttl: "1h" } do         # one method
     string :priority
   end
 end
@@ -299,23 +312,32 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
 - **Writing a cache entry costs extra.** Anthropic charges a premium for the write (about 1.25x the input price for the
   5-minute lifetime, more for `ttl: "1h"`) and pays it back only when a later request reads the entry. A class with a
   long prompt that is called once and never again costs slightly more with caching on; set `cache: false` for it.
+  `:system` keeps that to the stable prompt; `true` also writes each call's data.
 - **Not every model takes cache controls.** A model that can't cache may reject them (a provider 400, which is a
-  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step.
+  `ConfigurationError`, never retried); set `cache: false` for it, per class, method, or escalation step. Whether a
+  model takes them is for the adapter, and so for RubyLLM, to know: with the RubyLLM adapter, AWS Bedrock takes a
+  cache point only for Claude and Nova models, so for any other Bedrock model (Llama, Mistral, and so on) set
+  `cache: false`. The default now sends one, where 0.7.0's did not for such models.
 - **A prefix below the model's minimum is not cached.** Providers ignore caching under a model-specific minimum, so a
   short prompt is a harmless no-op, not an error.
 - **An option the provider doesn't take raises `ConfigurationError`** when the request is made (Anthropic accepts `ttl`,
   for instance). Explicit Gemini content caches (`id:`) are not supported.
+- **`cache_control` can't be set through `params:` with the RubyLLM adapter.** It would put a cache point on the whole
+  request, which is what `cache: true` or `cache: { scope: :request }` is for; the call raises `ConfigurationError`
+  pointing to `cache:`, before any request. The OpenAI-compatible adapter doesn't act on `cache`, so it passes a
+  `cache_control` param on to the server like any other. A routing hint such as OpenAI's `prompt_cache_key` doesn't move
+  the cache point and is allowed everywhere.
 - **Judgments** (`type: :judgment` judges) don't use a chat, so they are never cached.
 - **Token budgets** count the tokens written to the cache but not those read back, so a hit doesn't spend
   `max_total_input_tokens`; `budget_counts_cache_reads = true` counts reads too.
 - **See whether it hits** in `cache_read_tokens` and `cache_write_tokens`: they are in `squawk`'s `usage` and on the
-  [observer](observers.md#what-yield-returns)'s `Usage` (nil when the provider reports none).
+  [outer-loop agent](outer-loop-agents.md#what-yield-returns)'s `Usage` (nil when the provider reports none).
 
 ## Inheritance
 
 Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, token budgets (limit by limit), purpose, output schema,
 `squish_when` predicate, `squish_context` names, `squish_validate`, `squish_fallback`, every `squish_rescue` declaration,
-[`apprentice_mode:`](apprentice.md), [`call_id:`](observers.md#declaring-the-call-id), and every `squish` declaration.
+[`apprentice_mode:`](apprentice.md), [`call_id:`](outer-loop-agents.md#declaring-the-call-id), and every `squish` declaration.
 Overrides in a subclass, including
 overridden methods, are routed the same way.
 

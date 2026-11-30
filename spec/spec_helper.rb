@@ -196,6 +196,15 @@ RSpec.configure do |config|
   config.disable_monkey_patching!
   config.order = :random
   config.after do
+    # The Coolhand outer-loop agent's feedback worker is process-wide: let what an example queued finish while that
+    # example's stubs (Coolhand, the logger) are still in place, so a late job can't send to, or log into, the next
+    # example's.
+    unless Squishling::OuterLoopAgents::Coolhand.drain(timeout: 5)
+      # A job that never finished (an example that failed before releasing it) would make every later example wait out
+      # the timeout too: start a fresh worker, and say which example left it.
+      Squishling::OuterLoopAgents::Coolhand.reset_feedback_runner!
+      warn "Coolhand feedback worker didn't drain after: #{RSpec.current_example&.full_description}"
+    end
     Squishling.reset_config!
     Squishling.reset_harnesses!
   end

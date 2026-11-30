@@ -103,6 +103,12 @@ RSpec.describe Squishling::Params do
         end
     end
 
+    it "leaves cache_control and prompt_cache_key to the adapter: only the RubyLLM adapter acts on cache:" do
+      base.squishling(params: { cache_control: { type: "ephemeral" }, prompt_cache_key: "triage" })
+
+      expect(generation_for(base)).to eq(cache_control: { type: "ephemeral" }, prompt_cache_key: "triage")
+    end
+
     it "rejects the legacy function-calling keys, which would turn every reply into a function call" do
       %i[functions function_call].each do |key|
         expect { base.squishling(params: { key => [] }) }

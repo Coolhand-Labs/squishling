@@ -55,6 +55,50 @@ RSpec.describe "Squishling apprentice mode" do
       expect(metadata[:llm_seconds]).to be_a(Float)
     end
 
+    it "reports the request id when the LLM's result is nil (a nullable schema)" do
+      nullable = Class.new do
+        include Squishling
+
+        hook = nil
+        squishling model: "test-model", apprentice_mode: { report: ->(**report) { hook&.call(report) } }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        define_singleton_method(:capture) { |callable| hook = callable }
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      nullable.capture(->(report) { reports << report })
+      stub_llm("null")
+
+      expect(nullable.call).to eq("ruby")
+
+      metadata = sole(reports)[:metadata]
+      expect(sole(reports)).to include(llm: nil, match: false)
+      expect(metadata[:request_id]).to eq("#{metadata[:call_id]}.1")
+    end
+
+    it "reports no request id when the run failed after an earlier sample produced a nil" do
+      hook = recorder
+      nullable = Class.new do
+        include Squishling
+
+        squishling harness: :squishsum, escalation: [{ model: "test-model", attempts: 1 }],
+          apprentice_mode: { report: hook }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      stub_llm_chats(["null"], [Squishling::LLMError.new("boom")])
+
+      expect(nullable.call).to eq("ruby")
+
+      report = sole(reports)
+      expect(report).to include(llm: nil, match: nil)
+      expect(report[:error]).to be_a(Squishling::LLMError)
+      expect(report[:metadata][:request_id]).to be_nil
+    end
+
     it "reports a mismatch, and still returns the Ruby result" do
       stub_llm(low)
 
@@ -515,17 +559,17 @@ RSpec.describe "Squishling apprentice mode" do
     end
   end
 
-  describe "an observer that takes reviews" do
+  describe "an outer-loop agent that takes reviews" do
     let(:reviews) { [] }
-    let(:observer) do
+    let(:agent) do
       log = reviews
-      Object.new.tap do |observer|
-        observer.define_singleton_method(:around) { |_call, &block| block.call }
-        observer.define_singleton_method(:apprentice) { |review| log << review }
+      Object.new.tap do |agent|
+        agent.define_singleton_method(:around) { |_call, &block| block.call }
+        agent.define_singleton_method(:apprentice) { |review| log << review }
       end
     end
 
-    before { Squishling.configure { |c| c.observer = observer } }
+    before { Squishling.configure { |c| c.outer_loop_agent = agent } }
 
     it "is told the Ruby result and the verdict, never the model's output" do
       stub_llm({ "priority" => "low" })
@@ -572,7 +616,7 @@ RSpec.describe "Squishling apprentice mode" do
       stub_llm_chats([low], [high], [{ "verdict" => "b", "reason" => "outage" }])
       observed = []
       Squishling.configure do |c|
-        c.observer = Object.new.tap do |o|
+        c.outer_loop_agent = Object.new.tap do |o|
           o.define_singleton_method(:around) { |call, &block| block.call.tap { observed << call } }
         end
       end
@@ -610,6 +654,29 @@ RSpec.describe "Squishling apprentice mode" do
       end
 
       expect(Squishling.verify(mixed).problems.map(&:label)).not_to include(a_string_ending_with("#summarize"))
+    end
+
+    it "flags a compare: that needs more positional arguments than it is called with" do
+      greedy = squishling_class do
+        def self.to_s = "Greedy"
+        squishling model: "test-model", purpose: "Classify."
+        squish :call, apprentice_mode: { compare: ->(ruby, llm, inputs, extra) { [ruby, llm, inputs, extra] } } do
+          string :priority
+        end
+        squish :named, apprentice_mode: { compare: ->(ruby, llm, extra, **) { [ruby, llm, extra] } } do
+          string :priority
+        end
+        def call(text:) = { priority: text }
+        def named(text:) = { priority: text }
+      end
+
+      messages = Squishling.verify(greedy).problems.map { |problem| "#{problem.label} #{problem.message}" }
+
+      expect(messages).to include(
+        "Greedy#call apprentice_mode compare: takes 4 positional arguments, but is called with two results and " \
+        "the inputs",
+        "Greedy#named apprentice_mode compare: takes 3 positional arguments, but is called with two results"
+      )
     end
 
     it "flags a method without a Ruby implementation, and when: or compare: that can't take the inputs" do

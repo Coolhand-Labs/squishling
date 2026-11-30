@@ -6,7 +6,7 @@ require_relative "testing/errors"
 require_relative "testing/reply"
 require_relative "testing/script"
 require_relative "testing/request"
-require_relative "testing/observer"
+require_relative "testing/outer_loop_agent"
 require_relative "testing/adapter"
 require_relative "testing/state"
 require_relative "testing/apprentice_capture"
@@ -27,7 +27,9 @@ module Squishling
     # Shadow runs a background runner hadn't finished within 5 seconds (see Apprentice.drain).
     PENDING = "apprentice shadow runs were still pending after 5 seconds; drain them (Squishling::Apprentice.drain) " \
               "before the test ends"
-    private_constant :PENDING
+    # stub_result's value when it is not given, since false and nil are values too (a boolean or nullable schema).
+    NOT_GIVEN = Object.new.freeze
+    private_constant :PENDING, :NOT_GIVEN
 
     class << self
       # Makes the scripted Adapter the one every squished call goes through (also for steps that name another
@@ -35,7 +37,7 @@ module Squishling
       # later.
       def install(adapter = Adapter.new)
         yield adapter.script if block_given?
-        State.set(:observer, Observer.new(chained_observer(Squishling.config.observer)))
+        State.set(:outer_loop_agent, OuterLoopAgent.new(chained_outer_loop_agent(Squishling.config.outer_loop_agent)))
         route_all_to(adapter)
         adapter
       end
@@ -64,8 +66,17 @@ module Squishling
       end
 
       # See Stubs.result: Klass.call returns a real, schema-validated result of the method's type.
-      def stub_result(klass, attrs = nil, method: :call, squished: true, **more, &)
-        Stubs.result(klass, Schema.jsonify((attrs || {}).merge(more)), method:, squished:, &)
+      def stub_result(klass, attrs = NOT_GIVEN, method: :call, squished: true, **more, &)
+        Stubs.result(klass, Schema.jsonify(stubbed_value(attrs, more)), method:, squished:, &)
+      end
+
+      # The value a stub returns: keywords alone, a Hash with keywords added, or any one value (false and nil included).
+      def stubbed_value(attrs, more)
+        return more if attrs.equal?(NOT_GIVEN)
+        return attrs if more.empty?
+        return attrs.merge(more) if attrs.is_a?(Hash)
+
+        raise ArgumentError, "stub_result takes one value, or a Hash and keywords, not #{attrs.class} and keywords"
       end
 
       # See Stubs.error: Klass.call raises the real error class with realistic attributes.
@@ -150,9 +161,9 @@ module Squishling
         config.apprentice_listener, config.apprentice_enabled = previous
       end
 
-      # Puts back what the helpers changed (the adapter, observer, and apprentice_enabled) and clears the stubs, after
-      # waiting for any apprentice shadow runs still pending on a background runner (see Apprentice.drain). The mixins
-      # do this after every test; call it yourself with a custom setup.
+      # Puts back what the helpers changed (the adapter, outer-loop agent, and apprentice_enabled) and clears the stubs,
+      # after waiting for any apprentice shadow runs still pending on a background runner (see Apprentice.drain). The
+      # mixins do this after every test; call it yourself with a custom setup.
       def reset!
         # Raises a background run's UnscriptedRequestError, failing the test.
         drained = Squishling::Apprentice.drain(timeout: 5)
@@ -182,13 +193,13 @@ module Squishling
         State.set(:adapter_override, adapter)
       end
 
-      # An observer the app configured itself (an object, or :coolhand) is kept in the chain; the default Coolhand
-      # auto-detection, and our own observer from an earlier install, are not.
-      def chained_observer(observer)
-        return observer.previous if observer.is_a?(Observer)
-        return Squishling::Observer.resolve(observer) if observer.is_a?(Symbol)
+      # An outer-loop agent the app configured itself (an object, or :coolhand) is kept in the chain; the default
+      # Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
+      def chained_outer_loop_agent(agent)
+        return agent.previous if agent.is_a?(OuterLoopAgent)
+        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
 
-        observer if observer.respond_to?(:around)
+        agent if agent.respond_to?(:around)
       end
     end
   end

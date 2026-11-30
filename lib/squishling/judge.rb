@@ -74,7 +74,7 @@ module Squishling
     # The Verdict for the two candidates: :a or :b for the chosen one, or :neither.
     def verdict(first, second)
       @guard.call
-      candidates = { a: Schema.jsonify(first.to_h), b: Schema.jsonify(second.to_h) }
+      candidates = { a: Schema.plain(first), b: Schema.plain(second) }
       judgment? ? judgment(candidates) : chat(candidates)
     end
 
@@ -193,7 +193,7 @@ module Squishling
     def judge_with_retries(input, questions)
       @steps.each.with_index(1) do |step, attempt|
         @budget_check.call(attempts: attempt - 1)
-        return @client.observed_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
+        return @client.wrapped_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
       rescue LLMError => e
         raise if attempt == @steps.size
 

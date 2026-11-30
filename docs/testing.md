@@ -14,7 +14,7 @@ RSpec.configure { |config| config.include Squishling::Testing::RSpec }
 ```
 
 Both give your tests the helpers below and put back, after each test, whatever the helpers changed
-(`Squishling::Testing.reset!`). They touch only the adapter, observer, and stubs they installed (and only while they
+(`Squishling::Testing.reset!`). They touch only the adapter, outer-loop agent, and stubs they installed (and only while they
 still hold what the helpers set), so the rest of your `Squishling.configure` survives.
 
 The helpers change global state (`Squishling.config` and the stubbed classes), so tests that use them must not run
@@ -39,6 +39,9 @@ assert_sent_arguments fake, { sample_turns: turns }       # what left the proces
 assert_includes fake.requests.last.errors, "regex is not a valid Ruby regex"   # the re-ask carried them
 ```
 
+A reply that fails a field's [`validate:` rule](schemas.md#rules-for-one-field-validate) is re-asked like one that fails
+`squish_validate`: `fake.requests.last.errors` holds the field-prefixed message (`"regex: must be a single line"`).
+
 A reply is one of:
 
 | Reply | The model… |
@@ -46,7 +49,7 @@ A reply is one of:
 | a `Hash` | answered with this object |
 | a `String` | returned this text (malformed or fenced JSON, truncated output) |
 | `nil` | returned nothing (a refusal or a cut-off) |
-| `Squishling::Testing::Reply.new(content, model: "m", usage: { input_tokens: 10, output_tokens: 3 })` | answered, and the provider reported this model and these token counts (`squawk`'s `metadata[:usage]`, the observer's `Usage`) |
+| `Squishling::Testing::Reply.new(content, model: "m", usage: { input_tokens: 10, output_tokens: 3 })` | answered, and the provider reported this model and these token counts (`squawk`'s `metadata[:usage]`, the outer-loop agent's `Usage`) |
 | an `Exception` | made the request raise it |
 | `.fail(intent)` | the provider failed: see below |
 
@@ -95,7 +98,7 @@ and `#verdict` are the real ones; rescue them as you would in production.
 | `arguments`, `context` | the method's arguments and the `squish_context` / `squish!` context the model was sent |
 | `images`, `documents` | the [`Squishling::Image`s](images.md) and `Squishling::Document`s (PDFs) sent with the conversation's first message (`[]` when none were) |
 | `system_prompt`, `output_schema` | the purpose (with `append_to_purpose` sections) and the strict schema |
-| `model`, `provider`, `adapter`, `params`, `cache` | the step it went to (`adapter` is its name from `config.adapters`, `nil` for the default; `cache` is `false` when [prompt caching](configuration.md#prompt-caching) was off for it) |
+| `model`, `provider`, `adapter`, `params`, `cache` | the step it went to (`adapter` is its name from `config.adapters`, `nil` for the default; `cache` is `false` when [prompt caching](configuration.md#prompt-caching) was off for it, and `{ scope: :system }` by default) |
 | `role`, `sample`, `attempt`, `attempts` | `nil`/`:sample`/`:judge`, `"a"`, and where it is in the escalation |
 | `conversation` | the chat it belongs to |
 | `errors` | the validation messages a retry or escalation carried back to the model |
@@ -129,6 +132,7 @@ typed result, or raise the real error class, without `allow(...).to receive`:
 stub_squishling_result(PatternGenerator, regex: "x")                          # squished? is true
 stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the Ruby path would return it
 stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # for the block only
+stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
 stub_squishling_error(PatternGenerator, :invalid_output, errors: ["bad"], raw: "{}", attempts: 2, models: %w[a b])
 stub_squishling_error(PatternGenerator, :llm_error)           # also :configuration, :disagreement (candidates:, verdict:, reason:)
@@ -146,7 +150,7 @@ removed the stub (it is inert, but keeps the class alive), so stub the classes o
 squishling_validate(Klass, { "regex" => "[bad(" }, text: "x")   # => ["regex is not a valid Ruby regex"]
 squishling_fallback_for(Klass, Squishling::LLMError.new("x"), text: "x")   # the typed fallback result
 squishling_preview(Klass, text: "x")
-# => { system_prompt:, user_message:, images:, output_schema:, step: }   # for snapshot tests; makes no request
+# => { system_prompt:, user_message:, images:, documents:, output_schema:, step: }   # for snapshot tests; makes no request
 ```
 
 Arguments are keywords, or `args: [...]` for positional ones; `receiver:` supplies an instance for a class whose
@@ -166,7 +170,7 @@ Both accept a squished class, a `Squishling::Schema`, or a schema Hash, and are 
 are returned, so a test that doesn't care about the content stays valid when the schema changes. A schema it can't
 satisfy on its own (a `pattern`, an unsatisfiable conditional) raises `SetupError` and asks for overrides.
 
-## `squawk` and observers
+## `squawk` and outer-loop agents
 
 ```ruby
 capture = with_squawk(capture_squawk) { Klass.call(text: "x") }
@@ -179,7 +183,7 @@ a job isn't run in tests. A `squawk:` set on a class or method still takes prece
 The capture also records the [report of a stopped call](failures.md#a-call-that-is-stopped) (`metadata[:stopped]` is
 `:budget` or `:disagreement`). `stub_error` replaces the method without running Squishling, so it reports nothing.
 
-An observer you configured *before* `fake_squishling` keeps working while the fake is installed (it is chained behind
+An outer-loop agent you configured *before* `fake_squishling` keeps working while the fake is installed (it is chained behind
 the fake's own). Configure it first: one assigned afterwards replaces the fake's, and then sample and judge scripts
 can't tell which request is which.
 
@@ -225,7 +229,7 @@ llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has a
 ## How it works
 
 `fake_squishling` assigns a `Squishling::Testing::Adapter` (a `Squishling::Adapter::Base`) as `config.adapter`
-(routing every name in `config.adapters` to it too), and an observer that tells it which role, sample, and attempt
+(routing every name in `config.adapters` to it too), and an outer-loop agent that tells it which role, sample, and attempt
 each request is. Because it sits behind the same interface as the real adapters, it needs no knowledge of RubyLLM or
 any provider, and it is covered by Squishling's own specs.
 Call `Squishling::Testing.install` and `.reset!` yourself if you use a test framework other than the two above.

@@ -13,9 +13,15 @@ configures a default escalation (its model, with 2 attempts) and runs the same s
 | optional fields keep null (not mentioned) distinct from [] (none) | `optional` (nullable) fields, typed nullable objects |
 | conditional (given) rules pass strict mode and are enforced locally | `given` conditionals kept out of the provider's strict schema, validated locally |
 | squish_validate rejection escalates to a fresh chat on the next step | `squish_validate`, a two-step `escalation:`, the escalation message |
+| squish! keeps well-formed input in Ruby | `squish!` with no failure: the deterministic path |
+| squish! hands a failed Ruby parse to the LLM with the class source appended | `squish!` from a `rescue`, the error as context, `append_to_purpose` with the class source |
 | squishsum accepts two agreeing samples and squawk reports each attempt | `harness: :squishsum` with a custom `compare:`, two concurrent samples, the `squawk` hook's output, `model`, and `usage` metadata from a real provider |
 | judged_squishsum samples concurrently and a chat judge picks a candidate | `harness:` concurrent samples, `compare:`, a dedicated chat `judge:` |
 | the model reads two images sent with the call, in order | `Squishling::Image` bytes (two solid-colour PNGs built in memory), the `attached_image` placeholders, image content parts through each adapter |
+| the model reads a PNG passed as a Pathname, with no Image wrapper | a file passed as it is, read by its bytes |
+| the model reads a PDF passed as a Tempfile | a PDF sent natively as a `Squishling::Document` through each adapter |
+| cache: :system (the default) and cache: true (the whole request) both answer | the two cache scopes against a real provider |
+| a cache_control param is refused by the RubyLLM adapter before any request | `Cache.check_params!` (not applicable to the OpenAI-compatible adapter, which passes params on) |
 | params the model rejects raise ConfigurationError, not the fallback | 400 handling, `squish_fallback` bypass |
 
 Every scenario runs with generation params the model supports (`config.default_params`). Each script also
@@ -30,7 +36,7 @@ names params its model is known to reject:
 The scripts share `support/live_harness.rb`. `anthropic_example.rb` and `openai_example.rb` go through the RubyLLM
 adapter; `openai_compatible_example.rb` runs the same scenarios through the OpenAI-compatible adapter (plain
 `Net::HTTP`, no RubyLLM), against OpenAI by default or any endpoint via `--base-url` / `OPENAI_BASE_URL`. Each
-script makes about 17 small requests, more if a model needs a retry.
+script makes about 25 small requests, more if a model needs a retry.
 
 The live scenarios use a chat judge only. A `type: :judgment` judge (a System One decision model such as Jev,
 through the RubyLLM adapter's `RubyLLM.judge`) needs that provider's key and is covered by the offline specs in
@@ -40,21 +46,21 @@ Failure handling (empty or malformed responses, provider errors, escalation, `sq
 offline specs in `spec/failure_handling_spec.rb`, `spec/escalation_spec.rb`, and `spec/contracts_spec.rb`, because a
 live model can't be made to fail on demand.
 
-## Coolhand observer
+## Coolhand outer-loop agent
 
-`coolhand_example.rb` checks Squishling's [Coolhand observer](../docs/coolhand.md) against the real `coolhand` gem
+`coolhand_example.rb` checks Squishling's [Coolhand outer-loop agent](../docs/coolhand.md) against the real `coolhand` gem
 (0.9.0 or newer, the first with `Coolhand.with_context`) and real provider requests. It runs the same small
 requests as the scripts above, but Coolhand's log requests go to a throwaway server on `127.0.0.1` instead of
 coolhandlabs.com, so no Coolhand account is needed and each scenario can read back exactly what Coolhand received.
 
 | Scenario | Exercises |
 |---|---|
-| a call is declared to Coolhand with no observer configured | auto-detection: `reporter`, the `Class#method` workload and its purpose, the `squish:L1` template |
+| a call is declared to Coolhand with no outer-loop agent configured | auto-detection: `reporter`, the `Class#method` workload and its purpose, the `squish:L1` template |
 | an escalation declares each level as its own template | `squish:L1` and `squish:L2` after a `squish_validate` rejection |
-| squishsum declares each sample, from the worker threads that make the requests | `sample:a` and `sample:b`, declared by an observer that runs on the worker threads |
+| squishsum declares each sample, from the worker threads that make the requests | `sample:a` and `sample:b`, declared by an outer-loop agent that runs on the worker threads |
 | a judge is declared as its own template | `judge`, alongside both samples |
-| observer = false stops declaring, and Coolhand still captures the call | opting out |
-| a custom observer gets the request's token usage, and replaces Coolhand's | `Observer::Usage` from a real provider |
+| outer_loop_agent = false stops declaring, and Coolhand still captures the call | opting out |
+| a custom outer-loop agent gets the request's token usage, and replaces Coolhand's | `OuterLoopAgent::Usage` from a real provider |
 
 It takes `--provider openai` (default) or `--provider anthropic`, plus the usual `--api-key` and `--model`, and makes
 about 10 small requests. Like the other scripts, it expects the model to answer validly and the samples to agree, so a

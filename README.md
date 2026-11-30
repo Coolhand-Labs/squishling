@@ -134,7 +134,7 @@ end
 gem "squishling"
 ```
 
-Requires Ruby 3.3+ and an [adapter](docs/adapters.md) to reach a model: the `ruby_llm` gem (2.1+; Squishling uses it
+Requires Ruby 3.3+ and an [adapter](docs/adapters.md) to reach a model: the `ruby_llm` gem (2.2+; Squishling uses it
 automatically when it is in your bundle), or any OpenAI-compatible endpoint, which needs no extra gem. Squishling no
 longer installs or requires `ruby_llm` for you, so add `gem "ruby_llm"` next to it if you use RubyLLM (and
 `require "ruby_llm"` before `RubyLLM.configure` if your app doesn't load its Gemfile with `Bundler.require`). With RubyLLM,
@@ -155,8 +155,10 @@ A squishling class needs a **purpose** (the system prompt) and an **output schem
 validated on both paths). A squished call goes to the LLM when:
 
 - its `squish_when` predicate is truthy for these inputs,
-- the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`), or
-- the Ruby implementation calls `squish!`.
+- the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`),
+- the Ruby implementation calls `squish!`, or
+- the Ruby implementation raises an error a [`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue)
+  declares.
 
 Otherwise the Ruby runs, and whatever it returns is validated and typed like LLM output.
 
@@ -176,7 +178,7 @@ sees it right where the value goes, and the purpose stays short and about the go
   the OpenAI-compatible adapter (OpenAI, Ollama, vLLM, LM Studio, Together, Groq, … over plain HTTP), or write your
   own in one method.
 - **Any provider and model**: set a universal, per-class, per-method, or per-call model, plus layered generation params (temperature,
-  reasoning effort, top_p, …) and [prompt caching](docs/configuration.md#prompt-caching) (on by default, opt out per class, method, or call).
+  reasoning effort, top_p, …) and [prompt caching](docs/configuration.md#prompt-caching) (on by default, up to the end of the system prompt; opt out per class, method, or call).
 - **Model escalation**: declare an `escalation:` instead of a `model:`, with per-step `attempts:`, `priority:` (models tied on priority take turns going first), provider,
   params, `forward_rejected:`, `retry_temperature:`, and `include_when:` (leave a model out of calls where a Proc is falsy). Invalid output (with its errors fed back) or a provider failure moves on to the next attempt. Steps can
   cross providers, e.g. a local Qwen model on Ollama, then Anthropic Claude Haiku on AWS Bedrock, then Claude Opus:
@@ -241,8 +243,8 @@ sees it right where the value goes, and the purpose stays short and about the go
   every class ahead of runtime, without a request
 - [Naming and collisions](docs/naming.md): the methods `include Squishling` adds and what happens when a name is taken
 - [Measuring token spend](docs/measuring-tokens.md): see what each squished path costs, with Coolhand Labs,
-  the `squawk` hook, your own observer, or OpenTelemetry
-- [Observers](docs/observers.md): wrap every provider request, and the built-in [Coolhand Labs](docs/coolhand.md) observer
+  the `squawk` hook, your own outer-loop agent, or OpenTelemetry
+- [Outer-loop agents](docs/outer-loop-agents.md): wrap every provider request, and the built-in [Coolhand Labs](docs/coolhand.md) outer-loop agent
   that files each call under its workload and template
 - [Testing](docs/testing.md): `require "squishling/testing"`: a scripted adapter, call assertions, result and error
   stubs, and schema-driven fixtures, for Minitest and RSpec

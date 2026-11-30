@@ -43,7 +43,29 @@ module Squishling
         return messages unless schema
 
         schema.result_class
-        messages + JSONSchemer.schema(schema.json_schema).validate_schema.map { |error| error["error"] }
+        messages + JSONSchemer.schema(schema.json_schema).validate_schema.map { |error| error["error"] } +
+          field_rule_messages(schema)
+      end
+
+      # Each field's validate: rule must be callable, take the value, and take the method's inputs as keywords.
+      def field_rule_messages(schema)
+        names, open = @definition.input_names
+        schema.field_validators.filter_map do |field, rule|
+          problem = rule_problem(rule, names, open)
+          "validate: rule of #{field} #{problem}" if problem
+        end
+      end
+
+      def rule_problem(rule, names, open)
+        return "must respond to call, got #{rule.inspect}" unless rule.respond_to?(:call)
+        return unless rule.is_a?(Proc)
+
+        parameters = rule.parameters
+        KeywordCheck.missing_value_slot(rule, parameters) || (rule_keyword_problem(rule, parameters, names) unless open)
+      end
+
+      def rule_keyword_problem(rule, parameters, names)
+        KeywordCheck.missing_keywords(parameters, names) || KeywordCheck.unaccepted_keywords(rule, parameters, names)
       end
 
       # The escalation, generation params, and squawk this method resolves to across method, class, and config.
@@ -198,6 +220,13 @@ module Squishling
         return unless required > given
 
         "takes #{required} positional argument(s), but is called with keywords only"
+      end
+
+      # A lambda rule is called with the field's value first, so it needs a positional slot for it.
+      def missing_value_slot(callable, parameters)
+        return unless callable.lambda? && !parameters.map(&:first).intersect?(%i[req opt rest])
+
+        "doesn't take the field's value as a positional argument"
       end
 
       # For an apprentice's compare:, a Proc called as instance_exec(ruby, llm, **inputs, &proc).

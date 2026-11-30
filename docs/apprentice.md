@@ -79,8 +79,8 @@ end
 ## What runs, and what doesn't
 
 The shadow run is the method's normal LLM path: its purpose, `squish_context`, escalation or harness, `squish_validate`,
-token budget, `squawk` and observer all apply. Its requests are marked: `squawk` metadata has `apprentice: true`, an
-[observer's](observers.md) `call.apprentice` is `true`, and the [Coolhand observer](coolhand.md) describes the
+token budget, `squawk` and outer-loop agent all apply. Its requests are marked: `squawk` metadata has `apprentice: true`, an
+[outer-loop agent's](outer-loop-agents.md) `call.apprentice` is `true`, and the [Coolhand outer-loop agent](coolhand.md) describes the
 workload as `Class#method (apprentice)`.
 
 It runs only when the Ruby implementation answered the call, which means all of these hold:
@@ -107,7 +107,7 @@ message may quote the model's output; the full exception is in `error:`. That co
 
 The exceptions are what you'd want to hear about at once:
 
-- An exception your report hook (or an observer's `apprentice`) raises propagates on the inline runner, as any of your
+- An exception your report hook (or an outer-loop agent's `apprentice`) raises propagates on the inline runner, as any of your
   code would. On a background runner there is no caller left to raise to, so it is logged as an error (by class only).
 - The errors of [`Squishling::Testing`](testing.md) (an unscripted request in a test) propagate, so a test can't pass
   by accident. On a background runner they are held and raised by the next `Squishling::Apprentice.drain`, which
@@ -121,7 +121,7 @@ and then the call returns. To keep the LLM's latency out of the call, give it a 
 ```ruby
 Squishling.configure do |config|
   config.apprentice_runner = :thread                         # the built-in pool
-  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)
+  config.apprentice_runner = Squishling::Apprentice::ThreadRunner.new(size: 4, max_queue: 500)  # name: labels its logs
   config.apprentice_runner = ->(job) { MY_POOL.post(&job) }  # your own: call job, eventually
   config.apprentice_runner = :inline                         # the default
 end
@@ -145,18 +145,18 @@ The rest runs in the job, against the same instance: the escalation (with any `i
 ## Identifying the request
 
 Every squished call that reaches the LLM gets a `call_id` (a UUID, or your own, from
-[`Squishling.with_call_id`](observers.md#supplying-your-own-call-id) or a
-[`call_id:` declaration](observers.md#declaring-the-call-id), which a shadow run reads unless its `when:` skips the call),
+[`Squishling.with_call_id`](outer-loop-agents.md#supplying-your-own-call-id) or a
+[`call_id:` declaration](outer-loop-agents.md#declaring-the-call-id), which a shadow run reads unless its `when:` skips the call),
 and each of its requests a `request_id`
-(`"<call_id>.1"`, `".2"`, ... in the order they start). Observers see both on their [`call`](observers.md#the-call), and
+(`"<call_id>.1"`, `".2"`, ... in the order they start). Outer-loop agents see both on their [`call`](outer-loop-agents.md#the-call), and
 `squawk` metadata has the `call_id`. A report's `request_id` names the request whose output was accepted: for an
 escalation, the attempt that passed; for a judged squishsum, the sample the judge picked. So the report can be joined
-with whatever an observer recorded about that request. A call that wasn't shadowed (the LLM answered it) gets its
+with whatever an outer-loop agent recorded about that request. A call that wasn't shadowed (the LLM answered it) gets its
 accepted request from the handle `with_call_id` yields (`accepted_request_id`), since after a retry it is not always `.1`.
 
 ### Coolhand Labs
 
-With the [Coolhand observer](coolhand.md) active, each apprentice result also goes to Coolhand as **feedback** on that
+With the [Coolhand outer-loop agent](coolhand.md) active, each apprentice result also goes to Coolhand as **feedback** on that
 request:
 
 - a match is sent as "like";
@@ -165,7 +165,8 @@ request:
 Over time that gives you the model's agreement rate with your Ruby code, per workload, in Coolhand. It needs coolhand
 0.12.0 or later, which tags each log with the request's id (`Coolhand.with_context(client_unique_id:)`), and a Coolhand
 server that matches feedback by that id (see [Apprentice feedback](coolhand.md#apprentice-feedback)). With an older gem
-the logs carry no id, so no feedback is sent and everything else works as before.
+the logs carry no id, so no feedback is sent and everything else works as before. From coolhand 0.13 the feedback also
+waits for its own log when it was queued in the same process.
 
 ## Turning it off
 

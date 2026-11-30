@@ -31,7 +31,7 @@ module Squishling
         squishling_failure(failure) if failure
       end
 
-      def stub_squishling_result(klass, attrs = nil, **, &)
+      def stub_squishling_result(klass, attrs = NOT_GIVEN, **, &)
         Testing.stub_result(klass, attrs, **, &)
       end
 

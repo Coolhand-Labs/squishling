@@ -35,6 +35,18 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
     expect(reasons).to eq([:max_tokens, :stop, nil])
   end
 
+  it "ignores the request's prompt-caching setting, whatever its scope" do
+    stub_post.to_return(reply, reply, reply)
+
+    bodies = [false, {}, { scope: :system, ttl: "1h" }].map do |cache|
+      adapter.complete(adapter_request(cache:))
+      sent_body
+    end
+
+    expect(bodies.uniq.size).to eq(1)
+    expect(bodies.first.to_s).not_to include("cache")
+  end
+
   it "is registered as :openai_compatible, built from a Hash of options" do
     built = Squishling::Adapter.build({ type: :openai_compatible, base_url: "http://localhost:11434/v1" }, "test")
 
@@ -397,6 +409,12 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       adapter.complete(adapter_request(params: { temperature: 0.2, max_output_tokens: 300, top_p: 0.9, seed: 7 }))
 
       expect(sent_body).to include("temperature" => 0.2, "max_completion_tokens" => 300, "top_p" => 0.9, "seed" => 7)
+    end
+
+    it "passes cache_control on like any param, since this adapter has no cache: of its own to protect" do
+      adapter.complete(adapter_request(params: { cache_control: { type: "ephemeral" } }))
+
+      expect(sent_body).to include("cache_control" => { "type" => "ephemeral" })
     end
 
     it "uses max_tokens when asked to" do

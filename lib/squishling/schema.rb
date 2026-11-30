@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "weakref"
+
 module Squishling
   # Normalizes the supported output-schema forms into a JSON Schema, validates data against it,
   # and builds typed results.
@@ -38,9 +40,10 @@ module Squishling
         plain(first) == plain(second)
       end
 
-      # A result as plain JSON data: a typed result by its to_h, a bare JSON value as itself.
+      # A result as plain JSON data: a typed result by its to_h, a bare JSON value as itself, then round-tripped
+      # through JSON (string keys). DisagreementError#raw unwraps the same way but skips the round trip.
       def plain(value)
-        jsonify(value.is_a?(Result::Instance) ? value.to_h : value)
+        jsonify(Result.deep_to_h(value))
       end
     end
 
@@ -68,12 +71,24 @@ module Squishling
         "strict" => true
       }.compact
       @validator = validator_for(@json_schema)
+      @validators_source = validators_source_of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@json_schema)
     end
 
+    # field name (Symbol) => rule, from the `validate:` options of the output_schema's fields (see FieldValidation).
+    # Read from the schema class when asked, never held here: a rule is a closure that holds the schema class, and this
+    # Schema is the value of a cache keyed weakly by that class, so holding it would keep the class alive.
+    def field_validators
+      source = @validators_source
+      source&.weakref_alive? ? source.squishling_field_validators : {}
+    end
+
+    # How much of a JSON pointer an error message keeps: the pointer can hold a key the model chose.
+    POINTER_LIMIT = 100
+
     def validate(data)
-      errors = @validator.validate(data).map { |error| error["error"] }
+      errors = @validator.validate(data).map { |error| readable(error) }
       # A raw Hash schema's type can be a union that includes "object" (a bare `properties` is refused at build);
       # the typed result is built from a Hash, so anything else is invalid output rather than a NoMethodError.
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
@@ -84,6 +99,27 @@ module Squishling
     end
 
     private
+
+    # The error's message, with the JSON pointer it quotes (`/h/key`, which can hold a key the model chose, even a
+    # long one or one with a newline, a bidi override, or a backtick in it) kept to one line and POINTER_LIMIT
+    # characters. The rest of the message is the schema's own text (an enum's values, the required fields), so it is
+    # left whole: the model needs it to fix its answer.
+    def readable(error)
+      message = error["error"]
+      pointer = error["data_pointer"].to_s
+      return message if pointer.empty?
+
+      safe = pointer.gsub(/[[:space:]\p{Cc}\p{Cf}]+/, " ")
+      safe = "#{safe[0, POINTER_LIMIT - 1]}…" if safe.length > POINTER_LIMIT
+      return message if safe == pointer
+
+      message.include?(pointer) ? message.sub(pointer) { safe } : "schema error at `#{safe}`"
+    end
+
+    # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
+    def validators_source_of(schema_class)
+      WeakRef.new(schema_class) if schema_class.respond_to?(:squishling_field_validators)
+    end
 
     # The json_schemer validator, with every $ref resolved now, so one that points nowhere (a remote URI, a missing
     # $defs entry) fails at build and in Squishling.verify, not on the first response.

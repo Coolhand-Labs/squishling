@@ -115,7 +115,7 @@ valid verdict raises `InvalidOutputError`. A chat judge's params are the method'
 ### System One judgment models (Jev)
 
 A judge can also be a System One decision model, such as TypeSafe's Jev, via
-[RubyLLM judgments](https://rubyllm.com/judgments/) (RubyLLM 2.1+). This needs an [adapter](adapters.md) that
+[RubyLLM judgments](https://rubyllm.com/judgments/) (the `:ruby_llm` adapter needs RubyLLM 2.2+). This needs an [adapter](adapters.md) that
 supports judgments, which today means the `:ruby_llm` adapter; on any other, a `type: :judgment` judge raises
 `ConfigurationError` before a request is made (a `type: :chat` judge works with every adapter). Decision models return
 calibrated probabilities rather than text, so they are much faster and cheaper than a chat judge.
@@ -168,10 +168,10 @@ end
 
 | Attribute | Value |
 |---|---|
-| `candidates` | The two typed results, `[a, b]` |
+| `candidates` | The two typed results, `[a, b]` (bare JSON values when the output schema isn't an object) |
 | `verdict` | `nil` when there was no judge; `:neither` when the judge rejected both |
 | `reason` | The judge's reason (or, for a judgment model, the choice and its probability). A chat judge's reason is model-written, so it is not part of `message` or the logs; a judgment model's choice and probability are |
-| `raw` | Both candidates as Hashes, `[a.to_h, b.to_h]` |
+| `raw` | Both candidates as plain data: `[a.to_h, b.to_h]` (symbol keys) for typed results, the bare values for a non-object schema |
 | `attempts` | `nil` |
 | `models` | The model behind each role: sample `a`, sample `b`, then the judge if one ran (one entry each, not one per attempt) |
 
