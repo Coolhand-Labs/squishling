@@ -31,9 +31,11 @@ back on itself is now a `ConfigurationError`.
   entry the first call, and `Squishling.verify`, raises a `ConfigurationError` naming each skipped candidate, never its
   options. See [Adapters](docs/adapters.md#choosing-from-candidates-and-squishling_adapter). (#148)
 - `SQUISHLING_ADAPTER=<name>` replaces the default adapter ahead of `config.adapter`, so a developer or a deploy can pick
-  another one without a code change. An escalation step's own `adapter:` and `Squishling::Testing` still win, an unknown
-  name is a `ConfigurationError` that never repeats the value, and unset or blank changes nothing. `Squishling.verify`
-  checks it. (#148)
+  another one without a code change. The name is a `config.adapters` entry or candidate, else the adapter you configured
+  of that class (so `SQUISHLING_ADAPTER=openai_compatible` uses your `base_url`, not OpenAI's), else a registered adapter
+  built with no options; two configured adapters of one class is a `ConfigurationError` asking you to name one. An
+  escalation step's own `adapter:` and `Squishling::Testing` still win, an unknown name is a `ConfigurationError` that
+  never repeats the value, and unset or blank changes nothing. `Squishling.verify` checks it. (#148, #167)
 - An outer-loop agent can define an optional `report(output:, metadata:, error:)` and be sent the reports `squawk` gets:
   same keywords, same `squawk_on:` gate, the stopped call's final report once. It is the deliberate opt-in to output
   reaching an agent: `around` and an agent without `report` (the Coolhand one among them) still never see it, and
