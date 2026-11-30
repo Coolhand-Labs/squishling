@@ -22,7 +22,11 @@ module Squishling
     Sample = Struct.new(:name, :stage, :chat, :rejected, :accepted, :reask, :retry_reason)
 
     SAMPLE_NAMES = ("a".."z").to_a.freeze
-    private_constant :Sample, :SAMPLE_NAMES
+    # What a round found out about one sample, before anything is reported: the reply (nil when the request failed),
+    # the error (a failed request, or the rejected reply's InvalidOutputError; nil when accepted), whether the reply
+    # repeated the rejected one, and whether no attempt follows it.
+    Check = Struct.new(:sample, :response, :error, :repeated, :terminal)
+    private_constant :Sample, :SAMPLE_NAMES, :Check
 
     attr_reader :receiver, :inputs, :steps, :call_id
 
@@ -250,8 +254,10 @@ module Squishling
       fatal = outcomes.map(&:last).find { |error| error && !error.is_a?(LLMError) }
       raise fatal if fatal
 
-      errors = pending.zip(outcomes).filter_map { |sample, outcome| record(sample, outcome, attempt) }
-      settle(pending, errors, attempt)
+      checked = pending.zip(outcomes).map { |sample, outcome| check(sample, outcome, attempt) }
+      ending = checked.any?(&:terminal)
+      checked.each { |one| report(one, attempt, ending) }
+      settle(pending, checked.select(&:terminal).map(&:error), attempt)
       steps.map(&:model).uniq
     end
 
@@ -262,33 +268,6 @@ module Squishling
 
       sample.chat = start_chat(step, @prompt)
       fresh_message(step, @prompt.input, sample.rejected)
-    end
-
-    # Records the outcome, returning a terminal error so the round can finish reporting its other samples.
-    def record(sample, (response, error), attempt)
-      stage = sample.stage
-      return record_sample_failure(sample, error, attempt) if error
-
-      last = attempt == stage.size
-      result, errors = @output_check.call(response.content, @prompt)
-      if errors.empty?
-        squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
-        # A pair, since a valid result can be false or nil (a boolean or nullable schema).
-        sample.accepted = [result, @client.origin_of(response)]
-        return
-      end
-
-      # A sample is one step (#samples refuses a stage that mixes them), so a repeat leaves nothing to move on to.
-      repeated = sample.reask && response.content == sample.rejected.first
-      invalid = invalid_output(response, errors, attempt, stage.first(attempt).map(&:model))
-      squawk(@prompt, stage, attempt, response, invalid, sample:, reask: sample.reask, repeated:,
-        final: last || repeated)
-      report_rejection(response, invalid, stage, attempt, role: :sample, sample: sample.name)
-      return invalid if last || repeated
-
-      sample.rejected = [response.content, invalid.errors]
-      sample.retry_reason = rejection_reason(invalid.errors, response)
-      nil
     end
 
     # The samples' results, produced only once every sample has passed: a result #samples never returned can't name

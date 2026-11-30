@@ -114,11 +114,103 @@ RSpec.describe "Squishling squawk" do
       end
 
       expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
-        expect(calls.map { |call| call[:metadata].values_at(:sample, :final) }).to eq([["a", false], ["b", true]])
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :attempt, :attempts, :final) })
+          .to eq([["a", 1, 3, true], ["b", 1, 1, true]])
         expect(calls.last[:error]).to be(error)
       end
       expect(adapter.requests.size).to eq(2)
       expect(log.string).not_to include("retrying")
+    end
+
+    describe "whether the call is ending" do
+      def final_flags = calls.map { |call| call[:metadata].values_at(:sample, :attempt, :final) }
+
+      before { klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 2 }], squawk_on: :all) }
+
+      it "marks a rejected sample with attempts left final when another sample's repeated reply ends the call" do
+        klass.squishling(escalation: [{ model: "slow", attempts: 3 }])
+        fake_squishling do |llm|
+          llm.sample("a").reply({ label: 1 }, { label: 3 })
+          llm.sample("b").reply({ label: 2 }, { label: 2 })
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+          expect(final_flags).to eq([["a", 1, false], ["b", 1, false], ["a", 2, true], ["b", 2, true]])
+          expect(calls[2][:metadata]).to include(attempts: 3, repeated: false)
+          expect(calls[3][:error]).to be(error)
+        end
+      end
+
+      it "marks a sample whose request failed with attempts left final when another sample's repeated reply ends it" do
+        klass.squishling(escalation: [{ model: "slow", attempts: 3 }])
+        timeout = Squishling::LLMError.new("timed out")
+        fake_squishling do |llm|
+          llm.sample("a").reply(timeout, timeout)
+          llm.sample("b").reply({ label: 2 }, { label: 2 })
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+        expect(final_flags).to eq([["a", 1, false], ["b", 1, false], ["a", 2, true], ["b", 2, true]])
+        expect(calls[2][:error]).to be(timeout)
+      end
+
+      it "marks a sample with attempts left final when another sample's failed last request ends the call" do
+        Squishling.register_harness(:two_stages) { def call(run) = run.samples(run.stages.first(2)).first }
+        klass.squishling(escalation: [{ model: "slow", attempts: 3 }, "fast"], harness: :two_stages)
+        timeout = Squishling::LLMError.new("timed out")
+        fake_squishling do |llm|
+          llm.sample("a").reply({ label: 1 }).once
+          llm.sample("b").reply(timeout).once
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(Squishling::LLMError)
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :attempt, :attempts, :final) })
+          .to eq([["a", 1, 3, true], ["b", 1, 1, true]])
+      end
+
+      it "keeps final: false for every sample of a round that doesn't end the call" do
+        fake_squishling do |llm|
+          llm.sample("a").reply({ label: 1 }, { label: "ok" })
+          llm.sample("b").reply(Squishling::LLMError.new("timed out"), { label: "ok" })
+        end
+
+        expect(klass.call(text: "x").label).to eq("ok")
+        expect(final_flags).to eq([["a", 1, false], ["b", 1, false], ["a", 2, true], ["b", 2, true]])
+      end
+
+      it "leaves an accepted sibling's final: to its own attempt" do
+        klass.squishling(escalation: [{ model: "slow", attempts: 3 }])
+        fake_squishling do |llm|
+          llm.sample("a").reply({ label: "ok" })
+          llm.sample("b").reply({ label: 1 }, { label: 2 }, { label: 3 })
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+        expect(final_flags).to eq([["a", 1, false], ["b", 1, false], ["b", 2, false], ["b", 3, true]])
+      end
+
+      it "gives squawk_on: :final the report of a sample that was cut off" do
+        klass.squishling(escalation: [{ model: "slow", attempts: 3 }], squawk_on: :final)
+        fake_squishling do |llm|
+          llm.sample("a").reply({ label: 1 }, { label: 3 })
+          llm.sample("b").reply({ label: 2 }, { label: 2 })
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+        expect(final_flags).to eq([["a", 2, true], ["b", 2, true]])
+      end
+    end
+
+    it "runs every sample's validator before any report, so a later sample's exception beats an earlier report" do
+      klass.squishling(squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply({ label: "ok" }).once
+        llm.sample("b").reply({ label: "boom" }).once
+      end
+      klass.squish_validate { |result, **| raise "validator bug" if result.label == "boom" }
+
+      expect { klass.call(text: "x") }.to raise_error(RuntimeError, "validator bug")
+      expect(calls).to be_empty
     end
 
     it "doesn't log a retry of the sibling that the failed round will never make" do

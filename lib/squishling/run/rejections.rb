@@ -2,26 +2,59 @@
 
 module Squishling
   class Run
-    # What a Run does with a reply it rejects, or a sample's request that failed: the attempt that follows, the error it
-    # raises, the reason it logs, and the token budget that can end the call before another request. A model that sends
-    # back the reply it was just told was invalid, in the same chat, would do it again, so a repeated reply gives up on
-    # the rest of its step's attempts.
+    # What a Run does with a reply it rejects, or a sample's request that failed (a sample round checks every sample
+    # first, then reports them): the attempt that follows, the error it raises, the reason it logs, and the token budget
+    # that can end the call before another request. A model that sends back the reply it was just told was invalid, in
+    # the same chat, would do it again, so a repeated reply gives up on the rest of its step's attempts.
     module Rejections
       private
 
-      # Reports a sample's failed request. Returns its error when no attempt is left, like #record, else nil.
-      def record_sample_failure(sample, error, attempt)
+      # Checks one sample's outcome without calling a hook (so the round can tell whether it ends the call before it
+      # reports any sample): runs the output check, and sets up the retry of a sample that has an attempt left (a
+      # setup #settle discards when another sample's terminal outcome ends the call).
+      def check(sample, (response, failure), attempt)
         stage = sample.stage
-        squawk(@prompt, stage, attempt, nil, error, sample:, reask: sample.reask)
-        return error if attempt == stage.size
+        last = attempt == stage.size
+        if failure
+          sample.chat = nil
+          sample.retry_reason = failure.message
+          return Check.new(sample, nil, failure, false, last)
+        end
 
-        sample.chat = nil
-        sample.retry_reason = error.message
-        nil
+        result, errors = @output_check.call(response.content, @prompt)
+        if errors.empty?
+          # A pair, since a valid result can be false or nil (a boolean or nullable schema).
+          sample.accepted = [result, @client.origin_of(response)]
+          return Check.new(sample, response, nil, false, false)
+        end
+
+        # A sample is one step (#samples refuses a stage that mixes them), so a repeat leaves nothing to move on to.
+        repeated = sample.reask && response.content == sample.rejected.first
+        invalid = invalid_output(response, errors, attempt, stage.first(attempt).map(&:model))
+        unless last || repeated
+          sample.rejected = [response.content, invalid.errors]
+          sample.retry_reason = rejection_reason(invalid.errors, response)
+        end
+        Check.new(sample, response, invalid, repeated, last || repeated)
       end
 
-      # Ends a round whose outcomes are all recorded: raises the first sample's terminal error, or logs the retry of
-      # each sample that needs one (so a call that is ending logs no retry it won't make).
+      # Reports a checked sample to squawk and the outer-loop agent. A rejected or failed sample is final when it is
+      # terminal, or when another sample's terminal outcome ends the call (ending): no attempt of its own will follow.
+      # An accepted one is done, and final only if it was its last attempt.
+      def report(checked, attempt, ending)
+        sample = checked.sample
+        stage = sample.stage
+        error = checked.error
+        final = error ? checked.terminal || ending : attempt == stage.size
+        squawk(@prompt, stage, attempt, checked.response, error, sample:, reask: sample.reask,
+          repeated: checked.repeated, final:)
+        return unless error && checked.response
+
+        report_rejection(checked.response, error, stage, attempt, role: :sample, sample: sample.name)
+      end
+
+      # Ends a round whose samples are all checked and reported: raises the first sample's terminal error, or logs
+      # the retry of each sample that needs one (so a call that is ending logs no retry it won't make).
       def settle(pending, errors, attempt)
         raise errors.first unless errors.empty?
 
