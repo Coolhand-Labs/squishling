@@ -2,20 +2,32 @@
 
 module Squishling
   class Run
-    # What a Run does with a reply it rejects: the attempt that follows, the error it raises, the reason it logs, and
-    # the token budget that can end the call before another request. A model that sends back the reply it was just told
-    # was invalid, in the same chat, would do it again, so a repeated reply gives up on the rest of its step's attempts.
+    # What a Run does with a reply it rejects, or a sample's request that failed: the attempt that follows, the error it
+    # raises, the reason it logs, and the token budget that can end the call before another request. A model that sends
+    # back the reply it was just told was invalid, in the same chat, would do it again, so a repeated reply gives up on
+    # the rest of its step's attempts.
     module Rejections
       private
 
+      # Reports a sample's failed request. Returns its error when no attempt is left, like #record, else nil.
       def record_sample_failure(sample, error, attempt)
         stage = sample.stage
         squawk(@prompt, stage, attempt, nil, error, sample:, reask: sample.reask)
         return error if attempt == stage.size
 
         sample.chat = nil
-        log_failure("sample #{sample.name}", attempt, stage, error.message)
+        sample.retry_reason = error.message
         nil
+      end
+
+      # Ends a round whose outcomes are all recorded: raises the first sample's terminal error, or logs the retry of
+      # each sample that needs one (so a call that is ending logs no retry it won't make).
+      def settle(pending, errors, attempt)
+        raise errors.first unless errors.empty?
+
+        pending.reject(&:accepted).each do |sample|
+          log_failure("sample #{sample.name}", attempt, sample.stage, sample.retry_reason)
+        end
       end
 
       # The number of the attempt after attempt in path, or nil when none is left.

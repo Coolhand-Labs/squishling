@@ -18,8 +18,8 @@ module Squishling
 
     private_constant :Messages, :Rejections, :Reports
 
-    # One of #samples' outputs, between rounds.
-    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask, :done)
+    # One of #samples' outputs, between rounds. accepted is [result, origin], rejected [raw content, errors].
+    Sample = Struct.new(:name, :stage, :chat, :rejected, :accepted, :reask, :retry_reason)
 
     SAMPLE_NAMES = ("a".."z").to_a.freeze
     private_constant :Sample, :SAMPLE_NAMES
@@ -117,13 +117,13 @@ module Squishling
       samples = stages.zip(SAMPLE_NAMES).map { |sample_stage, name| Sample.new(name, sample_stage) }
       models = []
       (1..stages.map(&:size).max).each do |attempt|
-        pending = samples.reject(&:done)
+        pending = samples.reject(&:accepted)
         break if pending.empty?
 
         check_budget!(attempts: attempt - 1, models:, rejected: pending.filter_map(&:rejected).last)
         models.concat(round(pending, attempt))
       end
-      samples.map(&:result)
+      results(samples)
     end
 
     # A judge that picks between two outputs (see Judge#verdict, which returns a Judge::Verdict), or rejects
@@ -217,7 +217,7 @@ module Squishling
         result, errors = @output_check.call(response.content, prompt)
         if errors.empty?
           squawk(prompt, path, attempt, response, nil, reask:)
-          return produce(result, prompt, response)
+          return produce(result, prompt, @client.origin_of(response))
         end
 
         repeated = reask && response.content == rejected.first
@@ -249,8 +249,7 @@ module Squishling
       raise fatal if fatal
 
       errors = pending.zip(outcomes).filter_map { |sample, outcome| record(sample, outcome, attempt) }
-      raise errors.first unless errors.empty?
-
+      settle(pending, errors, attempt)
       steps.map(&:model).uniq
     end
 
@@ -267,14 +266,13 @@ module Squishling
     def record(sample, (response, error), attempt)
       stage = sample.stage
       last = attempt == stage.size
-      role = "sample #{sample.name}"
       return record_sample_failure(sample, error, attempt) if error
 
       result, errors = @output_check.call(response.content, @prompt)
       if errors.empty?
         squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
-        sample.done = true # not `result`: a valid result can be false or nil (a boolean or nullable schema)
-        sample.result = produce(result, @prompt, response)
+        # A pair, since a valid result can be false or nil (a boolean or nullable schema).
+        sample.accepted = [result, @client.origin_of(response)]
         return
       end
 
@@ -287,16 +285,20 @@ module Squishling
       return invalid if last || repeated
 
       sample.rejected = [response.content, invalid.errors]
-      log_failure(role, attempt, stage, rejection_reason(invalid.errors, response))
+      sample.retry_reason = rejection_reason(invalid.errors, response)
       nil
     end
 
+    # The samples' results, produced only once every sample has passed: a result #samples never returned can't name
+    # the request behind a later one. (The same value can come from both: true is one object.)
+    def results(samples) = samples.map { |sample| produce(sample.accepted.first, @prompt, sample.accepted.last) }
+
     # Remembers a result of the method's own output (a judge's verdict isn't one), so a harness can only return
     # what a primitive produced.
-    def produce(result, prompt, response)
-      # The first request to produce a value keeps it: false, nil and true are one object, so two agreeing samples of
-      # them would otherwise name the later one's request, though the harness returns the first.
-      @produced[result] ||= @client.origin_of(response) unless prompt.role == :judge
+    def produce(result, prompt, origin)
+      # The first result produced keeps the value: false, nil and true are one object, so two agreeing samples of them
+      # would otherwise name the later one's request, though the harness returns the first.
+      @produced[result] ||= origin unless prompt.role == :judge
       result
     end
 
