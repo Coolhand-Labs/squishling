@@ -185,7 +185,7 @@ end
 |---|---|
 | `output` | The raw response: a Hash or String, or `nil` when the provider call itself failed |
 | `error` | `nil` for an accepted attempt. Otherwise the `InvalidOutputError` (with `errors` and `raw`) or `LLMError` that ended the attempt, or the `BudgetExhaustedError` or `DisagreementError` that stopped the call |
-| `metadata` | `label` (`"Class#method"`), `attempt`, `attempts` (the escalation's length, or for a [stopped call](#a-call-that-is-stopped) the attempts made; `attempt` jumps past the attempts a repeated reply skips; under a harness, the sample's or judge's own attempts), `final` (the last attempt, or a rejection after which none follows), `repeated` (`true` when the attempt returned the same reply as the one before it, in the same chat, which skips the step's remaining attempts), `model`, `provider`, `params`, `input` (the JSON sent: arguments and named context only), `usage` (token counts, when the adapter reports them), `finish_reason` (why the provider stopped, e.g. `:stop` or `:max_tokens`; `nil` when unknown or the call failed), `role` (`nil` for an escalation attempt, `:sample`, or `:judge`), `sample` (`"a"`, `"b"`, ... for a sample's attempt, else `nil`), `stopped` (`nil` for an attempt; `:budget` or `:disagreement` for the [stopped call's report](#a-call-that-is-stopped)), `call_id` (the call's id, shared by its attempts: a UUID, or your own from [`with_call_id` or `call_id:`](outer-loop-agents.md#supplying-your-own-call-id); see [Identifying the request](apprentice.md#identifying-the-request)), `apprentice` (`true` for an [apprentice's](apprentice.md) shadow run) |
+| `metadata` | `label` (`"Class#method"`), `attempt`, `attempts` (the escalation's length, or for a [stopped call](#a-call-that-is-stopped) the attempts made; `attempt` jumps past the attempts a repeated reply skips; under a harness, the sample's or judge's own attempts), `final` (the last attempt, a rejection after which none follows, or, under a harness, a sample of a round that another sample's failure ends the call: the hook won't see it again, though `attempt` and `attempts` show it had attempts left), `repeated` (`true` when the attempt returned the same reply as the one before it, in the same chat, which skips the step's remaining attempts), `model`, `provider`, `params`, `input` (the JSON sent: arguments and named context only), `usage` (token counts, when the adapter reports them), `finish_reason` (why the provider stopped, e.g. `:stop` or `:max_tokens`; `nil` when unknown or the call failed), `role` (`nil` for an escalation attempt, `:sample`, or `:judge`), `sample` (`"a"`, `"b"`, ... for a sample's attempt, else `nil`), `stopped` (`nil` for an attempt; `:budget` or `:disagreement` for the [stopped call's report](#a-call-that-is-stopped)), `call_id` (the call's id, shared by its attempts: a UUID, or your own from [`with_call_id` or `call_id:`](outer-loop-agents.md#supplying-your-own-call-id); see [Identifying the request](apprentice.md#identifying-the-request)), `apprentice` (`true` for an [apprentice's](apprentice.md) shadow run) |
 
 - Set it globally with `config.squawk`, per class with `squishling squawk: ...`, or per method with
   `squish :triage, squawk: ...`. The method's hook wins over the class's, which wins over the configured one;
@@ -207,8 +207,8 @@ end
   `squish :triage, squawk_on: ...`. It resolves on its own, method then class then configured, so
   `config.squawk_on = :retries` filters every hook, including a class's own, unless that class or method overrides it.
   Under a [harness](harnesses.md), `attempt`, `attempts` and `final` count per sample or judge, so a sample's
-  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge
-  (not for a sample with attempts left when another sample's failure ends the call).
+  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge,
+  including a sample with attempts left when another sample's failure ends the call.
 - Any object that responds to `call` works. The hook receives only the keywords it declares, unless it takes `**`,
   so a lambda that wants just `error:` is fine and new metadata fields won't break it.
 - It runs inline, so keep it quick. Exceptions it raises propagate unchanged and fail the call, like any of your own
@@ -216,9 +216,12 @@ end
 - `output` is the same object the result is built from, so treat it as read-only.
 - Under a [harness](harnesses.md), it runs for every sample and judge attempt too, each with its own `input`, and
   `role`/`sample` say which one it was. A [custom harness](harnesses.md#reporting-to-squawk) reports the same way.
-  When a sample fails for good (on its last attempt, or with a repeated reply), the other samples of that round are
-  still checked and reported before its error is raised. An exception your own code raises for one of them (in
-  `squish_validate`, a field's `validate:`, the hook, or an outer-loop agent) propagates in place of that error.
+  A round checks every sample (`squish_validate`, a field's `validate:`) before it reports any, so the squawk hook and
+  the outer-loop agent's rejection reports hear nothing from a round in which your own check raises. When a sample
+  fails for good (on its last attempt, or with a repeated reply), the other samples of that round are still reported
+  before its error is raised; those that failed or were rejected, with attempts left or not, carry `final: true`,
+  since the call is ending. An exception your own code raises for one of them (in `squish_validate`, a field's
+  `validate:`, the hook, or an outer-loop agent) propagates in place of that error.
 - It isn't called for a `ConfigurationError`, for deterministic and fallback returns, or for an attempt where your own
   `squish_validate` raises (that exception propagates first).
 
