@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "timeout"
+
 RSpec.describe Squishling::Schema do
   let(:json_schema) do
     {
@@ -224,6 +226,507 @@ RSpec.describe Squishling::Schema do
       }
 
       expect(build(schema, { "home" => { "city" => "Oslo" } }).home.city).to eq("Oslo")
+    end
+
+    it "types the root through a chain of references" do
+      schema = {
+        "$ref" => "#/$defs/alias",
+        "$defs" => { "alias" => { "$ref" => "#/$defs/address" }, "address" => address }
+      }
+
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "Name the city."
+        output_schema schema
+        squish_when { |city:| city == "Bergen" }
+
+        def call(city:) = { city: }
+      end
+      stub_llm({ "city" => "Bergen" })
+
+      ruby_result = operation.call(city: "Oslo")
+      llm_result = operation.call(city: "Bergen")
+      expect(ruby_result).to have_attributes(city: "Oslo", squished?: false)
+      expect(llm_result).to be_an_instance_of(ruby_result.class)
+      expect(llm_result).to have_attributes(city: "Bergen", squished?: true)
+    end
+
+    it "types a nested result through several references" do
+      schema = {
+        "type" => "object", "properties" => { "home" => { "$ref" => "#/$defs/first" } },
+        "$defs" => { "first" => { "$ref" => "#/$defs/second" },
+                     "second" => { "$ref" => "#/$defs/address" }, "address" => address }
+      }
+
+      expect(build(schema, { "home" => { "city" => "Oslo" } }).home).to have_attributes(city: "Oslo")
+    end
+
+    it "requires an object type even when properties are reached through several references" do
+      schema = {
+        "$ref" => "#/$defs/alias",
+        "$defs" => { "alias" => { "$ref" => "#/$defs/address" }, "address" => address.except("type") }
+      }
+
+      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /properties.*type/)
+    end
+
+    it "uses the first referenced schema with its own result fields" do
+      alias_schema = {
+        "$ref" => "#/$defs/address", "type" => "object", "properties" => { "label" => { "type" => "string" } }
+      }
+      schema = {
+        "$ref" => "#/$defs/alias",
+        "$defs" => { "alias" => alias_schema, "address" => address.except("additionalProperties") }
+      }
+      compiled = described_class.new(schema)
+      data = { "city" => "Oslo", "label" => "home" }
+
+      expect(compiled.validate(data)).to be_empty
+      expect(compiled.build(data, squished: true).to_h).to eq(label: "home")
+    end
+
+    # What a chain is typed as when a $ref has fields of its own next to it. These already had a type, so they keep it.
+    it "keeps the fields that a reference with fields of its own next to it was typed with" do
+      own = { "$ref" => "#/$defs/address", "type" => "object", "properties" => { "label" => { "type" => "string" } } }
+      defs = { "alias" => { "$ref" => "#/$defs/own" }, "own" => own,
+               "address" => address.except("additionalProperties") }
+      schema = {
+        "type" => "object", "$defs" => defs,
+        "properties" => { "near" => { "$ref" => "#/$defs/own" }, "far" => { "$ref" => "#/$defs/alias" } }
+      }
+      data = { "city" => "Oslo", "label" => "home" }
+
+      expect(build(schema,
+        { "near" => data, "far" => data }).to_h).to eq(near: { city: "Oslo" }, far: { label: "home" })
+    end
+
+    it "leaves untyped a direct reference to fields next to a reference that types nothing" do
+      own = { "$ref" => "#/$defs/base", "type" => "object", "properties" => { "label" => { "type" => "string" } } }
+      schema = {
+        "type" => "object",
+        "properties" => { "near" => { "$ref" => "#/$defs/own" }, "far" => { "$ref" => "#/$defs/alias" } },
+        "$defs" => { "alias" => { "$ref" => "#/$defs/own" }, "own" => own, "base" => { "type" => "object" } }
+      }
+      result = build(schema, { "near" => { "label" => "x" }, "far" => { "label" => "x" } })
+
+      expect(result.near).to eq({ label: "x" })
+      expect(result.far).to have_attributes(label: "x")
+    end
+
+    it "types the target of a reference refined by keywords that don't type anything" do
+      refinements = {
+        "either" => { "anyOf" => [{ "required" => ["city"] }, { "required" => ["zip"] }] },
+        "one" => { "oneOf" => [{ "required" => ["city"] }, { "required" => ["zip"] }] },
+        "single" => { "anyOf" => [{ "required" => ["city"] }] },
+        "fields" => { "properties" => { "city" => { "minLength" => 2 } } },
+        "items" => { "items" => { "type" => "null" } }
+      }
+      schema = {
+        "type" => "object", "properties" => refinements.to_h { |name, _| [name, { "$ref" => "#/$defs/#{name}" }] },
+        "$defs" => refinements.transform_values { |refined| refined.merge("$ref" => "#/$defs/address") }
+          .merge("address" => address)
+      }
+      result = build(schema, refinements.transform_values { { "city" => "Oslo" } })
+
+      expect(refinements.keys.map { |name| result[name] }).to all(have_attributes(city: "Oslo"))
+    end
+
+    it "types the root, and a property, through a longer chain of refined references" do
+      refined = lambda { |name|
+        { "$ref" => "#/$defs/#{name}", "anyOf" => [{ "required" => ["city"] }, { "minProperties" => 1 }] }
+      }
+      defs = { "a" => refined.call("b"), "b" => refined.call("c"), "c" => refined.call("address"),
+               "address" => address }
+      to_a = { "$ref" => "#/$defs/a" }
+      data = { "city" => "Oslo" }
+
+      expect(build(to_a.merge("$defs" => defs), data)).to have_attributes(city: "Oslo")
+      nested = { "type" => "object", "properties" => { "home" => to_a }, "$defs" => defs }
+      expect(build(nested, { "home" => data }).home).to have_attributes(city: "Oslo")
+    end
+
+    it "types an array through several references" do
+      schema = {
+        "type" => "object", "properties" => { "homes" => { "$ref" => "#/$defs/a" } },
+        "$defs" => { "a" => { "$ref" => "#/$defs/b" }, "b" => { "$ref" => "#/$defs/list" },
+                     "list" => { "type" => "array", "items" => address } }
+      }
+
+      expect(build(schema,
+        { "homes" => [{ "city" => "Oslo" }] }).homes).to contain_exactly(have_attributes(city: "Oslo"))
+    end
+
+    it "leaves a reference to the root, or to an anchor, untyped" do
+      schema = {
+        "type" => "object", "$defs" => { "a" => address.merge("$anchor" => "place") },
+        "properties" => { "next" => { "$ref" => "#" }, "home" => { "$ref" => "#place" } }
+      }
+
+      expect(build(schema, { "next" => { "home" => nil }, "home" => { "city" => "Oslo" } }).to_h)
+        .to eq(next: { home: nil }, home: { city: "Oslo" })
+    end
+
+    it "compiles a long chain of unions that lead back to its start, even in a Fiber's small stack" do
+      levels = (0...60).to_h do |level|
+        operation = { "type" => "object", "properties" => { "left" => { "$ref" => "#/$defs/level0" } } }
+        ["level#{level}", { "anyOf" => [operation, { "$ref" => "#/$defs/level#{level + 1}" }] }]
+      end
+      schema = { "type" => "object", "properties" => { "value" => { "$ref" => "#/$defs/level0" } },
+                 "$defs" => levels.merge("level60" => address) }
+
+      expect(Fiber.new { described_class.new(schema) }.resume.result_class.members).to eq([:value])
+    end
+
+    it "types a referenced schema by its own items, or its own nullable union, before the reference next to it" do
+      item = { "type" => "object", "properties" => { "label" => { "type" => "string" } } }
+      to_address = { "$ref" => "#/$defs/address" }
+      to_places = { "$ref" => "#/$defs/places" }
+      schema = {
+        "type" => "object", "properties" => %w[list any one].to_h { |name| [name, { "$ref" => "#/$defs/#{name}" }] },
+        "$defs" => {
+          "list" => to_places.merge("items" => item),
+          "any" => to_address.merge("anyOf" => [item, { "type" => "null" }]),
+          "one" => to_address.merge("oneOf" => [item, { "type" => "null" }]),
+          "places" => { "type" => "array" }, "address" => address.except("additionalProperties")
+        }
+      }
+      data = { "city" => "Oslo", "label" => "home" }
+
+      expect(build(schema, { "list" => [data], "any" => data, "one" => data }).to_h)
+        .to eq(list: [{ label: "home" }], any: { label: "home" }, one: { label: "home" })
+    end
+
+    it "types a schema with one class however the references to it are spelled" do
+      schema = {
+        "type" => "object",
+        "properties" => { "site" => { "$ref" => "#/components/site" },
+                          "home" => { "$ref" => "#/components/site/properties/home" } },
+        "components" => { "site" => { "type" => "object", "properties" => { "home" => address } } }
+      }
+      result = build(schema, { "site" => { "home" => { "city" => "Oslo" } }, "home" => { "city" => "Oslo" } })
+
+      expect(result.home).to eq(result.site.home)
+    end
+
+    it "refuses a schema that is applied to the same value over and over, however it gets back to itself" do
+      itself = { "$ref" => "#/$defs/a" }
+      [
+        { "allOf" => [itself] }, { "anyOf" => [address, itself] }, { "oneOf" => [itself, { "type" => "null" }] },
+        { "not" => itself }, { "if" => itself }, itself, address.merge(itself)
+      ].each do |endless|
+        schema = {
+          "type" => "object", "$defs" => { "a" => endless },
+          "properties" => { "list" => { "type" => "array", "items" => { "$ref" => "#/$defs/a" } } }
+        }
+
+        expect { described_class.new(schema) }
+          .to raise_error(Squishling::ConfigurationError, %r{leads back to itself at #/\$defs/a})
+      end
+    end
+
+    it "accepts recursion that ends: through properties or items, behind a condition, or in an unused definition" do
+      itself = { "$ref" => "#/$defs/a" }
+      node = address.merge("properties" => { "city" => { "type" => "string" }, "next" => { "anyOf" => [itself] } })
+      [
+        node, { "type" => "array", "items" => itself }, { "type" => "array", "prefixItems" => [itself] },
+        { "if" => { "type" => "array", "minItems" => 9 }, "then" => itself },
+        { "if" => { "type" => "object" }, "else" => itself }, { "dependentSchemas" => { "x" => itself } }
+      ].each do |finite|
+        compiled = described_class.new("type" => "object", "properties" => { "value" => itself },
+          "$defs" => { "a" => finite, "unused" => { "$ref" => "#/$defs/unused" } },
+          "definitions" => { "unused" => { "$ref" => "#/definitions/unused" } })
+
+        expect(compiled.validate({ "value" => finite["type"] == "array" ? [] : { "city" => "Oslo" } })).to be_empty
+      end
+    end
+
+    it "accepts a definition that one value is checked against twice" do
+      home = { "$ref" => "#/$defs/address" }
+      schema = {
+        "type" => "object", "$defs" => { "address" => address },
+        "properties" => { "home" => { "anyOf" => [home, { "allOf" => [home] }] } }
+      }
+
+      expect(described_class.new(schema).validate({ "home" => { "city" => "Oslo" } })).to be_empty
+    end
+
+    it "accepts a definition that contains itself below a union" do
+      near = { "anyOf" => [{ "$ref" => "#/$defs/place" }, { "type" => "null" }] }
+      place = { "type" => "object", "properties" => { "near" => near } }
+      schema = {
+        "type" => "object", "properties" => { "home" => near },
+        "$defs" => { "place" => { "anyOf" => [place, { "type" => "null" }] } }
+      }
+
+      expect(described_class.new(schema).validate({ "home" => { "near" => { "near" => nil } } })).to be_empty
+    end
+
+    it "leaves values of a boolean schema, and the items of a tuple, untyped" do
+      schema = {
+        "$schema" => "https://json-schema.org/draft/2019-09/schema", "type" => "object", "$defs" => { "any" => true },
+        "properties" => { "any" => true, "same" => { "$ref" => "#/$defs/any" }, "pair" => { "items" => [address] },
+                          "maybe" => { "anyOf" => [true, { "type" => "null" }] } }
+      }
+      data = { "any" => { "a" => 1 }, "same" => [1], "maybe" => 1, "pair" => [{ "city" => "Oslo" }] }
+
+      expect(build(schema, data).to_h).to eq(any: { a: 1 }, same: [1], pair: [{ city: "Oslo" }], maybe: 1)
+    end
+
+    it "types embedded resources that declare the same $id apart" do
+      site = ->(name) { { "$id" => "same", "type" => "object", "properties" => { name => { "type" => "string" } } } }
+      schema = { "type" => "object", "properties" => { "a" => site.call("x"), "b" => site.call("y") } }
+
+      expect(build(schema, { "a" => { "x" => "1" }, "b" => { "y" => "2" } }).to_h).to eq(a: { x: "1" }, b: { y: "2" })
+    end
+
+    it "types equal schemas apart when their references lead to different definitions" do
+      part = { "type" => "object", "properties" => { "item" => { "$ref" => "#/$defs/item" } } }
+      resource = lambda do |id, name|
+        item = { "type" => "object", "properties" => { name => { "type" => "string" } } }
+        { "$id" => id, "type" => "object", "properties" => { "part" => part }, "$defs" => { "item" => item } }
+      end
+      schema = { "type" => "object",
+                 "properties" => { "a" => resource.call("a", "x"), "b" => resource.call("b", "y") } }
+      data = { "a" => { "part" => { "item" => { "x" => "1" } } }, "b" => { "part" => { "item" => { "y" => "2" } } } }
+
+      expect(build(schema, data).to_h).to eq(a: { part: { item: { x: "1" } } }, b: { part: { item: { y: "2" } } })
+    end
+
+    it "refuses a refinement without a type that a longer chain leads to, as it does one a single reference leads to" do
+      refinement = { "$ref" => "#/$defs/address", "properties" => { "city" => { "minLength" => 2 } } }
+      defs = { "a" => { "$ref" => "#/$defs/b" }, "b" => { "$ref" => "#/$defs/refined" }, "refined" => refinement,
+               "address" => address }
+
+      %w[refined b a].each do |name|
+        expect { described_class.new("$ref" => "#/$defs/#{name}", "$defs" => defs) }
+          .to raise_error(Squishling::ConfigurationError, /properties.*type/)
+      end
+    end
+
+    # Drafts 4, 6 and 7 ignore whatever stands next to a $ref, so nothing validates those fields.
+    it "types by the reference alone where the draft ignores what stands next to it" do
+      own = { "$ref" => "#/definitions/address", "type" => "object", "properties" => { "label" => {} } }
+      schema = { "$schema" => "http://json-schema.org/draft-07/schema#", "$ref" => "#/definitions/own",
+                 "definitions" => { "own" => own, "address" => address } }
+
+      expect(build(schema, { "city" => "Oslo" })).to have_attributes(city: "Oslo")
+    end
+
+    it "keeps the first type along the chain: a class before the null of a contradictory alias" do
+      defs = { "null" => { "type" => "null" }, "place" => address.merge("$ref" => "#/$defs/null"),
+               "alias" => { "$ref" => "#/$defs/place" } }
+      schema = {
+        "type" => "object", "$defs" => defs,
+        "properties" => { "home" => { "anyOf" => [{ "$ref" => "#/$defs/alias" }, { "type" => "null" }] } }
+      }
+
+      expect(build(schema, { "home" => { "city" => "Oslo" } }).home).to have_attributes(city: "Oslo")
+    end
+
+    it "types an array by its own items before an object that a longer chain of references leads to" do
+      list = { "$ref" => "#/$defs/alias", "items" => { "type" => "object", "properties" => { "label" => {} } } }
+      schema = {
+        "type" => "object", "properties" => { "list" => { "$ref" => "#/$defs/list" } },
+        "$defs" => { "list" => list, "alias" => { "$ref" => "#/$defs/address" }, "address" => address }
+      }
+
+      expect(build(schema, { "list" => [{ "label" => "home" }] }).list).to all(have_attributes(label: "home"))
+    end
+
+    it "compiles a one-branch union that leads back to itself below a discriminator" do
+      pet = { "type" => "object", "discriminator" => { "propertyName" => "kind" }, "required" => ["kind"],
+              "anyOf" => [{ "$ref" => "#/components/schemas/Alias" }],
+              "oneOf" => [{ "$ref" => "#/components/schemas/Cat" }, { "$ref" => "#/components/schemas/Dog" }] }
+      schema = {
+        "$schema" => "https://spec.openapis.org/oas/3.1/dialect/base", "type" => "object",
+        "properties" => { "pet" => { "$ref" => "#/components/schemas/Pet" } },
+        "components" => { "schemas" => { "Pet" => pet, "Alias" => { "$ref" => "#/components/schemas/Pet" },
+                                         "Cat" => { "type" => "object" }, "Dog" => { "type" => "object" } } }
+      }
+
+      expect(described_class.new(schema).validate({ "pet" => { "kind" => "Dog" } })).to be_empty
+    end
+
+    it "types a property the same whichever property is declared first, even in a union that leads back to itself" do
+      to = ->(name) { { "$ref" => "#/components/schemas/#{name}" } }
+      union = ->(*names) { { "discriminator" => { "propertyName" => "kind" }, "oneOf" => names.map(&to) } }
+      schemas = {
+        "C" => union.call("Z", "B").merge("anyOf" => [to.call("D")]), "D" => union.call("B"),
+        "B" => union.call("C").merge(to.call("E")), "Z" => { "type" => "object" },
+        "E" => { "type" => "object", "properties" => { "kind" => {} } }
+      }
+
+      [%w[C], %w[C D], %w[D C]].each do |names|
+        schema = {
+          "$schema" => "https://spec.openapis.org/oas/3.1/dialect/base", "type" => "object",
+          "properties" => names.to_h { |name| [name, to.call(name)] }, "components" => { "schemas" => schemas }
+        }
+
+        expect(build(schema, { "C" => { "kind" => "Z" } })["C"]).to have_attributes(kind: "Z")
+      end
+    end
+
+    it "compiles a ladder of unions next to references to the same schema without walking it twice" do
+      ladder = (0...40).to_h do |step|
+        to_next = { "$ref" => "#/$defs/step#{step + 1}" }
+        ["step#{step}", to_next.merge("anyOf" => [to_next])]
+      end
+      schema = { "type" => "object", "properties" => { "value" => { "$ref" => "#/$defs/step0" } },
+                 "$defs" => ladder.merge("step40" => { "type" => "string" }) }
+
+      expect(Timeout.timeout(10) { described_class.new(schema) }.result_class.members).to eq([:value])
+    end
+
+    it "treats a value whose items are refused as any other untyped value" do
+      schema = { "type" => "object", "properties" => { "pair" => { "prefixItems" => [address], "items" => false } } }
+
+      expect(build(schema, { "pair" => { "a" => 1 } }).pair).to eq(a: 1)
+    end
+
+    it "leaves a malformed properties to Squishling.verify's schema check" do
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "Name the city."
+        output_schema "type" => "object", "properties" => { "city" => { "type" => "object", "properties" => [] } }
+        def call(city:) = { city: }
+      end
+
+      expect(Squishling.verify(operation).problems.map(&:message)).to contain_exactly(/not an object/)
+    end
+
+    it "accepts a union that a discriminator in an OpenAPI dialect picks the branch of" do
+      pet = { "type" => "object", "discriminator" => { "propertyName" => "kind" }, "required" => ["kind"],
+              "oneOf" => [{ "$ref" => "#/components/schemas/Pet" }, { "$ref" => "#/components/schemas/Cat" }] }
+      schema = {
+        "type" => "object", "properties" => { "pet" => { "$ref" => "#/components/schemas/Pet" } },
+        "components" => { "schemas" => { "Pet" => pet, "Cat" => { "type" => "object" } } }
+      }
+      dialect = { "$schema" => "https://spec.openapis.org/oas/3.1/dialect/base" }
+
+      expect(described_class.new(schema.merge(dialect)).validate({ "pet" => { "kind" => "Cat" } })).to be_empty
+      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
+    end
+
+    it "reports a reference cycle through Squishling.verify" do
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "Name the city."
+        def call(city:) = { city: }
+      end
+      operation.output_schema("type" => "object", "properties" => {
+        "city" => { "anyOf" => [{ "$ref" => "#/properties/city" }, { "type" => "null" }] }
+      })
+
+      expect(Squishling.verify(operation).problems.map(&:message)).to include(/leads back to itself/)
+    end
+
+    it "follows an alias to the null branch of a nullable oneOf" do
+      schema = {
+        "type" => "object",
+        "properties" => { "home" => { "oneOf" => [{ "$ref" => "#/$defs/none" }, { "$ref" => "#/$defs/address" }] } },
+        "$defs" => { "none" => { "$ref" => "#/$defs/null" }, "null" => { "type" => "null" }, "address" => address }
+      }
+
+      expect(build(schema, { "home" => { "city" => "Oslo" } }).home).to have_attributes(city: "Oslo")
+      expect(build(schema, { "home" => nil }).home).to be_nil
+    end
+
+    it "resolves escaped pointers within their embedded schema resource" do
+      embedded = {
+        "$id" => "location", "type" => "object", "properties" => { "home" => { "$ref" => "#/$defs/a~1b" } },
+        "$defs" => { "a/b" => address }
+      }
+      schema = {
+        "type" => "object", "properties" => { "site" => embedded },
+        "$defs" => { "a/b" => { "type" => "object", "properties" => { "label" => { "type" => "string" } } } }
+      }
+      data = { "site" => { "home" => { "city" => "Oslo" } } }
+      compiled = described_class.new(schema)
+
+      expect(compiled.validate(data)).to be_empty
+      expect(compiled.build(data, squished: true).site.home).to have_attributes(city: "Oslo")
+    end
+
+    it "decodes escaped path tokens when typing a referenced object" do
+      schema = {
+        "type" => "object", "properties" => { "home" => { "$ref" => "#/$defs/a~1b~01" } },
+        "$defs" => { "a/b~1" => address }
+      }
+
+      expect(build(schema, { "home" => { "city" => "Oslo" } }).home).to have_attributes(city: "Oslo")
+    end
+
+    it "uses an indexed schema target that the validator resolved" do
+      schema = {
+        "type" => "object", "properties" => { "home" => { "$ref" => "#/$defs/optional/anyOf/0" } },
+        "$defs" => { "optional" => { "anyOf" => [address, { "type" => "null" }] } }
+      }
+
+      expect(build(schema, { "home" => { "city" => "Oslo" } }).home).to have_attributes(city: "Oslo")
+    end
+
+    it "types objects reached through a recursive array and preserves nullable items" do
+      rows = {
+        "type" => "array",
+        "items" => { "anyOf" => [{ "$ref" => "#/$defs/row" }, { "type" => "null" }] }
+      }
+      row = {
+        "type" => "object",
+        "properties" => { "children" => { "$ref" => "#/$defs/rows" } },
+        "required" => ["children"], "additionalProperties" => false
+      }
+      schema = {
+        "type" => "object", "properties" => { "rows" => { "$ref" => "#/$defs/rows" } },
+        "required" => ["rows"], "additionalProperties" => false, "$defs" => { "rows" => rows, "row" => row }
+      }
+      data = { "rows" => [{ "children" => [{ "children" => [] }, nil] }] }
+      compiled = described_class.new(schema)
+
+      expect(compiled.validate(data)).to be_empty
+      outer = compiled.build(data, squished: true).rows.first
+      child, empty = outer.children
+      expect(child).to be_an_instance_of(outer.class)
+      expect(child).to have_attributes(children: [], squished?: true)
+      expect(empty).to be_nil
+    end
+
+    it "compiles an array whose items reference the array itself" do
+      tree_ref = { "$ref" => "#/$defs/tree" }
+      schema = {
+        "type" => "object", "properties" => { "tree" => tree_ref },
+        "$defs" => { "tree" => { "type" => "array", "items" => tree_ref } }
+      }
+      data = { "tree" => [[[]], []] }
+      compiled = described_class.new(schema)
+
+      expect(compiled.validate(data)).to be_empty
+      expect(compiled.build(data, squished: false).tree).to eq(data.fetch("tree"))
+    end
+
+    it "refuses a nullable reference cycle, which no output could be validated against" do
+      a = { "$ref" => "#/$defs/a" }
+      b = { "$ref" => "#/$defs/b" }
+      null = { "type" => "null" }
+      schema = {
+        "type" => "object", "properties" => { "value" => a },
+        "$defs" => { "a" => { "anyOf" => [b, null] }, "b" => { "anyOf" => [a, null] } }
+      }
+
+      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
+    end
+
+    it "refuses an alias cycle, which no output could be validated against" do
+      a = { "$ref" => "#/$defs/a" }
+      b = { "$ref" => "#/$defs/b" }
+      schema = a.merge("$defs" => { "a" => b, "b" => a })
+
+      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
     end
 
     it "types a recursive schema to any depth with one shared class" do
