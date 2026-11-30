@@ -88,7 +88,7 @@ module Squishling
         names = @definition.declared_path.first.map { |step| step[:adapter] }
         judge = @definition.harness.options[:judge]
         names << judge[:adapter] if judge.is_a?(Hash)
-        names = names.compact unless Squishling.config.adapters.any?
+        names = names.compact if Verifier.default_adapter_checked_once?
         names.uniq.filter_map { |name| adapter_problem(name) }
       end
 
@@ -277,6 +277,12 @@ module Squishling
       end
     end
 
+    # Whether the default adapter (what a step or judge that names none uses) is checked once for the whole run, not
+    # per method: unless named adapters are configured, and always when SQUISHLING_ADAPTER replaces it for every step.
+    def self.default_adapter_checked_once?
+      Adapter::Override.requested ? true : !Squishling.config.adapters.any?
+    end
+
     def initialize(classes)
       classes.each { |klass| check_squished!(klass) }
       @classes = classes
@@ -294,11 +300,13 @@ module Squishling
       raise ConfigurationError, "#{klass.inspect} doesn't include Squishling"
     end
 
-    # The configured adapter, or RubyLLM's, must be usable, unless named adapters are configured: then the default
-    # one is only needed by the steps that use it, which each method's check reports. The named adapters are built
-    # when assigned.
+    # The adapter that resolves, with SQUISHLING_ADAPTER, the candidates of config.adapter (at least one registered,
+    # with its gem, and #available?), or RubyLLM's, must be usable, unless named adapters are configured and no
+    # variable is set: then the default one is only needed by the steps that use it, which each method's check
+    # reports. The named adapters are built when assigned. Resolving builds adapters and asks #available?; it never
+    # makes a request.
     def adapter_problems
-      Squishling.config.resolved_adapter unless Squishling.config.adapters.any?
+      Squishling.config.resolved_adapter if self.class.default_adapter_checked_once?
       []
     rescue ConfigurationError => e
       [Verification::Problem.new(label: "adapter", message: e.message)]

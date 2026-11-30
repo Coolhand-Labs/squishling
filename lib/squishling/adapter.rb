@@ -119,6 +119,14 @@ module Squishling
         raise NotImplementedError, "#{self.class} must implement #complete(request)"
       end
 
+      # Whether this adapter can run here, which a list of config.adapter candidates asks to pick the first usable one
+      # (see Candidates): an adapter for a device or OS feature returns false where the feature is missing. Local and
+      # cheap: no request, no credentials check, no raise. Asked each time the adapter is resolved, so don't memoize
+      # what can change.
+      def available?
+        true
+      end
+
       # Whether #judge is supported (judges with type: :judgment).
       def judgments?
         false

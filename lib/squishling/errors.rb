@@ -190,4 +190,10 @@ module Squishling
       value.is_a?(Numeric) && value.real? && value.to_f.finite? && !value.negative?
     end
   end
+
+  module Adapter
+    # Raised when an adapter is built and the gem it needs isn't installed. A ConfigurationError like any setup mistake,
+    # except that a config.adapter list of candidates skips an entry that raises it (see Adapter::Candidates).
+    class MissingGemError < ConfigurationError; end
+  end
 end

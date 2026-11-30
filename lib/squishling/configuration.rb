@@ -96,11 +96,18 @@ module Squishling
     # How Squishling reaches a model (see Adapter): :ruby_llm, :openai_compatible, an adapter you registered, a Hash
     # with type: and that adapter's options, or an adapter instance. nil (the default) uses RubyLLM when the ruby_llm
     # gem is available. Built when assigned, so a mistake fails at setup rather than on the first request.
+    # An Array of those is a list of candidates (see Adapter::Candidates), e.g.
+    #   config.adapter = [{ type: :apple_fm, ignore_unsupported_params: true }, :ruby_llm]
+    # of which the first that is registered, has its gem, and is #available? is used; one that isn't is skipped, and a
+    # list with none usable is a ConfigurationError when the adapter is first needed (an empty list, or a bad entry, is
+    # one when assigned). The SQUISHLING_ADAPTER environment variable (see Adapter::Override) names an adapter that
+    # replaces whatever this resolves to.
     attr_reader :adapter
 
     # More adapters, by name, for escalation steps that pick one with adapter: (see ModelPath), e.g.
     #   config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" }, claude: :claude_code }
-    # Each value is anything config.adapter takes. A step without adapter: uses config.adapter. Built when assigned.
+    # Each value is an adapter, a registered name, or a Hash with type: (not a list of candidates). A step without
+    # adapter: uses config.adapter (or the adapter SQUISHLING_ADAPTER names). Built when assigned.
     attr_reader :adapters
 
     # Squishling::Testing only: when set, every adapter name resolves to this adapter, so a scripted adapter answers
@@ -119,6 +126,7 @@ module Squishling
       @adapters = {}.freeze
       @adapter_override = nil
       @detected_adapter = nil
+      @override = Adapter::Override.new
       @adapter_lock = Mutex.new
       @outer_loop_agent = nil
       @default_model = nil
@@ -156,7 +164,7 @@ module Squishling
     end
 
     def adapter=(adapter)
-      built = adapter.nil? ? nil : Adapter.build(adapter, "Squishling.configure")
+      built = build_adapter(adapter)
       @adapter_lock.synchronize do
         @adapter = built
         @detected_adapter = nil
@@ -177,11 +185,10 @@ module Squishling
     end
 
     # The adapter a step's adapter: names (nil is the default one, see #resolved_adapter). Raises ConfigurationError
-    # for a name that isn't configured.
+    # for a name that isn't configured. Squishling::Testing's adapter_override answers for every name, the
+    # SQUISHLING_ADAPTER override included; otherwise a step that names an adapter gets it, whatever the variable says.
     def adapter_for(name)
-      return resolved_adapter if name.nil?
-
-      @adapter_override || named_adapter(name)
+      @adapter_override || (name.nil? ? resolved_adapter : named_adapter(name))
     end
 
     # The adapter configured under a name, whatever Squishling::Testing routes to. Raises ConfigurationError for a name
@@ -194,10 +201,18 @@ module Squishling
       end
     end
 
-    # The adapter requests go through: the configured one, else RubyLLM's (when its gem is available) built on first
-    # use. Raises ConfigurationError when there is neither.
+    # The adapter requests go through: the one SQUISHLING_ADAPTER names, else the configured one (the first usable of a
+    # list of candidates), else RubyLLM's (when its gem is available) built on first use. Raises ConfigurationError when
+    # there is none, naming why.
     def resolved_adapter
-      @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
+      override = Adapter::Override.requested
+      if override
+        adapters, current = @adapter_lock.synchronize { [@adapters, @adapter || @detected_adapter] }
+        return @override.adapter(override, adapters:, current:)
+      end
+
+      chosen = @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
+      chosen.is_a?(Adapter::Candidates) ? chosen.select : chosen
     end
 
     def default_max_total_output_tokens=(tokens)
@@ -294,6 +309,15 @@ module Squishling
     end
 
     private
+
+    # What config.adapter= takes: nil, a list of candidates (or one built already), or one adapter.
+    def build_adapter(value)
+      case value
+      when nil, Adapter::Candidates then value
+      when Array then Adapter::Candidates.build(value, "Squishling.configure")
+      else Adapter.build(value, "Squishling.configure")
+      end
+    end
 
     # A limit: a positive Integer, or nil for none.
     def positive_or_nil(value, name)

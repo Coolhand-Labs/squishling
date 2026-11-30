@@ -10,7 +10,7 @@ module Squishling
       MINIMUM_VERSION = Gem::Version.new("2.2")
 
       # The ruby_llm gem isn't installed (Adapter.detect tells that apart from a gem that is, but too old).
-      class MissingGemError < ConfigurationError; end
+      class MissingGemError < Adapter::MissingGemError; end
 
       # Raises ConfigurationError when the ruby_llm gem is missing. keep_cause: true keeps RubyLLM's original exception
       # as the #cause of the errors raised for a failed request (its message and response hold the provider's response

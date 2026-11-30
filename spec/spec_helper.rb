@@ -195,6 +195,13 @@ RSpec.configure do |config|
   config.include LLMHelpers
   config.disable_monkey_patching!
   config.order = :random
+  # An exported SQUISHLING_ADAPTER must not change what an unrelated example resolves.
+  config.around do |example|
+    saved = ENV.delete("SQUISHLING_ADAPTER")
+    example.run
+  ensure
+    saved ? ENV["SQUISHLING_ADAPTER"] = saved : ENV.delete("SQUISHLING_ADAPTER")
+  end
   config.after do
     # The Coolhand outer-loop agent's feedback worker is process-wide: let what an example queued finish while that
     # example's stubs (Coolhand, the logger) are still in place, so a late job can't send to, or log into, the next
