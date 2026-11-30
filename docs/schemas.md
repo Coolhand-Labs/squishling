@@ -35,7 +35,8 @@ schema, so one that points nowhere (a remote URI, which is never fetched, or a `
 raises `Squishling::ConfigurationError` then, and [`Squishling.verify`](verifying.md) reports it, instead of failing on
 the first response. So does one that leads back to itself while still describing the same value (an alias of itself, or a
 union that includes itself), since no output could ever be checked against it. Recursion through an object's
-`properties` or an array's `items` is fine.
+`properties` or an array's `items` is fine. Only references that always apply are followed: a `$ref` that loops back
+to itself from inside a conditional (`then`, `else`, `dependentSchemas`) is not detected at build.
 
 ## Describing fields
 
