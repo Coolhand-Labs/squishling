@@ -84,6 +84,15 @@ module Squishling
         @entries.filter_map { |entry| resolve(entry).first if entry.type == name }.first
       end
 
+      # ["entry N (label)", adapter] for each entry of klass (or a subclass) that has an adapter now (built, or
+      # registered since), usable or not. An entry that isn't of klass is never built here.
+      def built(klass)
+        @entries.each_with_index.filter_map do |entry, index|
+          adapter = resolve(entry).first if of?(entry, klass)
+          ["entry #{index} (#{entry.label})", adapter] if adapter
+        end
+      end
+
       # The registered names of the entries (not instances).
       def types
         @entries.filter_map(&:type)
@@ -116,6 +125,15 @@ module Squishling
       def build_late(entry, klass)
         built = Adapter.build(entry.source.reveal, entry.where)
         @lock.synchronize { @late[entry] = @late[entry].instance_of?(klass) ? @late[entry] : built }
+      end
+
+      # Whether the entry is, or will be once built, of klass: judged without building one that isn't built yet (a
+      # registered name is always a Class: Registry.register checks).
+      def of?(entry, klass)
+        return entry.adapter.is_a?(klass) if entry.adapter
+
+        registered = Registry.fetch(entry.type) if entry.type
+        registered ? registered <= klass : false
       end
 
       def available?(adapter)

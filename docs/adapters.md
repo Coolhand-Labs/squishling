@@ -97,8 +97,19 @@ SQUISHLING_ADAPTER=ruby_llm bin/rails test    # opt out of the dev-only adapter
 - **Unset, or blank, changes nothing.** It is read each time the adapter is resolved, never at load.
 - **The name** is looked up in `config.adapters` first, then among the entries of the `config.adapter` list (so it keeps the
   options it was given there, and is used even if its `available?` says `false`: asking for it by name is the point), then
-  `config.adapter` itself when it is a single adapter of that type, then among the registered adapters, built with no
+  the adapter you already configured that is of that registered type, then the registered adapter built with no
   options. Surrounding whitespace is ignored.
+- **Naming a type uses the adapter you configured of it.** With
+  `config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" } }`,
+  `SQUISHLING_ADAPTER=openai_compatible` uses `local` (its `base_url` and all), not a bare adapter pointed at OpenAI's
+  host. It looks through `config.adapters`, the entries of the `config.adapter` list, and `config.adapter` itself, and
+  takes an adapter of exactly that class, or, when there is none, an instance of a subclass of it. A single
+  `config.adapter` of exactly that class wins over the others, since it is the default the name is about. Only when
+  nothing configured is of that type is the registered adapter built with no options.
+- **More than one configured adapter of that type is a `ConfigurationError`** naming where they are configured (such as
+  `config.adapters[:local]` and `config.adapters[:other]`; never their options or credentials). Set the variable to the
+  `config.adapters` name (or the candidate's registered name) of the one to use; one that has no name (an instance in the
+  candidate list) must first be given one in `config.adapters`. The same instance configured in two places counts once.
 - **An unknown name** is a `ConfigurationError` listing the registered and configured names. It never repeats the
   value, so one set by mistake (a key pasted into the wrong variable) is never echoed.
 - **An escalation step with `adapter:` still wins for that step**: the variable replaces only the default adapter (a
@@ -107,7 +118,7 @@ SQUISHLING_ADAPTER=ruby_llm bin/rails test    # opt out of the dev-only adapter
   test run is never redirected by the variable.
 
 `Squishling.verify` checks both at no cost: it reports a candidate list with no usable entry, and a `SQUISHLING_ADAPTER` that
-names nothing, once for the run. It builds adapters and calls `available?`, and makes no request.
+names nothing or is ambiguous, once for the run. It builds adapters and calls `available?`, and makes no request.
 
 ## Mixing adapters in one escalation
 

@@ -361,8 +361,194 @@ RSpec.describe Squishling::Adapter::Candidates do
       expect(config.resolved_adapter).to equal(mine)
     end
 
+    describe "naming a registered type that is configured under another name or class" do
+      let(:local) { Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:11434/v1") }
+      let(:other_local) { Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:8080/v1") }
+      let(:subclass) { Class.new(Squishling::Adapters::OpenAICompatible) }
+
+      before { ENV["SQUISHLING_ADAPTER"] = "openai_compatible" }
+
+      it "uses the config.adapters entry of that class, whatever its name, with its options" do
+        config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" } }
+
+        expect(config.resolved_adapter).to equal(config.adapters[:local])
+        expect(config.adapter_for(nil)).to equal(config.adapters[:local])
+      end
+
+      it "uses a config.adapter instance of a subclass of that class, with its options" do
+        mine = subclass.new(base_url: "http://localhost:11434/v1")
+        config.adapter = mine
+
+        expect(config.resolved_adapter).to equal(mine)
+      end
+
+      it "uses a candidate entry of that class registered under another name" do
+        Squishling.register_adapter(:local_llm, Squishling::Adapters::OpenAICompatible)
+        config.adapter = [{ type: :local_llm, base_url: "http://localhost:11434/v1" }, :ruby_llm]
+
+        expect(config.resolved_adapter).to equal(config.adapter.named(:local_llm))
+        expect(config.resolved_adapter.inspect).to include("localhost:11434")
+      end
+
+      it "prefers an exact class over a subclass when both are configured" do
+        config.adapters = { exact: local, sub: subclass.new(base_url: "http://localhost:9/v1") }
+
+        expect(config.resolved_adapter).to equal(local)
+      end
+
+      it "counts one adapter configured twice only once" do
+        config.adapters = { local: local }
+        config.adapter = local
+
+        expect(config.resolved_adapter).to equal(local)
+      end
+
+      it "is a ConfigurationError naming the configured names when more than one is of that class" do
+        config.adapters = { local: local, other: other_local }
+        config.adapter = :ruby_llm
+
+        expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError) do |error|
+          expect(error.message).to include("SQUISHLING_ADAPTER", ":openai_compatible", ":local", ":other")
+          expect(error.message).not_to match(/localhost|11434|8080|api_key/)
+          expect { config.adapter_for(nil) }.to raise_error(Squishling::ConfigurationError, /:local/)
+        end
+      end
+
+      it "lets a single config.adapter of exactly that class win over config.adapters entries of it" do
+        config.adapters = { local: local }
+        config.adapter = other_local
+
+        expect(config.resolved_adapter).to equal(other_local)
+      end
+
+      it "is ambiguous across config.adapters and a candidate entry, naming both" do
+        config.adapters = { local: local }
+        config.adapter = [other_local, :ruby_llm]
+
+        expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError,
+          /config\.adapters\[:local\].*config\.adapter's entry 0/)
+      end
+
+      it "prefers an exact candidate over a subclass in config.adapters" do
+        config.adapters = { sub: subclass.new(base_url: "http://localhost:9/v1") }
+        config.adapter = [local, :ruby_llm]
+
+        expect(config.resolved_adapter).to equal(local)
+      end
+
+      it "is ambiguous among subclass instances when none is of exactly that class" do
+        config.adapters = { one: subclass.new(base_url: "http://localhost:1/v1"),
+                            two: subclass.new(base_url: "http://localhost:2/v1") }
+
+        expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError, /:one.*:two/)
+      end
+
+      it "takes a late-registered candidate of a subclass of that class" do
+        config.adapter = [{ type: :late_sub, base_url: "http://localhost:11434/v1" }, :ruby_llm]
+        Squishling.register_adapter(:late_sub, subclass)
+
+        expect(config.resolved_adapter).to equal(config.adapter.named(:late_sub))
+      end
+
+      it "ignores a candidate of that class whose gem is missing" do
+        config.adapter = [{ type: :gemless }, local]
+        Squishling.register_adapter(:gemless, Class.new(Squishling::Adapters::OpenAICompatible) do
+          def initialize(**) = raise(Squishling::Adapter::MissingGemError, "needs a gem")
+        end)
+
+        expect(config.resolved_adapter).to equal(local)
+      end
+
+      it "is satisfied by naming one of them, which then wins" do
+        config.adapters = { local: local, other: other_local }
+        ENV["SQUISHLING_ADAPTER"] = "other"
+
+        expect(config.resolved_adapter).to equal(other_local)
+      end
+
+      it "reports the ambiguity from Squishling.verify, once, naming where, without a request" do
+        calls = []
+        probe = named_adapter { define_method(:complete) { |_request| calls << :complete } }
+        Squishling.register_adapter(:probe, probe)
+        ENV["SQUISHLING_ADAPTER"] = "probe"
+        config.adapters = { one: probe.new, two: probe.new }
+
+        Squishling::ClassRegistry.reset!
+        messages = Squishling.verify.problems.map(&:message)
+
+        expect(messages).to contain_exactly(a_string_matching(/SQUISHLING_ADAPTER.*:one.*:two/))
+        expect(calls).to be_empty
+      end
+
+      it "tells two candidate instances of that class apart by position" do
+        config.adapter = [local, other_local]
+
+        expect { config.resolved_adapter }.to raise_error(Squishling::ConfigurationError,
+          /config\.adapter's entry 0 \(an instance of .*config\.adapter's entry 1 \(an instance of/)
+      end
+
+      it "ignores a candidate that was skipped, and one that is of another class" do
+        config.adapter = [{ type: :apple_fm }, available.new, local]
+
+        expect(config.resolved_adapter).to equal(local)
+      end
+
+      it "picks up a candidate registered after the list was assigned" do
+        config.adapter = [{ type: :late_local, base_url: "http://localhost:11434/v1" }, :ruby_llm]
+        Squishling.register_adapter(:late_local, Squishling::Adapters::OpenAICompatible)
+
+        expect(config.resolved_adapter.inspect).to include("localhost:11434")
+        expect(config.resolved_adapter).to equal(config.adapter.named(:late_local))
+      end
+
+      it "doesn't build a late candidate of another class, so its bad options aren't raised" do
+        config.adapter = [{ type: :late_bad }, :ruby_llm]
+        Squishling.register_adapter(:late_bad, Class.new(available) do
+          def initialize(**) = raise(Squishling::ConfigurationError, "bad options")
+        end)
+
+        expect(config.resolved_adapter.inspect).to include("api.openai.com")
+      end
+
+      it "doesn't count the auto-detected adapter as configured, whatever has been resolved before" do
+        config.adapters = { only: :ruby_llm }
+        ENV["SQUISHLING_ADAPTER"] = "ruby_llm"
+        before_detection = config.resolved_adapter
+        ENV.delete("SQUISHLING_ADAPTER")
+        config.resolved_adapter # detects RubyLLM
+        ENV["SQUISHLING_ADAPTER"] = "ruby_llm"
+
+        expect(before_detection).to equal(config.adapters[:only])
+        expect(config.resolved_adapter).to equal(config.adapters[:only])
+      end
+
+      it "still builds the registered adapter bare when nothing configured is of that class" do
+        config.adapters = { mine: available.new }
+        config.adapter = :ruby_llm
+
+        built = config.resolved_adapter
+        expect(built).to be_an_instance_of(Squishling::Adapters::OpenAICompatible)
+        expect(built.inspect).to include("api.openai.com")
+        expect(config.resolved_adapter).to equal(built)
+      end
+
+      it "doesn't win over the adapter an escalation step names" do
+        config.adapters = { local: local, other: other_local }
+
+        expect(config.adapter_for(:other)).to equal(other_local)
+      end
+
+      it "doesn't win over Squishling::Testing's adapter_override, ambiguous or not" do
+        config.adapters = { local: local, other: other_local }
+        fake = FakeAdapter.new
+        config.adapter_override = fake
+
+        expect(config.adapter_for(nil)).to equal(fake)
+      end
+    end
+
     it "doesn't win over the adapter an escalation step names" do
-      named = available.new
+      named = unavailable.new
       config.adapters = { local: named }
       config.adapter = :ruby_llm
       Squishling.register_adapter(:other, available)

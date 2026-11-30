@@ -52,8 +52,9 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   Proc rule takes the value, has no required keyword that isn't an input, and (as a lambda) accepts every input.
 - **The adapter** (once): that `config.adapter`, or RubyLLM's, can be built; for a [list of candidates](adapters.md#choosing-from-candidates-and-squishling_adapter),
   that at least one is registered, has its gem, and is `available?`; and, when set, that
-  `SQUISHLING_ADAPTER` names a registered or configured adapter (checked once even when `config.adapters` names others,
-  since it replaces the default adapter for every step). Only adapters are built and `available?` asked; no request is made. When `config.adapters` names others, that
+  `SQUISHLING_ADAPTER` names a registered or configured adapter and isn't ambiguous (more than one configured adapter of
+  that type; checked once even when `config.adapters` names others, since it replaces the default adapter for every
+  step). Only adapters are built and `available?` asked; no request is made. When `config.adapters` names others, that
   check moves to each method: every `adapter:` a step or judge names must be configured, and the default adapter is
   only checked for the steps that use it.
 
