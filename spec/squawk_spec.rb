@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "squishling/testing"
+
 RSpec.describe "Squishling squawk" do
   let(:calls) { [] }
   let(:recorder) { ->(**payload) { calls << payload } }
@@ -22,6 +24,56 @@ RSpec.describe "Squishling squawk" do
       stub_llm({ "label" => "ok" })
 
       expect(klass.call(text: "x").label).to eq("ok")
+    end
+  end
+
+  describe "when a sample fails in its last round" do
+    include Squishling::Testing::RSpec
+
+    before { klass.squishling(harness: :squishsum, model: "test-model", squawk: recorder) }
+
+    it "reports an accepted sibling before raising a terminal rejection" do
+      klass.squishling(squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+        expect(calls.map { |call| call[:error] }).to eq([error, nil])
+      end
+    end
+
+    it "reports both rejections to squawk and the outer-loop agent, then raises the first" do
+      rejections = []
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &request| request.call }
+      agent.define_singleton_method(:invalid_output) { |rejection| rejections << rejection }
+      Squishling.config.outer_loop_agent = agent
+      klass.squishling(squawk_on: :rejections)
+      fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: 2).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
+        expect(calls.first[:error]).to be(error)
+        expect(rejections.map(&:sample)).to eq(%w[a b])
+      end
+    end
+
+    it "reports an accepted sibling before raising a terminal LLM error" do
+      klass.squishling(squawk_on: :all)
+      error = Squishling::LLMError.new("request timed out")
+      fake_squishling do |llm|
+        llm.sample("a").reply(error).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::LLMError) { |raised| expect(raised).to be(error) }
+      expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
     end
   end
 

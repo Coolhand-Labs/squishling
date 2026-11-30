@@ -8,6 +8,16 @@ module Squishling
     module Rejections
       private
 
+      def record_sample_failure(sample, error, attempt)
+        stage = sample.stage
+        squawk(@prompt, stage, attempt, nil, error, sample:, reask: sample.reask)
+        return error if attempt == stage.size
+
+        sample.chat = nil
+        log_failure("sample #{sample.name}", attempt, stage, error.message)
+        nil
+      end
+
       # The number of the attempt after attempt in path, or nil when none is left.
       def next_attempt(path, attempt, repeated)
         return (attempt + 1 if attempt < path.size) unless repeated

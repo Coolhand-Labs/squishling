@@ -147,7 +147,7 @@ requests and raises `Squishling::BudgetExhaustedError`. It is an `InvalidOutputE
   so far (`{ input_tokens:, output_tokens: }`).
 - `errors` starts with the budget line, followed by the validation errors of the last rejected output, which is in
   `raw` (`nil` when no output was rejected, e.g. the samples were valid but there was no budget left for the judge);
-  `attempts` and `models` are the requests made.
+  `attempts` and `models` describe the attempts already made. For a budget stop before a sample round, `attempts` counts completed rounds. Each round contributes its distinct models to `models` in sample order, so a retried model appears again.
 - Like any other error message, it carries no model output.
 
 Things to know:
