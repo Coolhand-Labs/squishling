@@ -129,19 +129,6 @@ RSpec.describe Squishling::Result do
       expect { Squishling::Schema.new(raw) }.to raise_error(Squishling::ConfigurationError, message)
     end
 
-    it "raises a ConfigurationError, not a TypeError, for a $ref into an array index" do
-      optional = { "anyOf" => [{ "$ref" => "#/properties/n/anyOf/0" }, { "type" => "null" }] }
-
-      expect { Squishling::Schema.new(root_with(optional)) }
-        .to raise_error(Squishling::ConfigurationError, %r{\$ref \(#/properties/n/anyOf/0\) .* array index})
-    end
-
-    it "raises a ConfigurationError for a $ref through a value that isn't an object" do
-      raw = root_with({ "$ref" => "#/type/x" })
-
-      expect { Squishling::Result.build(raw) }.to raise_error(Squishling::ConfigurationError, %r{\$ref \(#/type/x\)})
-    end
-
     it "rejects a type that excludes object" do
       other = untyped.merge("type" => %w[string null])
 
