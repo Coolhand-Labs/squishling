@@ -23,6 +23,13 @@ module Squishling
     SCHEMA_MAPS = %w[properties patternProperties $defs definitions].freeze
     # Keywords whose value is literal data, copied untouched.
     DATA_KEYWORDS = %w[enum const default examples].freeze
+    # Keywords whose schemas json_schemer applies to the very value their own schema is applied to. Not those it always
+    # applies on a condition (`then`, `else`, `dependentSchemas`), nor $dynamicRef and $recursiveRef, whose target
+    # depends on how the schema was reached. See also #in_place.
+    IN_PLACE_KEYWORDS = %w[$ref allOf anyOf oneOf not if].freeze
+    UNION_KEYWORDS = %w[anyOf oneOf].freeze
+    # Keywords that only hold schemas for a $ref to point at.
+    DEFINITIONS_KEYWORDS = %w[$defs definitions].freeze
 
     class << self
       def for(raw)
@@ -126,6 +133,7 @@ module Squishling
     def validator_for(json_schema)
       validator = JSONSchemer.schema(json_schema)
       resolve_refs!(validator, {}.compare_by_identity)
+      refuse_endless!(validator)
       validator
     rescue *REF_ERRORS => e
       raise ConfigurationError, "output_schema has a $ref that can't be resolved (#{e.message}); " \
@@ -138,9 +146,52 @@ module Squishling
       return if seen.key?(schema)
 
       seen[schema] = true
-      schema.parsed.each_value do |keyword|
-        resolve_refs!(keyword.ref_schema, seen) if keyword.respond_to?(:ref_schema)
-        subschemas(keyword.parsed).each { |subschema| resolve_refs!(subschema, seen) }
+      targets(schema.parsed).each { |target| resolve_refs!(target, seen) }
+    end
+
+    # Refuses a schema that leads back to itself while still checking the same value (a $ref to itself, or through
+    # nothing but unions): json_schemer would recurse until the stack overflows, after the request was paid for. A
+    # property or an item is another value, so recursion there is fine. A definition that nothing refers to is never
+    # applied, so it isn't checked.
+    def refuse_endless!(validator)
+      checked = {}.compare_by_identity
+      pending = [validator]
+      follow_in_place(pending.pop, checked, {}.compare_by_identity, pending) until pending.empty?
+    end
+
+    # chain holds the schemas being applied to one value. Those of its properties and items wait in pending, rather
+    # than being followed from here, so the depth of the recursion is that of one chain.
+    def follow_in_place(schema, checked, chain, pending)
+      endless!(schema) if chain.key?(schema)
+      return if checked.key?(schema)
+
+      chain[schema] = true
+      in_place = in_place(schema.parsed)
+      targets(in_place).each { |target| follow_in_place(target, checked, chain, pending) }
+      chain.delete(schema)
+      checked[schema] = true
+      pending.concat(targets(schema.parsed.except(*DEFINITIONS_KEYWORDS, *in_place.keys)))
+    end
+
+    # The keywords that apply their schemas to the same value whatever it is. In an OpenAPI dialect, a discriminator
+    # picks the union's branch by the value (elsewhere json_schemer doesn't know the keyword, and it changes nothing).
+    def in_place(keywords)
+      discriminator = keywords["discriminator"]
+      unconditional = discriminator.nil? || discriminator.is_a?(JSONSchemer::Schema::UNKNOWN_KEYWORD_CLASS)
+      keywords.slice(*(unconditional ? IN_PLACE_KEYWORDS : IN_PLACE_KEYWORDS - UNION_KEYWORDS))
+    end
+
+    def endless!(schema)
+      raise ConfigurationError,
+        "output_schema leads back to itself at ##{schema.schema_pointer} without reaching a property or an item, so " \
+        "checking an output against it would never end"
+    end
+
+    # The Schema objects that parsed keywords lead to: the targets of their references, and those directly under them.
+    def targets(keywords)
+      keywords.each_value.flat_map do |keyword|
+        referenced = keyword.respond_to?(:ref_schema) ? [keyword.ref_schema] : []
+        referenced + subschemas(keyword.parsed)
       end
     end
 

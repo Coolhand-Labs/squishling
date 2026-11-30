@@ -58,35 +58,48 @@ module Squishling
       end
     end
 
-    # Builds one Data class per object schema, using the validator's resolved references and schema identities.
+    # Builds (memoized, so recursive schemas work) one Data class per object schema and one converter per array schema,
+    # from the validator's parsed schema, where every $ref is already resolved and none only leads back to itself (see
+    # Schema#refuse_endless!).
     class Builder
       IDENTITY = ->(value, _squished) { value.is_a?(Hash) ? value.transform_keys(&:to_sym) : value }
-      TYPING_KEYWORDS = %w[properties items anyOf oneOf].freeze
 
       def initialize
         @classes = {}.compare_by_identity
         @array_converters = {}.compare_by_identity
+        @canonical = {}.compare_by_identity
+        @by_place = {}
       end
 
-      # Returns a Data class, or nil when the schema isn't an object with properties.
+      # Returns a Data class, or nil when the schema isn't an object with properties: that of the first object a chain
+      # of $refs leads to.
       def class_for(schema)
-        schema = resolve(schema)
-        return unless schema
+        target = resolve(schema)
+        object_class(target) || (class_for(target) unless target.equal?(schema))
+      end
 
-        properties = schema.parsed["properties"]&.parsed
-        return nil unless properties.is_a?(Hash)
+      private
 
+      def object_class(schema)
+        properties = schema.parsed["properties"]
+        return nil unless properties&.value.is_a?(Hash)
+
+        schema = canonical(schema)
         return @classes[schema] if @classes.key?(schema)
 
         require_object_type!(schema.value)
         klass = @classes[schema] = define_class(schema.value)
         # Memoized first so recursive schemas stop; typing the fields builds nested classes now, so a bad
         # property name in any object the result types (nested, array items, resolved $refs) raises at schema build.
-        klass.instance_variable_set(:@squishling_fields, fields_for(properties))
+        klass.instance_variable_set(:@squishling_fields, fields_for(properties.parsed))
         klass
       end
 
-      private
+      # json_schemer parses a schema again for each way a pointer reaches it through a keyword it doesn't know (such as
+      # `components`). Those copies are told by where they are, and by value in case two resources declare the same $id.
+      def canonical(schema)
+        @canonical[schema] ||= (@by_place[[schema.absolute_keyword_location, schema.value]] ||= schema)
+      end
 
       # `properties` alone constrains objects only, so a schema without `type: "object"` accepts a String or Array
       # that would then sit in the typed result where a nested result is expected. A raw Hash schema must say so.
@@ -121,71 +134,71 @@ module Squishling
           "Rename the field(s) (e.g. `class` to `ticket_class`)"
       end
 
-      def converter_for(property)
-        property = non_null_schema(property)
-        return IDENTITY unless property
+      def converter_for(property) = typed_converter(property, {}.compare_by_identity) || IDENTITY
 
-        if (klass = class_for(property))
+      # The converter of the first schema along a property's chain of $refs that types anything, or nil. `properties`
+      # next to a $ref count only when a longer chain leads to them: where the property has, or directly references,
+      # such a schema, what that $ref leads to is tried instead.
+      #
+      # chain holds the ones visited, none of which types anything if the walk gets back to it: two unions can share a
+      # branch, and one can lead back to itself when a discriminator picks its branch.
+      def typed_converter(property, chain)
+        return if chain.key?(property)
+
+        chain[property] = true
+        schema = resolve(property)
+        own = own_converter(schema, chain)
+        own || schema.equal?(property) ? own : typed_converter(schema, chain)
+      end
+
+      def own_converter(schema, chain)
+        # `optional` (anyOf [schema, null]) is typed as its schema; nil passes through every converter.
+        if (branch = nullable_branch(schema))
+          typed_converter(branch, chain)
+        elsif (klass = object_class(resolve(schema)))
           ->(value, squished) { value.is_a?(Hash) ? klass.from_h(value, squished:) : value }
-        elsif property.value["items"]
-          array_converter(property)
-        else
-          IDENTITY
+        elsif schema.parsed["items"]&.value
+          array_converter(schema)
         end
       end
 
-      # Register the converter before building its item converter so a recursive array can refer back to it.
-      # Only the items recurse at runtime, after the schema and all of its converters have been built.
+      # Memoized before its items are typed, so an array whose items lead back to it stops too.
       def array_converter(schema)
+        schema = canonical(schema)
         return @array_converters[schema] if @array_converters.key?(schema)
 
-        item = nil
-        @array_converters[schema] = lambda do |value, squished|
-          value.is_a?(Array) ? value.map { |v| item.call(v, squished) } : value
-        end
-        item = converter_for(schema.parsed["items"]&.parsed_schema)
-        @array_converters.fetch(schema)
-      end
-
-      # `optional` (anyOf [schema, null]) is typed as its schema. A cycle of wrappers has no concrete type.
-      def non_null_schema(schema)
-        seen = {}.compare_by_identity
-        while (schema = resolve(schema))&.value.is_a?(Hash)
-          return if seen.key?(schema)
-
-          branch = nullable_branch(schema)
-          return schema unless branch
-
-          seen[schema] = true
-          schema = branch
-        end
-        nil
+        item = IDENTITY
+        converter = ->(value, squished) { value.is_a?(Array) ? value.map { |v| item.call(v, squished) } : value }
+        @array_converters[schema] = converter
+        items = schema.parsed["items"].parsed
+        # An older draft's tuple is an Array of schemas, left untyped.
+        item = converter_for(items) if items.is_a?(JSONSchemer::Schema)
+        converter
       end
 
       # The single non-null branch of an anyOf/oneOf. Unions with several non-null branches are
       # ambiguous, so their values are left untyped.
-      def nullable_branch(property)
-        union = property.parsed["anyOf"] || property.parsed["oneOf"]
+      def nullable_branch(schema)
+        union = schema.parsed["anyOf"] || schema.parsed["oneOf"]
         return unless union
 
-        branches = union.parsed.reject do |branch|
-          target = resolve(branch)&.value
-          target.is_a?(Hash) && target["type"] == "null"
-        end
+        branches = union.parsed.reject { |branch| null?(branch) }
         branches.first if branches.size == 1
       end
 
-      def resolve(schema)
-        seen = {}.compare_by_identity
-        while (ref = schema&.parsed&.[]("$ref")) && ref.value.start_with?("#/")
-          return if seen.key?(schema)
+      # Whether a schema, or the one its $refs lead to when it has no type of its own, is `type: "null"`.
+      def null?(schema)
+        target = resolve(schema)
+        type = target.parsed["type"]
+        return type.value == "null" if type
 
-          seen[schema] = true
-          schema = ref.ref_schema
-          # Keep a referenced schema's own typing rules. Walk on when it is only an alias.
-          break if TYPING_KEYWORDS.any? { |keyword| schema.parsed.key?(keyword) }
-        end
-        schema
+        !target.equal?(schema) && null?(target)
+      end
+
+      # The schema a local $ref points at (one hop), or the schema itself.
+      def resolve(schema)
+        ref = schema.parsed["$ref"]
+        ref&.value&.start_with?("#/") ? ref.ref_schema : schema
       end
     end
   end
