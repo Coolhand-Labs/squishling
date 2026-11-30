@@ -78,6 +78,49 @@ RSpec.describe "Squishling squawk" do
       expect(calls.map { |call| call[:metadata][:sample] }).to eq(%w[a b])
     end
 
+    it "reports the sibling of a sample that repeats its rejected reply, then raises that rejection" do
+      klass.squishling(model: nil, escalation: [{ model: "slow", attempts: 3 }], squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply({ label: 1 }, { label: 1 })
+        llm.sample("b").reply({ label: 2 }, { label: "ok" })
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :attempt, :repeated) })
+          .to eq([["a", 1, false], ["b", 1, false], ["a", 2, true], ["b", 2, false]])
+        expect(calls[2][:error]).to be(error)
+      end
+    end
+
+    it "raises a setup error before recording any sample of the round" do
+      klass.squishling(squawk_on: :all)
+      fake_squishling do |llm|
+        llm.sample("a").reply(Squishling::ConfigurationError.new("bad key")).once
+        llm.sample("b").reply(label: "ok").once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::ConfigurationError)
+      expect(calls).to be_empty
+    end
+
+    it "raises a later sample's terminal error when an earlier sample could still retry" do
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
+      Squishling.register_harness(:two_stages) { def call(run) = run.samples(run.stages.first(2)).first }
+      klass.squishling(escalation: [{ model: "slow", attempts: 3 }, "fast"], harness: :two_stages, squawk_on: :all)
+      adapter = fake_squishling do |llm|
+        llm.sample("a").reply(label: 1).once
+        llm.sample("b").reply(label: 2).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) do |error|
+        expect(calls.map { |call| call[:metadata].values_at(:sample, :final) }).to eq([["a", false], ["b", true]])
+        expect(calls.last[:error]).to be(error)
+      end
+      expect(adapter.requests.size).to eq(2)
+      expect(log.string).not_to include("retrying")
+    end
+
     it "doesn't log a retry of the sibling that the failed round will never make" do
       log = StringIO.new
       Squishling.config.logger = Logger.new(log)

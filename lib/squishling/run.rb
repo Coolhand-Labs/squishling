@@ -98,7 +98,9 @@ module Squishling
 
     # One sample per stage (the attempts of one model), each asked on its own chat, each retried per its stage's
     # attempts like #escalate, with the requests of every round sent concurrently. Returns the outputs in order.
-    # Samples are named "a", "b", ... in squawk reports.
+    # Samples are named "a", "b", ... in squawk reports. When a sample fails for good, the rest of its round is still
+    # recorded (squawk, outer-loop agent) before the first terminal error is raised, and a result counts as produced
+    # only once this returns.
     def samples(stages)
       owner!
       raise ConfigurationError, "#{label}: samples takes an Array of stages" unless stages.is_a?(Array)
@@ -265,9 +267,9 @@ module Squishling
     # Records the outcome, returning a terminal error so the round can finish reporting its other samples.
     def record(sample, (response, error), attempt)
       stage = sample.stage
-      last = attempt == stage.size
       return record_sample_failure(sample, error, attempt) if error
 
+      last = attempt == stage.size
       result, errors = @output_check.call(response.content, @prompt)
       if errors.empty?
         squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
