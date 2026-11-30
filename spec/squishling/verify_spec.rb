@@ -359,4 +359,19 @@ RSpec.describe Squishling, ".verify" do
       }
     end
   end
+
+  describe "which checks a squish_rescue repeats" do
+    let(:check) { Squishling::Verifier::MethodCheck }
+
+    it "keeps what a rescue can override apart from what the method owns, each naming a check that exists" do
+      expect(check::OVERRIDABLE & check::OWNED).to be_empty
+      expect(check::CHECKS.uniq).to eq(check::CHECKS)
+      expect(check::CHECKS).to all(satisfy { |name| check.private_method_defined?(name) })
+    end
+
+    it "re-runs only the checks a rescue can override" do
+      expect(check::OVERRIDABLE).to contain_exactly(:declarations, :adapters, :harness, :step_callables)
+      expect(check::OWNED).to contain_exactly(:schema, :method_callables, :apprentice, :call_id)
+    end
+  end
 end

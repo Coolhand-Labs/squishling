@@ -7,9 +7,14 @@ module Squishling
   class Verifier
     # Checks one squished method's Definition. Each check returns messages, or raises what the call would.
     class MethodCheck
-      CHECKS = %i[schema declarations adapters harness callables apprentice call_id].freeze
-      # The schema, callables, apprentice and call_id belong to the method; a squish_rescue cannot change them.
-      RESCUE_CHECKS = %i[declarations adapters harness].freeze
+      # What a squish_rescue can override (escalation steps and their include_when: procs, params, adapters, harness):
+      # checked on the method, and again on each rescue's derived definition.
+      OVERRIDABLE = %i[declarations adapters harness step_callables].freeze
+      # What the method owns and Definition#for_call carries over unchanged (the schema, squish_when, apprentice, and
+      # call_id): checked once. A new check goes in whichever list matches who owns what it checks, and a check meant
+      # for rescues too must be in OVERRIDABLE, since a rescue only re-runs that list.
+      OWNED = %i[schema method_callables apprentice call_id].freeze
+      CHECKS = (OVERRIDABLE + OWNED).freeze
 
       def initialize(definition, checks: CHECKS, label: definition.label)
         @definition = definition
@@ -112,14 +117,27 @@ module Squishling
         false # no usable adapter: reported once, as the adapter's own problem
       end
 
-      # Callables the method's inputs are passed to as keywords: include_when: of each step, and squish_when.
-      def callables
-        names, open = @definition.input_names
-        gates = @definition.declared_path.first.filter_map do |step|
-          [step[:include_when], "escalation step #{step[:model].inspect} include_when:"] if step[:include_when]
-        end
+      # The method's own callables that get its inputs as keywords: squish_when and the apprentice's when:.
+      def method_callables
+        gates = []
         gates << [@definition.predicate, "squish_when"] if @definition.predicate
         gates << [shadowed_apprentice[:when], "apprentice_mode when:"] if shadowed_apprentice&.dig(:when)
+        callable_messages(gates)
+      end
+
+      # The include_when: of each escalation step, which a squish_rescue may replace along with the escalation.
+      def step_callables
+        callable_messages(step_gates)
+      end
+
+      def step_gates
+        @definition.declared_path.first.filter_map do |step|
+          [step[:include_when], "escalation step #{step[:model].inspect} include_when:"] if step[:include_when]
+        end
+      end
+
+      def callable_messages(gates)
+        names, open = @definition.input_names
         gates.flat_map { |callable, what| KeywordCheck.messages(callable, names, open).map { "#{what} #{_1}" } }
       end
 
@@ -300,7 +318,7 @@ module Squishling
       klass.squishling_rescues.flat_map do |declared|
         label = "#{definition.label} squish_rescue"
         derived = definition.for_call(**declared.overrides)
-        MethodCheck.new(derived, checks: MethodCheck::RESCUE_CHECKS, label:).problems
+        MethodCheck.new(derived, checks: MethodCheck::OVERRIDABLE, label:).problems
       rescue ConfigurationError, ArgumentError => e
         [Verification::Problem.new(label:, message: e.message)]
       end
