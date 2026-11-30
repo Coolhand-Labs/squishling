@@ -35,7 +35,7 @@ module Squishling
       def from_path(path, media_type: nil, detail: nil)
         data = Attachment.read_file(path, nil)
         Attachment.check_size(data.bytesize, nil)
-        new(data:, media_type: media_type || sniff(data) || EXTENSIONS[File.extname(path.to_s).downcase], detail:)
+        new(data:, media_type: media_type || sniff(data) || extension_type(path), detail:)
       end
 
       # An image the provider fetches itself (http or https). Nothing is downloaded here. The media type is the one
