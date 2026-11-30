@@ -134,10 +134,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `error:` and a log warning, never to the caller. This is the one deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
-  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`:
-  purpose procs, payload) and a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. The job pushes its own `:llm`
-  Router frame (`Router.within`) on whatever thread runs it. Unlike sample workers, `Apprentice::ThreadRunner` threads
-  enter the Rails executor, since the caller isn't waiting on them and holds no share for them. An outer-loop agent that
+  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
+  a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. On a non-inline runner
+  the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
+  the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
+  caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
+  it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
+  waiting on them and holds no share for them. An outer-loop agent that
   responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data, the verdict, and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one.
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
@@ -162,7 +165,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `squish ... sanitize:`, `config.sanitizer`) runs a full pass in order config, class chain, method, offered every node
   as `value:`/`path:`/`reject:`; its return value always replaces the node, none can be switched off, and `squish!` can't
   bypass them. Then serialize: files become `{attached_image: N}` / `{attached_document: N}` placeholders (numbered per
-  kind, deduped by content), and a file no adapter sends, or over `max_files`/`max_file_bytes`, is refused. Every
+  kind, deduped by content), and a file no adapter sends, or over `max_files`/`max_file_bytes`/`max_total_file_bytes` (the bytes of all the call's files together), is refused. Every
   refusal is one `InputRejectedError` listing each problem by path (only an identifier-shaped Symbol Hash
   key, a name the developer chose, is quoted; every String key is masked as `[key]`, and sanitizers are never offered
   keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed
@@ -170,8 +173,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (a sanitizer's own `reject.call` text is the developer's). A sanitizer's exceptions propagate, so nothing is sent.
   The Ruby path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
-  and `max_files` as files are found, so an oversized or numerous input is refused without reading all of it (the file
-  or collection that crosses a limit is read, at most one byte past `max_file_bytes` for a stream). Which media types an adapter
+  and `max_files` and `max_total_file_bytes` as files are found, so an oversized or numerous input is refused without
+  reading all of it (the file or collection that crosses a limit is read, at most one byte past the limit for a
+  stream). Which media types an adapter
   takes (per step and model) is `Adapter::Base#media_types`; the client refuses the rest before any request.
 - **File bytes leave only to the provider.** A `Squishling::Image` or `Document` argument goes to the provider (and a
   chat judge's) as a content part, with a placeholder in the JSON input; `inspect`/`to_s`/`as_json`/`to_json`/YAML
@@ -301,7 +305,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `report:`) of `squishling` and
 `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
 `apprentice_runner`, `apprentice_enabled`, `coolhand_rejection_feedback`,
-`default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
+`default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
 `Squishling::OuterLoopAgents::Coolhand`, or your own), `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`

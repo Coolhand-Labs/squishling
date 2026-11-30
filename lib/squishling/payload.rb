@@ -55,13 +55,21 @@ module Squishling
     def serialize(node, label, files)
       problems = []
       body = serialized(node, files, problems, nil)
-      max = Squishling.config.max_files
-      if max && files.size > max
-        problems << InputRejectedError::Rejection.new(nil, "#{files.size} files is over max_files (#{max})")
-      end
+      problems.concat(count_problems(files))
       raise InputRejectedError.new(problems, label:) if problems.any?
 
       body
+    end
+
+    # The files the call sends (each once) against max_files and max_total_file_bytes.
+    def count_problems(files)
+      messages = []
+      max = Squishling.config.max_files
+      messages << "#{files.size} files is over max_files (#{max})" if max && files.size > max
+      total = Squishling.config.max_total_file_bytes
+      bytes = files.sum { |file| file.bytesize.to_i }
+      messages << Attachment.total_message("the call's files total #{bytes} bytes, which is") if total && bytes > total
+      messages.map { |message| InputRejectedError::Rejection.new(nil, message) }
     end
 
     def serialized(node, files, problems, path)

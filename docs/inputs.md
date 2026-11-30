@@ -71,12 +71,19 @@ call's final files are counted once more. Filter your own Array first to send on
 
 ### Limits
 
-`config.max_files` (20) and `config.max_file_bytes` (20 MB, per file) bound a call, explicit `Squishling::Image`s and
-`Squishling::Document`s included; set either to `nil` to lift it. A file's size is checked before it is read when it is
-known (a blob's `byte_size`, a `File`'s size), and a stream of unknown size is read no further than one byte past the
-limit, so an oversized file is refused without being loaded whole. A file always goes inline with the request: the
-RubyLLM adapter turns off RubyLLM's automatic upload of large files to a provider's Files API. Text isn't capped by
-these: bound it in a sanitizer, or with a [token budget](failures.md#capping-a-calls-cost-token-budgets).
+`config.max_files` (20), `config.max_file_bytes` (20 MB, per file), and `config.max_total_file_bytes` (100 MB, all of a
+call's files together) bound a call, explicit `Squishling::Image`s and `Squishling::Document`s included; set any to
+`nil` to lift it. A file's size is checked before it is read when it is known (a blob's `byte_size`, a `File`'s size),
+and a stream of unknown size is read no further than one byte past the limit, so an oversized file is refused without
+being loaded whole. A file always goes inline with the request: the RubyLLM adapter turns off RubyLLM's automatic upload
+of large files to a provider's Files API. For `max_total_file_bytes`, a file that wouldn't fit in what the files already
+read leave is refused the same way, unread, and the total is checked once more over the files the call sends (an
+explicit `Image` or `Document` passed twice counts once, as it is sent once; a file read from a blob, path, or stream
+counts each time it is read). Each file is held in memory several times over (its bytes, its base64 data URI, the JSON
+body), and concurrent [samples](harnesses.md) multiply that, so lower the total if your calls run in small processes;
+the default is in line with what providers' request limits allow. `Squishling::Image.from_path` holds a file to
+`max_file_bytes` as well, raising `InputRejectedError` before reading it. Text isn't capped by these: bound it in a
+sanitizer, or with a [token budget](failures.md#capping-a-calls-cost-token-budgets).
 
 ## Sanitizing inputs
 

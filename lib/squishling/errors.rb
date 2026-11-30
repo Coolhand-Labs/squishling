@@ -37,8 +37,9 @@ module Squishling
   end
 
   # An input the call would send was refused before any request was made: the sanitizer (squish_sanitize) rejected it
-  # (reject.call), a file is over max_files or max_file_bytes, empty or unreadable, or its type isn't one an adapter
-  # can send (a fax's TIFF nobody converted). Never retried or escalated, and not passed to squish_fallback: the
+  # (reject.call), the files are over max_files, max_file_bytes, or max_total_file_bytes, a file is empty or
+  # unreadable, or its type isn't one an adapter can send (a fax's TIFF nobody converted). Never retried or
+  # escalated, and not passed to squish_fallback: the
   # input is what's wrong, so the caller decides what to do about it. rejections holds every problem found, each with
   # the path of the input in the call ("arguments.pages[1]", nil when it isn't one input's), never the value, the
   # bytes, a file name, or a URL (a rejection message you wrote with reject.call is your own: don't put values in it).

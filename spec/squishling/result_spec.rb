@@ -10,6 +10,13 @@ RSpec.describe Squishling::Result do
     }
   end
 
+  describe "a property name Data can't take" do
+    it "raises a ConfigurationError, not the ArgumentError Data.define raises" do
+      expect { Squishling::Schema.new(schema_with(:"a=")) }
+        .to raise_error(Squishling::ConfigurationError, /can't be a result member \(invalid data member: a=\)/)
+    end
+  end
+
   describe "reserved property names" do
     described_class::RESERVED_NAMES.each do |name|
       it "rejects `#{name}` when the schema is built" do

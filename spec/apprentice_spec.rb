@@ -513,6 +513,75 @@ RSpec.describe "Squishling apprentice mode" do
       expect(sole(reports)[:ruby].tags).to eq(["a"])
     end
 
+    describe "the inputs, which the caller may change once the call returns" do
+      let(:seen) { {} }
+      let(:jobs) { [] }
+      let(:tagger) do
+        seen = self.seen
+        squishling_class do
+          recorded = ->(tags:, **) { (seen[:include_when] = tags.dup) && true }
+          squishling purpose: "Tag.", output_schema: { type: "object", properties: { n: { type: "integer" } },
+                                                       required: ["n"], additionalProperties: false },
+            escalation: [{ model: "test-model", include_when: recorded }]
+          squish_validate { |_result, tags:, **| (seen[:validate] = tags.dup) && true }
+          def call(tags:, meta:) = { n: tags.size + meta[:extra].size }
+        end
+      end
+
+      before do
+        seen = self.seen
+        tagger.squishling(apprentice_mode: {
+          report: recorder,
+          compare: ->(_ruby, _llm, tags:, **) { (seen[:compare] = tags.dup) && true }
+        })
+        Squishling.configure { |c| c.apprentice_runner = ->(job) { jobs << job } }
+        stub_llm({ "n" => 3 })
+      end
+
+      it "hands compare:, squish_validate, include_when:, and the report a copy, all the way down" do
+        tags = ["a"]
+        meta = { extra: ["x"], label: +"first" }
+        tagger.call(tags:, meta:)
+        tags << "changed by the caller"
+        meta[:extra] << "changed"
+        meta[:label] << " and changed"
+        sole(jobs).call
+
+        expect(seen).to eq(include_when: ["a"], validate: ["a"], compare: ["a"])
+        expect(sole(reports)[:inputs]).to eq(tags: ["a"], meta: { extra: ["x"], label: "first" })
+      end
+
+      it "copies a Set too" do
+        labels = Set.new(["x"])
+        tagger.call(tags: ["a"], meta: { extra: [], labels: })
+        labels << "changed by the caller"
+        sole(jobs).call
+
+        expect(sole(reports)[:inputs][:meta][:labels]).to eq(Set.new(["x"]))
+      end
+
+      it "keeps a container that holds itself as one, and shares what isn't plain data" do
+        loop = []
+        loop << loop
+        image = Squishling::Image.new(data: "\x89PNG\r\n\x1A\n#{'x' * 20}".b)
+        tagger.call(tags: loop, meta: { extra: [image] })
+        sole(jobs).call
+
+        inputs = sole(reports)[:inputs]
+        expect(inputs[:tags].first).to equal(inputs[:tags])
+        expect(inputs[:tags]).not_to equal(loop)
+        expect(inputs[:meta][:extra].first).to equal(image)
+      end
+
+      it "doesn't copy them on the inline runner, where the call waits for the run" do
+        Squishling.configure { |c| c.apprentice_runner = :inline }
+        tags = ["a"]
+        tagger.call(tags:, meta: { extra: [] })
+
+        expect(sole(reports)[:inputs][:tags]).to equal(tags)
+      end
+    end
+
     it "keeps a failure before the request, and its report, off the caller's thread" do
       jobs = []
       Squishling.configure { |c| c.apprentice_runner = ->(job) { jobs << job } }

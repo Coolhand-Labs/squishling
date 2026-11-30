@@ -28,7 +28,7 @@ Which files are recognized, and how, is on [Inputs](inputs.md#passing-files-dire
 
 | | |
 |---|---|
-| `Squishling::Image.from_path(path)` | Reads the file. The media type comes from the bytes (or the extension). |
+| `Squishling::Image.from_path(path)` | Reads the file. The media type comes from the bytes (or the extension). A file over `max_file_bytes` raises `InputRejectedError` before it is read. |
 | `Squishling::Image.new(data: bytes)` | Bytes you already have (an upload, an ActiveStorage download). Pass `media_type:` if it can't be read from them. |
 | `Squishling::Image.from_url(url, media_type: nil)` | An http(s) URL the provider fetches itself. Nothing is downloaded here, so the URL has to be reachable from the provider (a signed URL works). The media type is the one you give, or the one the path's extension says (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`); a URL with neither (`/files/123?sig=...`) needs `media_type:` with the RubyLLM adapter. |
 
