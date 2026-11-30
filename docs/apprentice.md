@@ -143,10 +143,10 @@ The rest runs in the job, against the same instance: the escalation (with any `i
 `compare:` and the report. Keep those free of state the caller goes on to change, or use the inline runner.
 
 On a background runner the Ruby result and the inputs are also copied before the call returns, so a caller that changes
-either afterwards isn't seen by `compare:`, `squish_validate`, `include_when:`, or the report (`inputs:`). The inputs are
-copied all the way down through their Hashes, Arrays, Sets, and Strings; anything else (a model, a Struct, an IO) can't be copied
-without running its code, so it is shared, and so is the instance. On the inline runner nothing is copied, because the call
-waits for the run.
+either afterwards isn't seen by `compare:`, `squish_validate`, `include_when:`, or the report (`inputs:`). The inputs
+are copied all the way down through their Hashes, Arrays, Sets, and Strings; anything else (a model, a Struct, an IO)
+can't be copied without running its code, so it is shared, and so is the instance. On the inline runner nothing is
+copied, because the call waits for the run.
 
 ## Identifying the request
 

@@ -180,9 +180,15 @@ module Squishling
 
     def from_path(path, label, room: nil)
       reading(label) do
-        check_size(File.size(path), label, room)
-        build(File.binread(path, read_limit(room)), nil, path.to_s, label)
+        build(read_file(path, label, room), nil, path.to_s, label)
       end
+    end
+
+    # The bytes of the file at path, read no further than one byte past the limit: refused before the read when its
+    # size is already over one (label is nil for a caller outside the input pipeline, such as Image.from_path).
+    def read_file(path, label, room = nil)
+      check_size(File.size(path), label, room)
+      File.binread(path, read_limit(room))
     end
 
     def from_io(io, label, declared = nil, name = io.respond_to?(:path) ? io.path : nil, room: nil)
@@ -196,7 +202,7 @@ module Squishling
     # caught (by the checks after it, see Payload::Normalizer) without reading it all.
     def read_limit(room = nil)
       max = [Squishling.config.max_file_bytes, room].compact.min
-      max && (max + 1)
+      max && ([max, 0].max + 1)
     end
 
     def size_of(io)

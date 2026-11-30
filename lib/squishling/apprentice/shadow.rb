@@ -33,7 +33,8 @@ module Squishling
         begin
           return unless chosen?
 
-          # Copied first, so that whatever fails after it is reported on the copies, never the caller's live objects.
+          # Copied first, so that whatever fails after it is reported on the copies, not the caller's live objects
+          # (unless the copy itself fails: an object whose own #dup raises).
           snapshot! unless @runner.equal?(INLINE)
           @call_id = @definition.call_id_for(@receiver, @inputs, @frame.call_id)
           invoker = Invoker.new(@definition, @receiver, @inputs, call_id: @call_id)

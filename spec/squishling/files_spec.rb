@@ -727,6 +727,25 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         .to raise_error(Squishling::InputRejectedError, /of 28 bytes is over max_file_bytes/)
     end
 
+    it "reads a path to one byte past max_file_bytes, and refuses a file that grew after its size was read" do
+      Squishling.configure { |config| config.max_file_bytes = 10 }
+      path = Pathname(write("grown.png", png))
+      allow(File).to receive(:size).and_call_original
+      allow(File).to receive(:size).with(path).and_return(5)
+      allow(File).to receive(:binread).and_call_original
+
+      expect { sent_request(file: path) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 11 bytes is over max_file_bytes \(10\)/)
+      expect(File).to have_received(:binread).with(path, 11)
+    end
+
+    it "reads no further than one byte past what is left of the total, even when nothing or less is left" do
+      Squishling.configure { |config| config.max_file_bytes = 100 }
+
+      expect(Squishling::Attachment.read_limit(40)).to eq(41)
+      expect([0, -5].map { |room| Squishling::Attachment.read_limit(room) }).to eq([1, 1])
+    end
+
     it "refuses a collection with too many files before reading any" do
       Squishling.configure { |config| config.max_files = 1 }
       files = Array.new(2) do

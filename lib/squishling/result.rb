@@ -123,7 +123,7 @@ module Squishling
         klass.extend(ClassMethods)
         klass
       rescue ArgumentError => e
-        # Data.define refuses a name that can't be a member ("a=", "1a"), with its own message and no hint at the cause.
+        # Data.define refuses a name that can't be a member ("a="), with its own message and no hint at the cause.
         raise ConfigurationError,
           "output_schema has a property name that can't be a result member (#{e.message}). Rename the field", cause: nil
       end

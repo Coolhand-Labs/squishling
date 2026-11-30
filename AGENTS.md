@@ -134,13 +134,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `error:` and a log warning, never to the caller. This is the one deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
-  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`:
-  purpose procs, payload) and a declared `call_id:` resolved on the caller's thread before the job is handed to the runner.
-  On a non-inline runner the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings;
-  other objects and the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
-  caller changes after returning. The job pushes its own `:llm`
-  Router frame (`Router.within`) on whatever thread runs it. Unlike sample workers, `Apprentice::ThreadRunner` threads
-  enter the Rails executor, since the caller isn't waiting on them and holds no share for them. An outer-loop agent that
+  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
+  a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. On a non-inline runner
+  the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
+  the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
+  caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
+  it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
+  waiting on them and holds no share for them. An outer-loop agent that
   responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data, the verdict, and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one.
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
@@ -174,7 +174,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   The Ruby path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
   and `max_files` and `max_total_file_bytes` as files are found, so an oversized or numerous input is refused without
-  reading all of it (the file or collection that crosses a limit is read, at most one byte past the limit for a stream). Which media types an adapter
+  reading all of it (the file or collection that crosses a limit is read, at most one byte past the limit for a
+  stream). Which media types an adapter
   takes (per step and model) is `Adapter::Base#media_types`; the client refuses the rest before any request.
 - **File bytes leave only to the provider.** A `Squishling::Image` or `Document` argument goes to the provider (and a
   chat judge's) as a content part, with a placeholder in the JSON input; `inspect`/`to_s`/`as_json`/`to_json`/YAML
