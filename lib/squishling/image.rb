@@ -132,7 +132,8 @@ module Squishling
 
       raise ConfigurationError, "Squishling::Image url: must be an http or https URL"
     rescue URI::InvalidURIError
-      raise ConfigurationError, "Squishling::Image url: must be an http or https URL"
+      # cause: nil, since the parser's message quotes the whole URL, query and credentials included.
+      raise ConfigurationError, "Squishling::Image url: must be an http or https URL", cause: nil
     end
 
     def checked_detail(detail)

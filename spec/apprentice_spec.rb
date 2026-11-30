@@ -560,6 +560,16 @@ RSpec.describe "Squishling apprentice mode" do
         expect(sole(reports)[:inputs][:meta][:labels]).to eq(Set.new(["x"]))
       end
 
+      it "refuses an input nested past JSON's limit as the pipeline does, not with a stack overflow" do
+        deep = []
+        150.times { deep = [deep] }
+
+        expect(tagger.call(tags: deep, meta: { extra: [] }).n).to eq(1)
+        sole(jobs).call
+
+        expect(sole(reports)[:error]).to be_a(Squishling::InputRejectedError)
+      end
+
       it "keeps a container that holds itself as one, and shares what isn't plain data" do
         loop = []
         loop << loop

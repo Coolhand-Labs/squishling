@@ -146,6 +146,25 @@ RSpec.describe "Squishling harnesses" do
       expect(overlapped).to eq([true, true])
     end
 
+    it "stops the requests already started when a later thread can't be created" do
+      release = Queue.new
+      stub_llm_chats([high], [high], on_ask: ->(_chat) { release.pop })
+      created = []
+      allow(Thread).to receive(:new).and_wrap_original do |original, *args, &block|
+        raise ThreadError, "can't create Thread" if created.size == 1
+
+        created << original.call(*args, &block)
+        created.last
+      end
+
+      begin
+        expect { klass.call(text: "x") }.to raise_error(ThreadError)
+        expect(created.map(&:alive?)).to eq([false])
+      ensure
+        created.each { |thread| thread.kill.join }
+      end
+    end
+
     it "carries the adapter's request context over to the request threads" do
       seen = Queue.new
       stub_llm_chats([high], [high], on_ask: lambda { |_chat|
