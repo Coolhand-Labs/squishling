@@ -214,11 +214,11 @@ module Squishling
                           "#{known.empty? ? 'none' : known.map(&:inspect).join(', ')})"
       end
 
-      # An outer-loop agent the app configured itself (an object, or :coolhand) is kept in the chain; the default
-      # Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
+      # An outer-loop agent the app configured itself (an object, :coolhand, or { type: :coolhand, ... }) is kept in the
+      # chain; the default Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
       def chained_outer_loop_agent(agent)
         return agent.previous if agent.is_a?(OuterLoopAgent)
-        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol) || agent.is_a?(Hash)
 
         agent if agent.respond_to?(:around)
       end

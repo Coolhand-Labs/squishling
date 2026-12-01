@@ -312,7 +312,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   failsafe: it feature-detects each coolhand gem feature before using it, and anything the gem raises outside the
   request itself (in `with_context` before or after the request, `create_feedback`, `experiment_service`) is logged by
   class, never raised, so no Coolhand version, or none at all, changes what a call does. Only the explicit
-  `outer_loop_agent = :coolhand` raises, when assigned, for a missing or too-old gem.
+  `outer_loop_agent = :coolhand` raises, when assigned, for a missing or too-old gem, and the opt-in
+  `{ type: :coolhand, raise_errors: true }` (for development) raises once, at assignment, for any missing gem feature
+  and, during calls, what it would otherwise log on the call's thread (never over the request's own error; the
+  background worker logs at error level instead).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while
@@ -372,7 +375,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `apprentice_runner`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
-`Squishling::OuterLoopAgents::Coolhand`, or your own), `squawk_on`, and `squawk`, whose
+`Squishling::OuterLoopAgents::Coolhand`, `{ type: :coolhand, raise_errors: }`, or your own), `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`, `experiment`, `arm`, `fingerprint`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`), an outer-loop agent's optional `report` (with `squawk`'s
 `output:`/`metadata:`/`error:` keywords),

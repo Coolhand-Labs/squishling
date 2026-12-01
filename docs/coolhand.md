@@ -27,6 +27,7 @@ The other settings:
 Squishling.configure do |config|
   config.outer_loop_agent = :coolhand # always declare; raises ConfigurationError now if the gem is missing or too old
   config.outer_loop_agent = nil       # the default: declare when Coolhand is loaded and configured
+  config.outer_loop_agent = { type: :coolhand, raise_errors: true } if Rails.env.development? # fail loudly
 end
 ```
 
@@ -179,6 +180,35 @@ never raised:
 | An experiment key Coolhand can't take | Its logs aren't tagged and its registration, exposures, and ending aren't sent (a revert's feedback still is, on the request), and a warning is logged once; the experiment still runs |
 
 The request's own errors (an `LLMError`, a `ConfigurationError`) still reach the call as they would without Coolhand.
+
+### `raise_errors:` for development
+
+Logging and carrying on is right in production, where Coolhand must never cost you a call. In development, you'd
+rather hear at once that Coolhand isn't getting everything. Turn it on there:
+
+```ruby
+config.outer_loop_agent = { type: :coolhand, raise_errors: true } if Rails.env.development? # default: false
+```
+
+Assign it only in development: elsewhere, keep the default (`nil`), which uses Coolhand when it is there and quietly
+does without it when it isn't.
+
+It needs a Coolhand that is configured and enabled, with a real `api_key`, so it sends real logs, feedback, and
+experiment events. Leave it off in a test suite: [`Squishling::Testing`](testing.md) keeps an outer-loop agent you
+configured explicitly in its chain, so a test run would send them too.
+
+With `raise_errors: true`:
+
+- **When it is assigned** (at boot), it raises `ConfigurationError` naming everything the installed gem can't do of what
+  Squishling sends it: Coolhand configured and enabled (an `api_key` set, `enabled` not false), request ids on logs,
+  experiment tags on logs, `feedback_service`, and `experiment_service`. Upgrade or configure the gem, or leave
+  `raise_errors` off to skip what it can't do. It is checked once, so turning Coolhand off later doesn't fail calls.
+- **During a call,** most of what the table above logs is raised instead: `with_context` raising (the gem's own error)
+  or not running the request, `create_feedback` or `experiment_service` raising on the call's thread, an experiment key
+  Coolhand can't take. The request's own error still wins over the gem's.
+- **What can't reach the caller** is still logged: a failure on the background feedback worker (as an error instead of
+  a warning), and feedback dropped because the worker's queue is full. An apprentice's review feedback raises to the
+  caller on the default `:inline` runner, and is logged as an error on a background runner.
 
 ## Experiments
 

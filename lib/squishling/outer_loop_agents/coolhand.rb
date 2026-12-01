@@ -141,16 +141,46 @@ module Squishling
       end
       private_class_method :load_library
 
-      # Raises ConfigurationError when the coolhand gem is missing or too old to declare workloads.
-      def initialize
-        self.class.send(:load_library) unless defined?(::Coolhand)
-        return if ::Coolhand.respond_to?(:with_context)
+      # The options of `config.outer_loop_agent = { type: :coolhand, ... }`.
+      OPTIONS = %i[raise_errors].freeze
 
-        raise ConfigurationError, "outer_loop_agent :coolhand needs a coolhand gem version with " \
-                                  "Coolhand.with_context (declared workloads); upgrade the coolhand gem"
+      # Raises ConfigurationError when the coolhand gem is missing or too old to declare workloads. raise_errors: true
+      # (for development) makes the failures this agent would otherwise log raise instead; Configuration checks, when
+      # it is assigned, that the gem can do everything Squishling sends it (see .check_features!).
+      def initialize(raise_errors: false)
+        @raise_errors = raise_errors
+        self.class.send(:load_library) unless defined?(::Coolhand)
+        unless ::Coolhand.respond_to?(:with_context)
+          raise ConfigurationError, "outer_loop_agent :coolhand needs a coolhand gem version with " \
+                                    "Coolhand.with_context (declared workloads); upgrade the coolhand gem"
+        end
       rescue LoadError
         raise ConfigurationError,
           "outer_loop_agent :coolhand needs the coolhand gem; add `gem \"coolhand\"` to your Gemfile"
+      end
+
+      # What the installed coolhand gem can't do of what Squishling sends it, as descriptions (empty when it can do
+      # everything).
+      def self.missing_features
+        {
+          "Coolhand configured and enabled (an api_key set, enabled not false)" => available?,
+          "request ids on logs (Coolhand.with_context(client_unique_id:), coolhand 0.12+)" => client_ids?,
+          "experiment tags on logs (Coolhand.with_context(experiment_key:, arm:, fingerprint:))" => experiment_tags?,
+          "feedback (Coolhand.feedback_service)" => ::Coolhand.respond_to?(:feedback_service),
+          "experiment events (Coolhand.experiment_service)" => experiment_service?
+        }.reject { |_, supported| supported }.keys
+      end
+
+      # Raises ConfigurationError naming what the installed gem can't do of what Squishling sends it. Run once, when
+      # `outer_loop_agent = { type: :coolhand, raise_errors: true }` is assigned (not on each request, so turning
+      # Coolhand off later doesn't fail calls).
+      def self.check_features!
+        missing = missing_features
+        return if missing.empty?
+
+        raise ConfigurationError, "outer_loop_agent :coolhand with raise_errors: true needs a coolhand gem that does " \
+                                  "everything Squishling sends it; it can't do: #{missing.join('; ')}. Upgrade (or " \
+                                  "configure) the coolhand gem, or leave raise_errors off to skip what it can't do"
       end
 
       # Coolhand is telemetry: nothing it does may break or change a call. A Coolhand.with_context that raises before
@@ -249,7 +279,7 @@ module Squishling
         run = DeclaredRequest.new(request)
         gem_error = declare(declared, run)
         if gem_error
-          run.recover(gem_error) { |error| warn_context("raised #{error.class}") }
+          run.recover(gem_error) { |error| @raise_errors ? raise(error) : warn_context("raised #{error.class}") }
         else
           warn_context("didn't run the request") if run.pending?
           run.finish
@@ -264,16 +294,23 @@ module Squishling
       end
 
       def warn_context(what)
+        raise ConfigurationError, "Coolhand.with_context #{what} (raise_errors: true)" if @raise_errors
+
         self.class.warn_once([:context, what], "Coolhand.with_context #{what}, so requests are made (or kept) " \
                                                "without Coolhand's declaration")
       end
 
       # Runs the block, logging (by class) what it raises instead of raising it: what this agent sends Coolhand never
       # reaches the call.
-      def failsafe(what)
+      # With raise_errors: true, it is raised instead, except on the background worker (background: true), where no
+      # caller is left to raise to: there it is logged as an error.
+      def failsafe(what, background: false)
         yield
       rescue StandardError => e
-        Squishling.config.logger&.warn("[Squishling] Coolhand #{what} was not sent (#{e.class})")
+        raise if @raise_errors && !background
+
+        Squishling.config.logger&.public_send(@raise_errors ? :error : :warn,
+          "[Squishling] Coolhand #{what} was not sent (#{e.class})")
         nil
       end
 
@@ -302,7 +339,7 @@ module Squishling
       # Runs the work on the background worker. Its failures there are logged; one here (no thread to send from) goes
       # to the caller's failsafe.
       def send_in_background(&work)
-        self.class.feedback_runner.call(-> { failsafe("feedback", &work) })
+        self.class.feedback_runner.call(-> { failsafe("feedback", background: true, &work) })
       end
 
       def create_feedbacks(feedbacks)

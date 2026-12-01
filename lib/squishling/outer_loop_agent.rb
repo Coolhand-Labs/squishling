@@ -81,10 +81,12 @@ module Squishling
 
     module_function
 
-    # The outer-loop agent itself, nil (auto-detect), or false (none). A built-in's name (:coolhand) or anything that
-    # responds to around is accepted, checked here so a mistake fails at setup, not inside the first request.
+    # The outer-loop agent itself, nil (auto-detect), or false (none). A built-in's name (:coolhand), a Hash naming one
+    # with its options ({ type: :coolhand, raise_errors: true }), or anything that responds to around is accepted,
+    # checked here so a mistake fails at setup, not inside the first request. Returns what to store.
     def validate(agent, where)
       return agent if agent.nil? || agent == false
+      return validate_built_in(agent, where) if agent.is_a?(Hash)
 
       if agent.is_a?(Symbol)
         return agent if BUILT_IN.include?(agent)
@@ -100,6 +102,30 @@ module Squishling
       agent
     end
 
+    # A built-in agent with options: its type, and only the options it takes, frozen.
+    def validate_built_in(agent, where)
+      unless agent.each_key.all? { |key| key.is_a?(Symbol) || key.is_a?(String) }
+        raise ConfigurationError, "#{where} outer-loop agent Hash needs Symbol or String keys, " \
+                                  "got #{agent.keys.inspect}"
+      end
+
+      options = agent.transform_keys(&:to_sym)
+      type = options.delete(:type)
+      unless BUILT_IN.include?(type)
+        raise ConfigurationError, "#{where} outer-loop agent Hash needs type: one of " \
+                                  "#{BUILT_IN.map(&:inspect).join(', ')}, got #{type.inspect}"
+      end
+      unknown = options.keys - OuterLoopAgents::Coolhand::OPTIONS
+      raise ConfigurationError, "#{where} outer-loop agent #{type.inspect} doesn't take #{unknown.join(', ')}" if
+        unknown.any?
+      unless [true, false].include?(options.fetch(:raise_errors, false))
+        raise ConfigurationError, "#{where} outer-loop agent #{type.inspect} raise_errors: must be true or false"
+      end
+
+      { type:, **options }.freeze
+    end
+    private_class_method :validate_built_in
+
     # An agent's optional report is called with keywords only, so a mismatch fails at setup, not inside a call.
     def validate_report(agent, where)
       return unless agent.respond_to?(:report)
@@ -109,6 +135,15 @@ module Squishling
     end
     private_class_method :validate_report
 
+    # Builds a named outer-loop agent when it is assigned, so a missing gem fails at setup rather than on the first
+    # request; with raise_errors: true, also checks the gem can do everything Squishling sends it.
+    def check_setup(configured)
+      return unless configured.is_a?(Symbol) || configured.is_a?(Hash)
+
+      resolve(configured)
+      OuterLoopAgents::Coolhand.check_features! if configured.is_a?(Hash) && configured[:raise_errors]
+    end
+
     # The outer-loop agent that wraps a request: the configured one, the Coolhand outer-loop agent when nothing is
     # configured and Coolhand is loaded and set up, or nil.
     def resolve(configured)
@@ -116,6 +151,7 @@ module Squishling
       when false then nil
       when nil then OuterLoopAgents::Coolhand.new if OuterLoopAgents::Coolhand.available?
       when Symbol then OuterLoopAgents::Coolhand.new
+      when Hash then OuterLoopAgents::Coolhand.new(**configured.except(:type))
       else configured
       end
     end

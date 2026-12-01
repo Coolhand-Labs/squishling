@@ -417,4 +417,127 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(reports).to eq([:challenger])
     end
   end
+
+  describe "raise_errors: true" do
+    def strict!
+      Squishling.config.outer_loop_agent = { type: :coolhand, raise_errors: true }
+    end
+
+    # Replaces Coolhand.with_context, keeping every keyword the full gem takes (so the feature check still passes).
+    def with_context(&)
+      Coolhand.define_singleton_method(:with_context) do |client_unique_id: nil, experiment_key: nil, arm: nil,
+                                                         fingerprint: nil, **, &block|
+        [client_unique_id, experiment_key, arm, fingerprint] # the gem's keywords
+        yield(block)
+      end
+    end
+
+    it "is declared as a Hash with type:, and checked when assigned" do
+      stub_const("Coolhand", coolhand_gem)
+
+      strict!
+
+      expect(Squishling.config.outer_loop_agent).to eq(type: :coolhand, raise_errors: true)
+      expect { Squishling.config.outer_loop_agent = { type: :tracer } }
+        .to raise_error(Squishling::ConfigurationError, /needs type: one of :coolhand, got :tracer/)
+      expect { Squishling.config.outer_loop_agent = { type: :coolhand, verbose: true } }
+        .to raise_error(Squishling::ConfigurationError, /:coolhand doesn't take verbose/)
+      expect { Squishling.config.outer_loop_agent = { type: :coolhand, raise_errors: "yes" } }
+        .to raise_error(Squishling::ConfigurationError, /raise_errors: must be true or false/)
+      expect { Squishling.config.outer_loop_agent = { 1 => true } }
+        .to raise_error(Squishling::ConfigurationError, /needs Symbol or String keys/)
+    end
+
+    it "refuses, when assigned, a gem that can't do everything Squishling sends it" do
+      stub_const("Coolhand", coolhand_gem(tags: false, service: false))
+      settings.api_key = nil
+
+      expect { strict! }.to raise_error(Squishling::ConfigurationError) do |error|
+        expect(error.message).to include("Coolhand configured and enabled", "experiment tags on logs",
+          "experiment events")
+        expect(error.message).not_to include("feedback (Coolhand.feedback_service)")
+      end
+      expect { Squishling.config.outer_loop_agent = :coolhand }.not_to raise_error # off: it skips what it can't do
+    end
+
+    it "checks the gem once, when assigned, so turning Coolhand off later doesn't fail calls" do
+      stub_const("Coolhand", coolhand_gem)
+      strict!
+      settings.enabled = false
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
+    end
+
+    it "raises what it would otherwise log, during a call" do
+      stub_const("Coolhand", coolhand_gem)
+      strict!
+      with_context { |_| raise ArgumentError, "unknown keyword: :fingerprint" }
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(ArgumentError, "unknown keyword: :fingerprint")
+
+      with_context { |_| nil }
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(Squishling::ConfigurationError, /with_context didn't run the request/)
+    end
+
+    it "keeps the request's own error over the gem's" do
+      stub_const("Coolhand", coolhand_gem)
+      strict!
+      with_context do |block|
+        block.call
+      ensure
+        raise IOError, "log queue closed"
+      end
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(Squishling::ConfigurationError, "bad key")
+    end
+
+    it "raises for an experiment key Coolhand can't take" do
+      stub_const("Coolhand", coolhand_gem)
+      strict!
+      calc = stub_const("Ns::Calc", Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Add."
+        squish(:+) { string :priority }
+
+        squish_experiment :haiku, on: :+ do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, model: "haiku"
+        end
+      end)
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect { Squishling::Experiment.forcing(calc, :haiku, :challenger) { calc.new + 1 } }
+        .to raise_error(Squishling::ConfigurationError, %r{can't take the experiment key "Ns::Calc#\+/haiku"})
+    end
+
+    it "raises feedback that fails on the call's thread, and logs as an error what fails on the worker" do
+      gem = coolhand_gem
+      service = Object.new.tap do |object|
+        object.define_singleton_method(:create_feedback) do |_|
+          raise IOError, "down"
+        end
+      end
+      gem.define_singleton_method(:feedback_service) { service }
+      stub_const("Coolhand", gem)
+      strict!
+      review = Squishling::Apprentice::Review.new(label: "Triage#call", call_id: "c", request_id: "c.1", model: "m",
+        ruby: {}, match: true, error: nil)
+
+      expect { described_class.new(raise_errors: true).apprentice(review) }.to raise_error(IOError, "down")
+
+      answer_by_model("haiku" => { "priority" => 1 }, "sonnet" => { "priority" => "high" })
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("high")
+      described_class.drain(timeout: 5)
+      expect(log.string).to include("ERROR -- : [Squishling] Coolhand feedback was not sent (IOError)")
+    end
+  end
 end

@@ -267,9 +267,8 @@ module Squishling
     end
 
     def outer_loop_agent=(agent)
-      OuterLoopAgent.validate(agent, "Squishling.configure")
-      # A named outer-loop agent is built now, so a missing gem fails at setup rather than on the first request.
-      OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+      agent = OuterLoopAgent.validate(agent, "Squishling.configure")
+      OuterLoopAgent.check_setup(agent)
       @outer_loop_agent = agent
     end
 

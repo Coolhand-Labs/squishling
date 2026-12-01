@@ -61,6 +61,7 @@ returns. If the request fails, the error is raised through `yield`, so a `begin/
 |---|---|
 | `nil` (default) | The Coolhand outer-loop agent when `coolhand` is loaded and configured, otherwise none |
 | `:coolhand` | The Coolhand outer-loop agent, always. Raises `ConfigurationError` if the gem is missing or too old |
+| `{ type: :coolhand, raise_errors: true }` | The same, and it [raises instead of logging](coolhand.md#raise_errors-for-development) what Coolhand can't do: for development |
 | any object responding to `around` | That outer-loop agent |
 | `false` | None, even when Coolhand is configured |
 
