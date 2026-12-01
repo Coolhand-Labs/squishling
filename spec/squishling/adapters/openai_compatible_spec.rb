@@ -796,6 +796,13 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       { default_model: "" } => /default_model/,
       { open_timeout: 0 } => /open_timeout must be a positive number/,
       { read_timeout: "x" } => /read_timeout/,
+      { open_timeout: Float::INFINITY } => /open_timeout/,
+      { read_timeout: Float::INFINITY } => /read_timeout/,
+      { total_timeout: Float::INFINITY } => /total_timeout/,
+      { read_timeout: Float::MAX } => /total_timeout/,
+      { total_timeout: 10**400 } => /total_timeout/,
+      { read_timeout: Rational(1, 10**400) } => /read_timeout/,
+      { total_timeout: Complex(1, 2) } => /total_timeout/,
       { max_retries: -1 } => /max_retries/,
       { max_tokens_param: :tokens } => /max_tokens_param must be one of/,
       { structured_output: :xml } => /structured_output must be one of/

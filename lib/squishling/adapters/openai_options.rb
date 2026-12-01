@@ -92,9 +92,9 @@ module Squishling
 
       # Defaults to the time the three timeouts allow together: connecting, writing the request, one read.
       def total_timeout(value, open_timeout, read_timeout)
-        return open_timeout + (2 * read_timeout) if value.nil?
+        value = open_timeout + (2 * read_timeout) if value.nil?
 
-        number(:total_timeout, value)
+        timeout(:total_timeout, value)
       end
 
       def default_model(model)
@@ -104,11 +104,21 @@ module Squishling
         raise ConfigurationError, "adapter :openai_compatible default_model must be a model name, got #{model.inspect}"
       end
 
-      def number(name, value, type: Numeric)
-        return value if value.is_a?(type) && value.positive?
+      def timeout(name, value)
+        if value.is_a?(Numeric) && value.real?
+          seconds = value.to_f
+          return value if seconds.finite? && seconds.positive?
+        end
 
-        kind = type == Integer ? "Integer" : "number"
-        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive #{kind}, got #{value.inspect}"
+        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive number of finite seconds, " \
+                                  "got #{value.inspect}"
+      end
+
+      def max_response_bytes(value)
+        return value if value.is_a?(Integer) && value.positive?
+
+        raise ConfigurationError, "adapter :openai_compatible max_response_bytes must be a positive Integer, " \
+                                  "got #{value.inspect}"
       end
 
       def retries(value)
