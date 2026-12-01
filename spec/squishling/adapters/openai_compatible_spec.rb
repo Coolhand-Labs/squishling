@@ -799,9 +799,10 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       { open_timeout: Float::INFINITY } => /open_timeout/,
       { read_timeout: Float::INFINITY } => /read_timeout/,
       { total_timeout: Float::INFINITY } => /total_timeout/,
-      { read_timeout: Float::MAX } => /total_timeout/,
-      { total_timeout: 10**400 } => /total_timeout/,
-      { read_timeout: Rational(1, 10**400) } => /read_timeout/,
+      { read_timeout: Float::MAX } => /read_timeout/,
+      { open_timeout: 1e19 } => /open_timeout/,
+      { read_timeout: 1e19 } => /read_timeout/,
+      { total_timeout: 31_536_001 } => /total_timeout must be .* at most 31536000/,
       { total_timeout: Complex(1, 2) } => /total_timeout/,
       { max_retries: -1 } => /max_retries/,
       { max_tokens_param: :tokens } => /max_tokens_param must be one of/,
@@ -810,6 +811,20 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       it "rejects #{bad.inspect} before any request" do
         expect { described_class.new(**bad) }.to raise_error(Squishling::ConfigurationError, message)
       end
+    end
+
+    it "rejects a timeout past the range of a Float, at either end" do
+      [10**400, Rational(1, 10**400)].each do |value|
+        expect { described_class.new(read_timeout: value) }
+          .to raise_error(Squishling::ConfigurationError, /read_timeout/)
+      end
+    end
+
+    it "takes timeouts of up to 365 days, and the total they add up to" do
+      longest = 31_536_000
+
+      expect { described_class.new(open_timeout: longest, read_timeout: longest) }.not_to raise_error
+      expect { described_class.new(total_timeout: longest) }.not_to raise_error
     end
 
     it "keeps its own copy of headers, so changing the Hash afterwards can't skip the line-break check" do

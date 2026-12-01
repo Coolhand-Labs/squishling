@@ -19,6 +19,10 @@ module Squishling
                              "https, or pass allow_insecure_http: true to accept the risk on a network you trust"
       INVALID_HEADER = "adapter :openai_compatible headers (and the api_key) can't contain line breaks or NUL"
 
+      # 365 days. Ruby's waits raise a bare RangeError past the range of a Time (Infinity included), and macOS refuses a
+      # socket wait over 100,000,000 seconds (EINVAL). Three of these (the default total_timeout) stay under both.
+      MAX_TIMEOUT = 31_536_000
+
       module_function
 
       def endpoint(base_url)
@@ -92,7 +96,7 @@ module Squishling
 
       # Defaults to the time the three timeouts allow together: connecting, writing the request, one read.
       def total_timeout(value, open_timeout, read_timeout)
-        value = open_timeout + (2 * read_timeout) if value.nil?
+        return open_timeout + (2 * read_timeout) if value.nil?
 
         timeout(:total_timeout, value)
       end
@@ -105,13 +109,11 @@ module Squishling
       end
 
       def timeout(name, value)
-        if value.is_a?(Numeric) && value.real?
-          seconds = value.to_f
-          return value if seconds.finite? && seconds.positive?
-        end
+        # Real before it is compared, since a Complex can't be. Positive as a Float, since a tiny Rational is 0.0 there.
+        return value if value.is_a?(Numeric) && value.real? && value <= MAX_TIMEOUT && value.to_f.positive?
 
-        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive number of finite seconds, " \
-                                  "got #{value.inspect}"
+        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive number of seconds, at most " \
+                                  "#{MAX_TIMEOUT} (365 days), got #{value.inspect}"
       end
 
       def max_response_bytes(value)
