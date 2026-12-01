@@ -37,7 +37,8 @@ module Squishling
 
         definition = @klass.squishling_definition(method)
         label = experiment.key(definition.label)
-        own = method_messages(definition, experiment).map { |text| Verification::Problem.new(label:, message: text) }
+        messages = [*experiment.key_problem(definition.label), *method_messages(definition, experiment)]
+        own = messages.map { |text| Verification::Problem.new(label:, message: text) }
         own + challenger_problems(definition, experiment)
       rescue ConfigurationError, ArgumentError => e
         [Verification::Problem.new(label: where, message: e.message)]

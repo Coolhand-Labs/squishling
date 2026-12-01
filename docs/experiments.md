@@ -74,6 +74,12 @@ A mistake in the block raises `ConfigurationError` when the class loads: a missi
 `traffic_percent:` out of range, a key the challenger can't change, or a signal named twice.
 [`Squishling.verify`](verifying.md) checks the rest before any call (see [Verifying](#verifying)).
 
+The experiment's **key** is `"Class#method/name"` (`"Billing::TicketTriage#call!/haiku_is_enough"`), the name the
+outer-loop agent and Coolhand know it by. A name is letters, digits, and underscores. Coolhand takes keys that start
+with a letter or digit, use only letters, digits, and `_.:#/?!-`, and have at most 255 characters, so an operator
+method (`+`, `[]`) can't be tested. A key that breaks this is a `ConfigurationError` when the class loads (for a named
+class whose method is known), and a problem in [`Squishling.verify`](#verifying) otherwise.
+
 `traffic_percent:` is a share of **units**. Without `split_by`, each call is a unit, so it is a share of calls. With
 `split_by :vendor_id`, it is a share of vendors. All of a vendor's calls go to one arm, so the share of calls can
 differ: a vendor that sends half your traffic sends all of it to the same arm.
@@ -322,11 +328,13 @@ Squishling doesn't judge the hypothesis. It sends it to the outer-loop agent, an
 | `:latency` | milliseconds per call | Squishling |
 | `:failures` | requests past the first, reverts to the champion, and `squish_fallback` answers | Squishling |
 | `:squished` | the share of calls the model answered | Squishling |
-| `:feedback` | the like/dislike rate | the outer-loop agent |
+| `:feedback` | the like/dislike rate (people's, not agents') | the outer-loop agent |
+| `:correctness_pass_rate`, `:correctness_score` | how the agent's evals grade the joined requests | the outer-loop agent ([Coolhand](coolhand.md#registration-exposures-and-endings) computes both) |
 | any other name (`:reassignments`, `:corrections`) | a signal your outer-loop agent tracks | the outer-loop agent |
 
 Squishling passes names it doesn't compute to the agent as they are, so it can't catch a typo in a custom name. Check
-custom names against what your agent records.
+custom names against what your agent records. Coolhand judges the names above; it stores and shows any other name but
+doesn't judge it yet, until it has an API for signals your app records.
 
 ## What the outer-loop agent receives
 
@@ -440,6 +448,7 @@ The hypothesis, the experiment's name, and the arm never go to the provider.
 [`Squishling.verify`](verifying.md) checks each experiment without a request:
 
 - `on:` names a squished method, and is given when the class has more than one
+- the experiment's key is one Coolhand can take
 - the method has no other experiment and no `apprentice_mode:`
 - `split_by` names an input, or its Proc takes the inputs
 - a `squish:` rule takes the inputs, and `squish: false` has an implementation to run

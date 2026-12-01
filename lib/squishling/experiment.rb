@@ -17,6 +17,10 @@ module Squishling
     CONTRACT = %i[output_schema schema validate fallback sanitize when squish_when squawk squawk_on apprentice_mode
                   call_id].freeze
     NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
+    # What Coolhand accepts as an experiment key ("Class#method/name"): a letter or digit first, then letters, digits,
+    # and _.:#/?!-, at most MAX_KEY_LENGTH characters. An operator method (`+`, `[]`) can't be in one.
+    KEY = %r{\A[A-Za-z0-9][A-Za-z0-9_.:#/?!-]*\z}
+    MAX_KEY_LENGTH = 255
     # A challenger's squish: when it declares none (the champion's squish_when decides).
     UNSET = Object.new.tap { |unset| def unset.inspect = "UNSET" }.freeze
 
@@ -169,13 +173,25 @@ module Squishling
       @squawk_on_end = squawk_on_end
       @split = split
       @challenger = challenger
-      check_challenger(target || owner.squishling_experiment_target)
+      method = target || owner.squishling_experiment_target
+      check_challenger(method)
+      check_key(method)
       @fingerprint = Digest::SHA256.hexdigest(JSON.generate(fingerprint_source))[0, 12]
       freeze
     end
 
     # The experiment's name as the outer-loop agent knows it: "Class#method/name". Unique per squished method.
     def key(label) = "#{label}/#{name}"
+
+    # Why the key of the method labelled label can't be sent to Coolhand, or nil.
+    def key_problem(label)
+      key = key(label)
+      return if key.length <= MAX_KEY_LENGTH && key.match?(KEY)
+
+      "its key #{key.inspect} can't be sent to Coolhand: a key starts with a letter or digit, has only letters, " \
+        "digits, and _.:#/?!-, and is at most #{MAX_KEY_LENGTH} characters (rename the experiment, or test another " \
+        "method)"
+    end
 
     # Whether the experiment assigns calls now: experiments are enabled, and the window is open. The first call after
     # the window closed is told to Notices (logged, and reported once per process).
@@ -236,6 +252,14 @@ module Squishling
       base = declared ? owner.squishling_definition(method) : Definition.new(klass: owner, name: method || :call)
       challenger = base.for_challenger(nil, self)
       challenger.call_schema if declared && challenger.schema
+    end
+
+    # Refuses a key Coolhand can't take, when the class has a name and the method is known (verify checks the rest:
+    # an anonymous class, a subclass, a method named later).
+    def check_key(method)
+      named = !Module.instance_method(:name).bind_call(owner).nil? # not the class's own `name`, which it may override
+      problem = named && method && key_problem("#{owner}##{method}")
+      raise ConfigurationError, "#{owner} squish_experiment #{name.inspect}: #{problem}" if problem
     end
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent

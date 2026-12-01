@@ -165,23 +165,32 @@ carries a call's inputs or output, or the value a call was split by.
 ### Tags on each log
 
 Each request's log keeps its usual declared workload and template keys (`Class#method/squish:L1`, …; declared, not
-matched), so the champion's history stays continuous and a challenger's requests land in the same templates. With a
-coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and `fingerprint:`, each log also carries three
-tags, stored in `metadata.coolhand_declared` next to the template:
+matched), so the champion's history stays continuous and a challenger's requests land in the same templates.
+
+With a coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and `fingerprint:`
+([coolhand-ruby#243](https://github.com/Coolhand-Labs/coolhand-ruby/pull/243)), each log is sent with
+`declared.experiment = { key, arm, fingerprint }`. The Coolhand server (from
+[coolhand#2496](https://github.com/Coolhand-Labs/coolhand/pull/2496)) stores it in `metadata.coolhand_declared`, next to
+the template marker, as:
 
 - `experiment_key`: `"Class#method/name"`
 - `arm`: `"champion"` or `"challenger"`
 - `fingerprint`: the challenger's fingerprint
 
-Filter a template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's
-requests apart. With an older gem, logs aren't tagged; each exposure's `request_ids` still join them to their arm.
+An older server ignores the tag, and an invalid one is dropped with a warning; neither ever rejects the log. Filter a
+template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's requests apart.
+With an older gem, logs aren't tagged; each exposure's `request_ids` still join them to their arm.
 
 ### Registration, exposures, and endings
 
 With a coolhand gem that has `Coolhand.experiment_service` (`register`, `expose`, and `ended`), the agent sends three
-kinds of message. It calls the service on the call's thread and expects the gem to queue what it sends, as it does its
-logs. A service that raises is logged, never raised into the call. Without the service, only the tags and the loss
-feedback (below) are sent.
+kinds of message. It calls the service on the call's thread; the gem batches what it is given into
+`POST /api/v2/experiment_events`, sent with the ingest API key. A service that raises is logged, never raised into the
+call.
+
+`Coolhand.experiment_service` arrives in [coolhand-ruby#244](https://github.com/Coolhand-Labs/coolhand-ruby/pull/244),
+which ships after the endpoint it calls ([coolhand#2498](https://github.com/Coolhand-Labs/coolhand/pull/2498)). Until
+then `Coolhand.respond_to?(:experiment_service)` is false, and only the tags and the loss feedback (below) are sent.
 
 **`experiment.registered`** is sent by each process the first time it reports an exposure for an experiment at a
 fingerprint and `traffic_percent`, so a ramp (which keeps the fingerprint) is registered again. Coolhand upserts it on
@@ -259,11 +268,19 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `reverted: true` means the challenger failed and the champion answered. **Count it as one loss for the challenger.**
   `error` is the error's class, and `error_message` (set only then, cut to 1,000 characters) can quote a model-chosen
   key name or a message the developer wrote.
-- The signals Squishling computes come from these facts: `cost`, `latency` (`latency_ms`), `failures`
-  (`attempts > 1`, `reverted`, or `fallback`), and `squished`. Price `cost` through `request_ids`: each request's log
-  has its model and token counts, so a cheap model and an expensive one compare in money, not tokens. `tokens` is the
-  call's unpriced total. `feedback` is the like/dislike rate on the
-  joined requests. Any other signal name is one the app records itself.
+- Coolhand computes these signals itself:
+  - `cost`, priced through `request_ids`: each request's log has its model and token counts, so a cheap model and an
+    expensive one compare in money, not tokens (`tokens` is the call's unpriced total)
+  - `latency`, from `latency_ms`
+  - `failures`: `attempts > 1`, `reverted`, or `fallback`
+  - `squished`
+  - `feedback`: human like/dislike on the joined requests. Agent feedback, such as the revert dislike, is excluded,
+    since each revert already counts as one loss
+  - `correctness_pass_rate` and `correctness_score`: Coolhand's evals on the joined requests
+
+  Any other name is stored and shown but not judged, until Coolhand ships an API for signals your app records.
+- `failures` means this exposure definition only for Squishling experiments. Coolhand also finds A/B tests on its own,
+  from sibling templates and bakeoffs, and for those `failures` means failed requests.
 
 **`experiment.ended`** is sent once per process, the first time it finds the window closed. A fleet sends many, so
 dedupe on `(experiment_key, fingerprint)`. Close the experiment at `window.ends_at` regardless, since a process that
@@ -276,12 +293,15 @@ gets no traffic never sends this.
 
 ### Loss feedback
 
-When a challenger that reverted had made requests, the agent also sends a `dislike` feedback on its last one (the
-exposure's `loss_request_id`), with the error's message as the explanation, from the background worker. This puts the
-loss on the request's log too. Like every feedback Squishling sends (apprentice and validation feedback included), it
+When a challenger that reverted had made requests, the agent also sends a `dislike` feedback on the challenger's last
+request before it reverted (the last of the challenger's `request_ids`: the one just before the champion's first, when
+the champion makes requests; found by `client_unique_id`), with the error's message as the explanation, from
+the background worker. This puts the loss on that request's log, and it is the only loss signal from an app whose gem
+doesn't have `experiment_service` yet. Like every feedback Squishling sends (apprentice and validation feedback included), it
 is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling-experiment"`, the others with
-`"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts. `config.coolhand_rejection_feedback = false` stops it,
-and leaves `error_message` out of exposures (`null`), so no error message reaches Coolhand.
+`"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts.
+`config.coolhand_rejection_feedback = false` stops it, and leaves `error_message` out of exposures (`null`), so no
+error message reaches Coolhand.
 
 ### What Coolhand relies on
 

@@ -267,6 +267,80 @@ RSpec.describe "Squishling experiments" do
       expect { klass.squish_experiment(:other) }.to raise_error(Squishling::ConfigurationError, /needs a block/)
     end
 
+    describe "keys Coolhand can take" do
+      let(:named) do
+        stub_const("Ns::Triage", Class.new do
+          include Squishling
+
+          squishling model: "sonnet"
+          purpose "Triage."
+          output_schema { string :priority }
+        end)
+      end
+
+      def declare(klass, on)
+        klass.squish_experiment(:haiku, on:) do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 5, model: "haiku"
+        end
+      end
+
+      it "takes a namespaced class and a bang or predicate method" do
+        named.squish(:call!, :valid?) { string :priority }
+
+        expect { declare(named, :call!) }.not_to raise_error
+        expect { declare(named, :valid?) }.not_to raise_error
+        expect(named.squishling_experiment(:call!).key("Ns::Triage#call!")).to eq("Ns::Triage#call!/haiku")
+        expect(Squishling.verify(named).problems).to be_empty
+      end
+
+      it "refuses an operator method when the class loads" do
+        named.squish(:+) { string :priority }
+
+        expect { declare(named, :+) }.to raise_error(Squishling::ConfigurationError,
+          %r{its key "Ns::Triage#\+/haiku" can't be sent to Coolhand: a key starts with a letter or digit})
+      end
+
+      it "leaves an anonymous class to verify, which reports its key" do
+        anonymous = Class.new do
+          include Squishling
+
+          squishling model: "sonnet"
+          purpose "Triage."
+          output_schema { string :priority }
+        end
+        declare(anonymous, nil)
+
+        expect(Squishling.verify(anonymous).problems.map(&:message))
+          .to include(a_string_including("can't be sent to Coolhand"))
+      end
+
+      it "takes a 255-character key and refuses a 256-character one" do
+        squished = lambda do |constant|
+          stub_const("Ns::#{constant}", Class.new do
+            include Squishling
+
+            squishling model: "sonnet"
+            purpose "Triage."
+            output_schema { string :priority }
+          end)
+        end
+
+        # "Ns::" + the constant + "#call/haiku": 4 + 240 + 11 = 255 characters.
+        expect { declare(squished.call("A#{'a' * 239}"), :call) }.not_to raise_error
+        expect { declare(squished.call("B#{'a' * 240}"), :call) }
+          .to raise_error(Squishling::ConfigurationError, /at most 255 characters/)
+      end
+
+      it "checks the key the calls send, not a name the class gives itself" do
+        named.define_singleton_method(:name) { "Triage Bot" }
+
+        expect { declare(named, :call) }.not_to raise_error
+        expect(named.squishling_experiment(:call).key_problem("#{named}#call")).to be_nil
+      end
+    end
+
     it "refuses a second experiment on the same method" do
       klass = triage_class(&haiku_only)
 
