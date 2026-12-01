@@ -17,7 +17,7 @@ group :development, :test do
   gem "webmock", "~> 3.36" # the OpenAI-compatible adapter's specs
   gem "rubocop", "~> 1.92"
   gem "rubocop-performance", "~> 1.23", require: false
-  gem "rubocop-rspec", "~> 3.4", require: false
+  gem "rubocop-rspec", "~> 3.11", require: false
 
   # No Ruby-version-conditional gems here: the committed Gemfile.lock is installed in frozen
   # mode on every Ruby in the CI matrix, so the Gemfile must resolve identically everywhere.
