@@ -30,7 +30,7 @@ module Squishling
           ModelPath.single_step!(step, "#{judge_label}: a judge is one step, so it")
           return step unless type == :judgment
 
-          Judge.check_params!(step, judge_label)
+          Judge.check_judgment_params!(step, judge_label)
 
           step.merge(min_confidence: min_confidence(judge, judge_label))
         end

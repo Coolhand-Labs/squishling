@@ -15,10 +15,9 @@ module Squishling
     STEP_KEYS = %i[type min_confidence].freeze
     DEFAULT_MIN_CONFIDENCE = 0.8
 
-    # Judgment protocols own these keys in addition to the reserved params common to every step.
-    def self.check_params!(step, label)
-      Params.reject_reserved!(step[:params] || {}, %i[state questions], label)
-    end
+    # Request keys the judgment protocols own (model and input are already reserved params).
+    JUDGMENT_RESERVED_PARAMS = %i[state questions].freeze
+    private_constant :JUDGMENT_RESERVED_PARAMS
 
     VERDICT_SCHEMA = {
       "type" => "object",
@@ -45,6 +44,11 @@ module Squishling
     # What a judge decided: :a, :b, or :neither, with its reason. The detail is text Squishling wrote (nil for a
     # chat judge, whose reason is model-written) and is safe for error messages.
     Verdict = Data.define(:choice, :reason, :detail)
+
+    # Raises when a :judgment judge's step sets a key its protocol owns. A chat judge isn't limited by it. Internal.
+    def self.check_judgment_params!(step, label)
+      Params.reject_reserved!(step[:params] || {}, JUDGMENT_RESERVED_PARAMS, label)
+    end
 
     # judge: is a normalized judge step (see Harness::JudgedSquishsum) or nil for the escalation's next stage,
     # instructions: a String, a Proc evaluated against the receiver, or nil for the default prompt.
@@ -113,7 +117,7 @@ module Squishling
     def check_judgments!
       return unless judgment?
 
-      self.class.check_params!(@judge, "#{@definition.label}: judge")
+      self.class.check_judgment_params!(@judge, "#{@definition.label}: judge")
       if @files.any?
         kind = @files.all?(Image) ? "images" : "files"
         raise ConfigurationError, "#{@definition.label}: judge type: :judgment can't see the call's #{kind}; use " \

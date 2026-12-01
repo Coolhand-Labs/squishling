@@ -1002,6 +1002,18 @@ RSpec.describe "Squishling custom harnesses" do
         .to raise_error(Squishling::ConfigurationError, /judge instructions must be a non-blank String or a Proc/)
     end
 
+    it "lets a chat judge set params only a judgment's protocol owns" do
+      with_harness do |run|
+        judge = run.judge(judge: { model: "judge-model", params: { state: "x", questions: [] } })
+        first, second = run.samples([run.stages.first] * 2)
+        judge.verdict(first, second).choice == :b ? second : first
+      end
+      chats = stub_llm_chats([high], [low], [{ "verdict" => "b", "reason" => "ok" }])
+
+      expect(klass.call(text: "x").priority).to eq("low")
+      expect(chats.last.model).to eq("judge-model")
+    end
+
     it "runs a System One judgment step given straight to run.judge, with the default min_confidence" do
       with_harness do |run|
         first, second = run.samples([run.stages.first] * 2)
