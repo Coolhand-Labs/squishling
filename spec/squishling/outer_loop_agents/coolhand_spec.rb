@@ -267,6 +267,20 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       }])
     end
 
+    it "keeps feedback linked when the workload or just its template is too long to declare" do
+      stub_const("Coolhand", coolhand_with_ids)
+      [300, 245].each do |length|
+        subclass = Class.new(klass)
+        subclass.define_singleton_method(:to_s) { "A" * length }
+        stub_llm(low)
+
+        expect(subclass.call(text: "site down").priority).to eq("high")
+      end
+
+      expect(feedback.size).to eq(2)
+      expect(contexts).to eq(feedback.map { |entry| entry.slice(:client_unique_id) })
+    end
+
     it "tags the request with the caller's own call id, and sends the feedback against it" do
       stub_const("Coolhand", coolhand_with_ids)
       stub_llm(low)
