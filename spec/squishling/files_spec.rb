@@ -918,7 +918,10 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       openai = Squishling::Adapters::OpenAICompatible.new(api_key: "k")
       local = Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:11434/v1")
 
+      mixed_case = Squishling::Adapters::OpenAICompatible.new(base_url: "https://API.OpenAI.com/v1", api_key: "k")
+
       expect(openai.media_types).to include("application/pdf")
+      expect(mixed_case.media_types).to eq(openai.media_types)
       expect(local.media_types).not_to include("application/pdf")
       expect(Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:1/v1",
         media_types: %w[application/pdf]).media_types).to eq(%w[application/pdf])
