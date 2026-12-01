@@ -15,6 +15,11 @@ module Squishling
     STEP_KEYS = %i[type min_confidence].freeze
     DEFAULT_MIN_CONFIDENCE = 0.8
 
+    # Judgment protocols own these keys in addition to the reserved params common to every step.
+    def self.check_params!(step, label)
+      Params.reject_reserved!(step[:params] || {}, %i[state questions], label)
+    end
+
     VERDICT_SCHEMA = {
       "type" => "object",
       "properties" => {
@@ -108,6 +113,7 @@ module Squishling
     def check_judgments!
       return unless judgment?
 
+      self.class.check_params!(@judge, "#{@definition.label}: judge")
       if @files.any?
         kind = @files.all?(Image) ? "images" : "files"
         raise ConfigurationError, "#{@definition.label}: judge type: :judgment can't see the call's #{kind}; use " \

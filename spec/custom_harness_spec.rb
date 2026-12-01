@@ -979,6 +979,8 @@ RSpec.describe "Squishling custom harnesses" do
         [{ model: "x", type: 5 }, /judge type: must be one of chat, judgment, got 5/],
         [{ model: "x", type: false }, /judge type: must be one of chat, judgment, got false/],
         [{ model: "x", type: :judgment, min_confidence: 2 }, /judge min_confidence: must be a number from 0 to 1/],
+        [{ model: "x", type: :judgment, params: { state: {} } }, /state can't be set through params/],
+        [{ model: "x", type: "judgment", params: { "questions" => [] } }, /questions can't be set through params/],
         [{ model: "x", bogus: 1 }, /unknown step option\(s\) bogus/],
         [{ model: "x", priority: 1 }, /a judge is one step, so it takes no priority:, rotate:, or include_when:/],
         [{ model: "x", rotate: false }, /a judge is one step, so it takes no priority:, rotate:, or include_when:/],
