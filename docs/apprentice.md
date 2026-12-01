@@ -30,6 +30,9 @@ end
 `TicketTriage.call(ticket_text: "...")` returns the Ruby result, as it would without `apprentice_mode:`. On the calls
 `when:` picks, the LLM runs as well, and `report:` hears how it did.
 
+When the model agrees often enough, put it in front of users with an [experiment](experiments.md): a challenger that
+serves a share of real calls, judged on its own feedback. A method uses apprentice mode or an experiment, not both.
+
 ## Declaring it
 
 `apprentice_mode:` goes on the class (`squishling apprentice_mode: ...`, inherited by subclasses) or on one method

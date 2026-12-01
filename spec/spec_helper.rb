@@ -214,5 +214,7 @@ RSpec.configure do |config|
     end
     Squishling.reset_config!
     Squishling.reset_harnesses!
+    Squishling::Experiment::Notices.reset!
+    Squishling::OuterLoopAgents::Coolhand.reset_experiments!
   end
 end

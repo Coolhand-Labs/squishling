@@ -229,6 +229,33 @@ report.error           # => nil, or what ended the shadow run
 llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has apprentice?)
 ```
 
+## Experiments
+
+An [experiment](experiments.md) sends real calls to two arms. Under `Squishling::Testing` that would make a test's
+result depend on a hash, so experiments are off once you install the fake adapter (`fake_squishling`) or forbid
+provider calls: every call gets the champion, and `Testing.reset!` puts `config.experiments_enabled` back.
+
+**Run one arm** with `with_challenger(klass, :name) { ... }` or `with_champion(klass, :name) { ... }`. They put every
+call of the class's experiment in the block on that arm, whatever its window or `traffic_percent:` says, and raise
+`SetupError` for an experiment the class doesn't declare.
+
+**Script one arm** with `script.step(arm: :challenger)` (or `:champion`), which answers only that arm's requests and
+takes the same other options as `step`. Each `Testing::Request` has `arm` (`nil` outside an experiment), and
+`requests_for(arm:)` selects by it.
+
+```ruby
+llm = fake_squishling do |script|
+  script.step(arm: :challenger).reply(priority: "low", team: "api")
+  script.step.reply(priority: "high", team: "api")
+end
+
+result = with_challenger(TicketTriage, :haiku_is_enough) { TicketTriage.call(ticket_text: "...", account_id: 1) }
+result.priority                                # => "low"
+llm.requests_for(arm: :challenger).first.model # => "claude-haiku-4-5"
+```
+
+The app's outer-loop agent still gets each exposure (`experiment(exposure)`), so a test can check what it records.
+
 ## How it works
 
 `fake_squishling` assigns a `Squishling::Testing::Adapter` (a `Squishling::Adapter::Base`) as `config.adapter`

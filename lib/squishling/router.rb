@@ -5,15 +5,16 @@ module Squishling
   module Router
     # One squished call in progress. `phase` is :routing (deciding, e.g. running squish_when), :ruby (running
     # the implementation), or :llm (on the LLM path, including any fallback); `handed_off` records that squish!
-    # already sent it to the LLM. supplied is the CallId::Handle that gave this call its id (see CallId), or nil.
-    Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied) do
-      def call_id = supplied&.call_id
+    # already sent it to the LLM. supplied is the CallId::Handle that gave this call its id (see CallId), or nil. trial
+    # is the call's Experiment::Trial when an experiment assigned it, which gives it its id.
+    Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied, :trial) do
+      def call_id = trial&.call_id || supplied&.call_id
     end
 
     FRAMES_KEY = :__squishling_frames__
 
     class << self
-      def dispatch(receiver, name, args, kwargs, impl, wrapper:)
+      def dispatch(receiver, name, args, kwargs, impl, wrapper:, block: nil)
         if (frame = enclosing_frame(receiver, name, wrapper))
           return coerce_inner(frame, impl.call)
         end
@@ -23,9 +24,11 @@ module Squishling
           CallId.claim)
         frames.push(frame)
         begin
-          return route_to_llm(frame, definition, "predicate") if definition.squish?(receiver, frame.inputs)
+          # An experiment picks the arm, and which definition and implementation answer the call (see Experiment).
+          frame.trial = Experiment::Trial.start(frame, outer_trial(frame), [args, kwargs, block])
+          return route(frame, definition, impl, definition.squish?(receiver, frame.inputs)) unless frame.trial
 
-          run_ruby(frame, definition, receiver, impl)
+          frame.trial.run(impl) { |arm, arm_impl, squish| route(frame, arm, arm_impl, squish) }
         ensure
           frames.pop
         end
@@ -54,10 +57,29 @@ module Squishling
         end
 
         frame.handed_off = true
+        frame.trial&.handing_off(overrides)
         route_to_llm(frame, frame.definition.for_call(**overrides), reason)
       end
 
       private
+
+      # Sends the call down one path: to the LLM when squish is true, else through the implementation, on definition.
+      # Called again on the champion when an experiment's challenger failed, so the frame starts over.
+      def route(frame, definition, impl, squish)
+        frame.definition = definition
+        frame.phase = :routing
+        frame.handed_off = false
+        return route_to_llm(frame, definition, "predicate") if squish
+
+        run_ruby(frame, definition, frame.receiver, impl)
+      end
+
+      # The trial of the call this one is nested in (recursion into the same method), whose arm it keeps.
+      def outer_trial(frame)
+        frames.reverse_each.find do |outer|
+          !outer.equal?(frame) && outer.trial && outer.definition.label == frame.definition.label
+        end&.trial
+      end
 
       # The first squish_rescue declaration that matches the error gives the options of the hand-off.
       def rescue_overrides(definition, error)
@@ -104,6 +126,7 @@ module Squishling
         log(definition, reason)
         previous = frame.phase
         frame.phase = :llm
+        frame.trial&.reached_llm!
         definition.invoke_llm(frame.receiver, frame.inputs, call_id: frame.call_id, supplied: frame.supplied)
       ensure
         frame.phase = previous
@@ -112,7 +135,7 @@ module Squishling
       # Hands a call the Ruby path answered to its apprentice (see Apprentice), unless squish! answered it, or it is
       # nested in another call of the same method.
       def shadow(frame, definition, result, ruby_seconds)
-        return if frame.handed_off || nested?(frame)
+        return if frame.handed_off || frame.trial || nested?(frame)
 
         Apprentice.shadow(frame, definition, result, ruby_seconds)
       end

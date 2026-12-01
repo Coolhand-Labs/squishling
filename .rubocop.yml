@@ -192,3 +192,5 @@ RSpec/DescribeClass:
     - 'spec/multiple_adapters_spec.rb'
     - 'spec/apprentice_spec.rb'
     - 'spec/squishling/testing/apprentice_spec.rb'
+    - 'spec/experiment_spec.rb'
+    - 'spec/squishling/testing/experiment_spec.rb'

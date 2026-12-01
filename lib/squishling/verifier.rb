@@ -289,7 +289,8 @@ module Squishling
     end
 
     def call
-      Verification::Report.new(adapter_problems + @classes.flat_map { |klass| class_problems(klass) })
+      Verification::Report.new(adapter_problems + @classes.flat_map { |klass| class_problems(klass) },
+        warnings: @classes.flat_map { |klass| ExperimentCheck.new(klass).warnings })
     end
 
     private
@@ -313,13 +314,12 @@ module Squishling
     end
 
     def class_problems(klass)
-      klass.squished_methods.keys.flat_map do |name|
+      methods = klass.squishling_methods_in_use.flat_map do |name|
         definition = klass.squishling_definition(name)
-        next [] if unused_default?(definition)
-
         own = MethodCheck.new(definition).problems
         own + rescue_problems(klass, definition).reject { |found| own.any? { |known| known.message == found.message } }
       end
+      methods + ExperimentCheck.new(klass).problems
     end
 
     def rescue_problems(klass, definition)
@@ -330,13 +330,6 @@ module Squishling
       rescue ConfigurationError, ArgumentError => e
         [Verification::Problem.new(label:, message: e.message)]
       end
-    end
-
-    # Every class has the default method (call) squished, whether or not it uses it.
-    def unused_default?(definition)
-      definition.name == ClassMethods::DEFAULT_METHOD && !definition.implemented? && definition.schema.nil?
-    rescue ConfigurationError, ArgumentError
-      false
     end
   end
 end

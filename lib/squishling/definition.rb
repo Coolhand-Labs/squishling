@@ -4,6 +4,9 @@ module Squishling
   # A squished method's settings, with per-method overrides falling back to class-level defaults.
   # `for_call` layers one call's `squish!` overrides on top.
   class Definition
+    include Layering
+    include Experiment::Arms
+
     # Matches the keys a squish! context: Hash may use.
     NAME_KEY = ->(key) { key.is_a?(String) || key.is_a?(Symbol) }
 
@@ -46,29 +49,10 @@ module Squishling
     def for_call(purpose: nil, append_to_purpose: nil, context: nil, model: nil, escalation: nil,
       provider: nil, params: nil, cache: nil, harness: nil, max_total_output_tokens: nil,
       max_total_input_tokens: nil)
-      call_path = ModelPath.declare(model, escalation, "#{label} squish!")
-      raise ConfigurationError, "#{label}: squish! provider: needs a model: or escalation:" if provider && !call_path
-
       check_context!(context)
-
-      appended = Appendices.normalize(append_to_purpose, "#{label} squish!") unless append_to_purpose.nil?
-      call_params = params && Params.normalize(params, "#{label} squish! params")
-      call_cache = Cache.normalize(cache, "#{label} squish! cache")
-      call_harness = Harness.normalize(harness, "#{label} squish!") unless harness.nil?
-      call_budget = Budget.build("#{label} squish!", output: max_total_output_tokens, input: max_total_input_tokens)
-      self.class.new(
-        klass:, name:, output_schema: @output_schema, predicate: @predicate, fallback: @fallback,
-        validator: @validator, sanitizer: @sanitizer, squawk: @squawk, squawk_on: @squawk_on, call_id: @call_id,
-        purpose: purpose || @purpose,
-        append_to_purpose: [*@append_to_purpose, *appended],
-        model: call_path || @model, provider: call_path ? provider : @provider,
-        # merge, not Params.resolve: a nil at the method level must still unset the class's key.
-        params: call_params ? (@params || {}).merge(call_params) : @params,
-        cache: [call_cache, @cache].find { |level| !level.nil? },
-        harness: call_harness || @harness, budget: @budget.merge(call_budget),
-        call_context: @call_context.merge((context || {}).transform_keys(&:to_sym)),
-        handed_off: true # only squish! builds a definition this way; it is not part of a declared one
-      )
+      # handed_off: only squish! builds a definition this way; it is not part of a declared one.
+      overlay("squish!", { purpose:, append_to_purpose:, model:, escalation:, provider:, params:, cache:, harness:,
+                           max_total_output_tokens:, max_total_input_tokens: }, context:, handed_off: true)
     end
 
     # This definition for an apprentice's shadow run of a call: the same settings, its requests marked as the
@@ -183,8 +167,11 @@ module Squishling
     # redeclaration doesn't drop an earlier one's). All of them run.
     def sanitizers = [*Squishling.config.sanitizers, *klass.squishling_sanitizers, *@sanitizer].compact
 
-    # The squish_fallback handler: the method's, else the class's (nil when there is none).
+    # The squish_fallback handler: the method's, else the class's (nil when there is none). A challenger that answers
+    # the call differently has none: the champion answers when it fails (see Experiment::Trial).
     def fallback
+      return if @arm == :challenger && @trial&.challenging? && @trial.exposed?
+
       @fallback || klass.squishling_fallback
     end
 
@@ -242,6 +229,7 @@ module Squishling
       raise unless handler
 
       Squishling.config.logger&.warn("[Squishling] #{label} LLM failed, using fallback: #{e.message}")
+      @trial&.fallback_answered!
       coerce(receiver.instance_exec(e, **inputs, &handler))
     end
 
@@ -251,14 +239,15 @@ module Squishling
       schema ? build_result(value, squished: false) : value
     end
 
-    # A result of this schema's own class passes through; any other result is re-validated via to_h.
+    # A result of this schema's own class passes through; any other result is re-validated via to_h, against the
+    # schema the call checks (a challenger's redeclared fields included).
     def build_result(attrs, squished:)
       raise ConfigurationError, "#{label} has no output_schema" unless schema
       return attrs if schema.result_class && attrs.is_a?(schema.result_class)
 
       attrs = attrs.to_h if attrs.is_a?(Result::Instance)
       data, errors = jsonify_return(attrs)
-      errors = InvalidOutputError::Detail.from(schema.validate(data), :schema) if errors.empty?
+      errors = InvalidOutputError::Detail.from(call_schema.validate(data), :schema) if errors.empty?
       raise InvalidOutputError.new(errors:, raw: attrs, source: "Deterministic") if errors.any?
 
       schema.build(data, squished:)

@@ -51,6 +51,12 @@ module Squishling
       KeywordHook.validate(hook, where, name: "squawk", keywords: KEYWORDS)
     end
 
+    # Where a method's reports go: its squawk hook, then the outer-loop agent's report when it defines one and squawk
+    # isn't silenced for the method. Both are callables taking the report's keywords.
+    def sinks(definition)
+      [definition.squawk, (OuterLoopAgent.reporter unless definition.squawk_silenced?)].compact
+    end
+
     # Calls the hook with the keywords it declares, or all of them when it takes **, so new metadata fields
     # never break an existing lambda. Exceptions it raises are the user's own and propagate as-is.
     def call(hook, **)

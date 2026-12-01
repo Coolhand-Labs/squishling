@@ -155,3 +155,136 @@ the Coolhand server, which matches the two by `client_unique_id`. Coolhand's `cr
 failure and never retries it, and Squishling doesn't either. With a [background runner](apprentice.md#running-it-in-the-background),
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
+
+## Experiments
+
+Under an [experiment](experiments.md), the Coolhand outer-loop agent sends Coolhand what it needs to judge each arm.
+Squishling assigns the arms and reports. Coolhand decides which arm wins. Times are ISO 8601 UTC. Nothing here ever
+carries a call's inputs or output, or the value a call was split by.
+
+### Tags on each log
+
+Each request's log keeps its usual declared workload and template keys (`Class#method/squish:L1`, …; declared, not
+matched), so the champion's history stays continuous and a challenger's requests land in the same templates. With a
+coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and `fingerprint:`, each log also carries three
+tags, stored in `metadata.coolhand_declared` next to the template:
+
+- `experiment_key`: `"Class#method/name"`
+- `arm`: `"champion"` or `"challenger"`
+- `fingerprint`: the challenger's fingerprint
+
+Filter a template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's
+requests apart. With an older gem, logs aren't tagged; each exposure's `request_ids` still join them to their arm.
+
+### Registration, exposures, and endings
+
+With a coolhand gem that has `Coolhand.experiment_service` (`register`, `expose`, and `ended`), the agent sends three
+kinds of message. It calls the service on the call's thread and expects the gem to queue what it sends, as it does its
+logs. A service that raises is logged, never raised into the call. Without the service, only the tags and the loss
+feedback (below) are sent.
+
+**`experiment.registered`** is sent by each process the first time it reports an exposure for an experiment at a
+fingerprint and `traffic_percent`, so a ramp (which keeps the fingerprint) is registered again. Coolhand upserts it on
+`(experiment_key, fingerprint)`, keeping the latest `traffic_percent` (the earliest `sent_at` at a share is when the
+ramp reached the fleet). A new fingerprint for the same key is a new revision of the same experiment. The challenger's
+requests use the champion's templates, so the fingerprint, not a template, names the revision.
+
+```json
+{
+  "type": "experiment.registered",
+  "experiment_key": "TicketTriage#call/haiku_is_enough",
+  "name": "haiku_is_enough",
+  "workload": "TicketTriage#call",
+  "fingerprint": "3f9a1c2b4d5e",
+  "hypothesis": { "text": "Haiku triages as well as Sonnet, for less",
+                  "lowers": ["cost"], "raises": [], "holds": ["feedback", "failures"] },
+  "window": { "starts_at": "2026-12-01T00:00:00.000Z", "ends_at": "2026-12-21T00:00:00.000Z" },
+  "unit": { "kind": "input", "name": "account_id" },
+  "traffic_percent": 20.0,
+  "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
+  "squawk_on_end": false,
+  "squishling_version": "0.9.0",
+  "sent_at": "2026-12-01T09:14:02.000Z"
+}
+```
+
+- `unit.kind` is `"call"` (no `name`), `"input"` (`name` is the input's name), or `"rule"` (`name` is the Proc's
+  `"file:line"`).
+- `challenger.settings` holds only what changed, as declared. Prompt text (`purpose`, `append_to_purpose`, and
+  an `output_schema_override`'s field declarations) is sent in full, since Coolhand already receives the rendered system prompt
+  with every log. A Proc is `{ "rule": "file:line" }`, a class is its name, and `revert_on` is a list of class
+  names.
+- `window.starts_at` is `null` when the experiment has no start. Both are sent in UTC, whatever zone the app read a
+  date-only String in (see [Declaring it](experiments.md#declaring-it)).
+
+**`experiment.exposure`** is sent once per exposed call, on either arm, after its result is final. Coolhand dedupes on
+`(experiment_key, call_id)`. An exposure may arrive before its registration, so Coolhand keeps it and links it later.
+
+```json
+{
+  "type": "experiment.exposure",
+  "experiment_key": "TicketTriage#call/haiku_is_enough",
+  "fingerprint": "3f9a1c2b4d5e",
+  "arm": "challenger",
+  "unit_bucket": 1742,
+  "traffic_percent": 20.0,
+  "call_id": "0b6f…",
+  "request_ids": ["0b6f….1", "0b6f….2"],
+  "accepted_request_id": "0b6f….2",
+  "occurred_at": "2026-12-03T15:02:11.000Z",
+  "facts": {
+    "squished": true,
+    "tokens": { "input": 812, "output": 64, "cache_read": 0, "cache_write": 512 },
+    "latency_ms": 1420,
+    "attempts": 2,
+    "fallback": false,
+    "reverted": false,
+    "error": null,
+    "error_message": null
+  }
+}
+```
+
+- `request_ids` are the `client_unique_id`s of the call's logs, on both arms, the champion's after a revert included.
+  `accepted_request_id` produced the result (`null` when an implementation answered). Later feedback on any of them
+  counts toward this exposure's arm.
+- `unit_bucket` (0–9999) is the same for every call of one unit. Cluster by it, not by call, when the experiment splits
+  by an input or a rule: one unit's calls are correlated. Each bucket holds whole units, so this is sound, and
+  slightly conservative when units share a bucket.
+- `traffic_percent` is the challenger's share when the call was assigned. The challenger has exactly the buckets below
+  `traffic_percent × 100`, which checks the observed split against the intended one. It is on every exposure because
+  a ramp doesn't change the fingerprint: analyze each share apart after one.
+- `squished` is true when the model's answer was accepted, false when an implementation or `squish_fallback`
+  answered.
+- `reverted: true` means the challenger failed and the champion answered. **Count it as one loss for the challenger.**
+  `error` is the error's class, and `error_message` (set only then, cut to 1,000 characters) can quote a model-chosen
+  key name or a message the developer wrote.
+- The signals Squishling computes come from these facts: `cost`, `latency` (`latency_ms`), `failures`
+  (`attempts > 1`, `reverted`, or `fallback`), and `squished`. Price `cost` through `request_ids`: each request's log
+  has its model and token counts, so a cheap model and an expensive one compare in money, not tokens. `tokens` is the
+  call's unpriced total. `feedback` is the like/dislike rate on the
+  joined requests. Any other signal name is one the app records itself.
+
+**`experiment.ended`** is sent once per process, the first time it finds the window closed. A fleet sends many, so
+dedupe on `(experiment_key, fingerprint)`. Close the experiment at `window.ends_at` regardless, since a process that
+gets no traffic never sends this.
+
+```json
+{ "type": "experiment.ended", "experiment_key": "TicketTriage#call/haiku_is_enough",
+  "fingerprint": "3f9a1c2b4d5e", "ended_at": "2026-12-21T00:00:00.000Z", "noticed_at": "2026-12-21T00:03:40.000Z" }
+```
+
+### Loss feedback
+
+When a challenger that reverted had made requests, the agent also sends a `dislike` feedback on its last one (the
+exposure's `loss_request_id`), with the error's message as the explanation, from the background worker. This puts the
+loss on the request's log too. Like every feedback Squishling sends (apprentice and validation feedback included), it
+is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling-experiment"`, the others with
+`"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts. `config.coolhand_rejection_feedback = false` stops it,
+and leaves `error_message` out of exposures (`null`), so no error message reaches Coolhand.
+
+### What Coolhand relies on
+
+- The arm is decided by Squishling. Coolhand never assigns one.
+- Every exposure is reported, so the count is complete: a call without an exposure wasn't exposed.
+- Messages can arrive out of order and more than once. Upsert registrations, dedupe exposures and endings.

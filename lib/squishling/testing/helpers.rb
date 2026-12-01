@@ -82,6 +82,14 @@ module Squishling
       def with_apprentice(capture = capture_apprentice, &)
         Testing.with_apprentice(capture, &)
       end
+
+      def with_challenger(klass, experiment, &)
+        Testing.with_challenger(klass, experiment, &)
+      end
+
+      def with_champion(klass, experiment, &)
+        Testing.with_champion(klass, experiment, &)
+      end
     end
   end
 end

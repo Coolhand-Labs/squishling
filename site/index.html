@@ -761,6 +761,42 @@ end</code></pre>
   <p class="pull">When the agreement is high enough, squish the cheap, boring cases. Keep the Ruby where it still wins.</p>
 </section>
 
+<section id="experiments" data-toc="Test it live">
+  <p class="kicker">Then put it in front of users</p>
+  <h2>Let a challenger take on your champion</h2>
+  <p>Apprentice mode measures a model in secret. An experiment puts one change in front of real users: a cheaper
+  model, a new prompt, stricter rules for a field, a judge, or more of the calls squished. The method as declared is
+  the <em>champion</em>; the <em>challenger</em> changes one thing and serves a share of the traffic until the end
+  date. Both return the same checked, typed result: a challenger can change a field&rsquo;s rules, never its type, so
+  your code never sees the difference.</p>
+<pre><code>class TicketTriage
+  include Squishling
+
+  squishling model: "claude-sonnet-5-5"
+  ...
+
+  squish_experiment :haiku_is_enough do
+    hypothesis "Haiku triages as well as Sonnet, for less",
+      lowers: :cost, holds: [:feedback, :failures]
+    window starts_at: "2026-12-01", ends_at: "2026-12-21"
+    split_by :account_id # one account, one arm
+    challenger traffic_percent: 20, model: "claude-haiku-4-5"
+  end
+end</code></pre>
+  <div class="cols three">
+    <div class="card"><h3>One change, one challenger</h3><p>Change a model, a prompt, a field&rsquo;s rules, a harness,
+    or which code runs.
+    Compare two ideas by crowning one winner, then challenging it with the next.</p></div>
+    <div class="card"><h3>Never fails a call</h3><p>When the challenger can&rsquo;t answer, the call reverts to the
+    champion, and the challenger takes the loss. A setup mistake or a bug in your own code still surfaces.</p></div>
+    <div class="card"><h3>Judged by your agent</h3><p>Every request and every call is tagged with its arm. Coolhand
+    Labs, or your own outer-loop agent, collects the feedback and decides.</p></div>
+  </div>
+  <p class="pull">Measure it in secret, <em>test it in front of users</em>, then make the winner the code.</p>
+  <p>The hypothesis, the window, how calls are split, and what happens when a challenger fails are all in the
+  <a href="https://github.com/Coolhand-Labs/squishling/blob/main/docs/experiments.md">experiments docs</a>.</p>
+</section>
+
 <section id="number" data-toc="Measure in tokens">
   <p class="kicker">Put a number on it</p>
   <h2>Measure your tech debt in tokens</h2>
@@ -839,7 +875,7 @@ gem "squishling"</code></pre>
   <p>Requires Ruby 3.3 or newer. The
   <a href="https://github.com/Coolhand-Labs/squishling#readme">README</a> covers each use case, and the
   <a href="https://github.com/Coolhand-Labs/squishling/tree/main/docs">docs</a> cover routing, files and sanitizing,
-  schemas, configuration, failure handling, harnesses, apprentice mode and measuring token spend.</p>
+  schemas, configuration, failure handling, harnesses, apprentice mode, experiments and measuring token spend.</p>
   <h3>On the roadmap</h3>
   <ul class="plain">
     <li>Framework-specific defaults.</li>

@@ -18,14 +18,23 @@ module Squishling
 
     # What Squishling.with_call_id yields: the id the block supplied, and, once the call that claimed it has ended,
     # the id of the request whose output it accepted. Requests are numbered as they start, so after a retry or an
-    # escalation that is not always "<call_id>.1".
+    # escalation that is not always "<call_id>.1". experiment and arm name the experiment that assigned the call
+    # ("Class#method/name") and the arm it got (:champion or :challenger), or are nil.
     class Handle
-      attr_reader :call_id, :accepted_request_id
+      attr_reader :call_id, :accepted_request_id, :experiment, :arm
 
       def initialize(call_id)
         @call_id = call_id
         @claimed = false
         @accepted_request_id = nil
+        @experiment = nil
+        @arm = nil
+      end
+
+      # Records the experiment arm the claiming call was assigned. Not public API.
+      def assign!(experiment, arm) # :nodoc:
+        @experiment = experiment
+        @arm = arm
       end
 
       # Marks the id taken, and returns whether it was free. Not public API.
@@ -40,7 +49,10 @@ module Squishling
         @accepted_request_id = request_id
       end
 
-      def inspect = "#<#{self.class} call_id=#{call_id.inspect} accepted_request_id=#{accepted_request_id.inspect}>"
+      def inspect
+        assigned = experiment ? " experiment=#{experiment.inspect} arm=#{arm.inspect}" : ""
+        "#<#{self.class} call_id=#{call_id.inspect} accepted_request_id=#{accepted_request_id.inspect}#{assigned}>"
+      end
       alias_method :to_s, :inspect
     end
 

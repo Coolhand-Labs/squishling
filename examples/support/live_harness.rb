@@ -252,6 +252,37 @@ module LiveHarness
     pdf.b
   end
 
+  # An experiment: the challenger adds a sentence to the purpose for half the reviewers.
+  class ExperimentedSentiment
+    include Squishling
+
+    purpose "Classify the sentiment of the review."
+    output_schema { string :sentiment, enum: %w[positive negative neutral] }
+
+    squish_experiment :careful do
+      hypothesis "Asking for care doesn't change a clear answer", holds: :feedback
+      window ends_at: "2999-01-01"
+      split_by :reviewer
+      challenger traffic_percent: 50, append_to_purpose: "Read the whole review before you answer."
+    end
+  end
+
+  # Records experiment exposures, passing each request on to the outer-loop agent the script set up (if any).
+  class ExposureRecorder
+    attr_reader :exposures
+
+    def initialize(previous)
+      @previous = previous.respond_to?(:around) ? previous : nil
+      @exposures = []
+    end
+
+    def around(call, &)
+      @previous ? @previous.around(call, &) : yield
+    end
+
+    def experiment(exposure) = @exposures << exposure
+  end
+
   # Fallback that must never run for a setup mistake.
   class Echo
     include Squishling
@@ -305,6 +336,25 @@ module LiveHarness
   TEXT
 
   SCENARIOS = [
+    # "cal" hashes to the champion and "ada" to the challenger: assignment is a fixed hash, the same in every run.
+    Scenario.new("an experiment serves both arms the same result type, and reports each exposure", lambda do
+      previous = Squishling.config.outer_loop_agent
+      recorder = ExposureRecorder.new(previous)
+      Squishling.config.outer_loop_agent = recorder
+      review = "Absolutely love it: fast shipping, great quality, works perfectly."
+      champion = ExperimentedSentiment.call(review:, reviewer: "cal")
+      challenger = ExperimentedSentiment.call(review:, reviewer: "ada")
+      check(champion.instance_of?(challenger.class), "#{champion.class} vs #{challenger.class}")
+      check([champion, challenger].all? { |result| result.sentiment == "positive" },
+        "sentiments were #{[champion, challenger].map(&:sentiment).inspect}")
+      arms = recorder.exposures.map(&:arm)
+      check(arms == %i[champion challenger], "exposures were #{arms.inspect}")
+      check(recorder.exposures.all? { |exposure| exposure.facts.squished && exposure.request_ids.one? },
+        "unexpected facts: #{recorder.exposures.map { |exposure| exposure.facts.to_h }.inspect}")
+      "champion and challenger both positive"
+    ensure
+      Squishling.config.outer_loop_agent = previous
+    end),
     Scenario.new("routing predicate sends unhardened input to the LLM", lambda {
       result = InvoiceParser.call(vendor: "globex", text: INVOICE_TEXT)
       check(result.squished?, "expected an LLM result")

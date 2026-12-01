@@ -1,0 +1,1037 @@
+# frozen_string_literal: true
+
+require "logger"
+
+RSpec.describe "Squishling experiments" do
+  # An outer-loop agent that records what it is told about experiments, and each request's Call.
+  let(:agent) do
+    Class.new do
+      attr_reader :exposures, :endings, :calls
+
+      def initialize
+        @exposures = []
+        @endings = []
+        @calls = []
+      end
+
+      def around(call)
+        @calls << call
+        yield
+      end
+
+      def experiment(exposure) = @exposures << exposure
+      def experiment_ended(ending) = @endings << ending
+    end.new
+  end
+  let(:log) { StringIO.new }
+  let(:haiku_only) do
+    proc do
+      hypothesis "Haiku is enough", lowers: :cost, holds: %i[feedback failures]
+      window ends_at: "2999-01-01"
+      challenger traffic_percent: 50, model: "haiku"
+    end
+  end
+
+  before do
+    Squishling.configure do |config|
+      config.outer_loop_agent = agent
+      config.logger = Logger.new(log)
+    end
+  end
+
+  # The one item of a list that should hold exactly one.
+  def sole(list)
+    expect(list.size).to eq(1)
+    list.first
+  end
+
+  # Answers by model: each request gets the reply its model maps to (an exception is raised).
+  def answer_by_model(replies)
+    stub_llm
+    fake_adapter.responder = lambda do |request|
+      replies.fetch(request.model) { raise "unexpected model #{request.model.inspect}" }
+    end
+  end
+
+  def triage_class(&experiment)
+    Class.new do
+      include Squishling
+
+      squishling model: "sonnet"
+      purpose "Triage the ticket."
+      output_schema do
+        string :priority, description: "How urgent."
+      end
+
+      def self.to_s = "Triage"
+
+      squish_experiment(:haiku, &experiment)
+    end
+  end
+
+  describe "declaring" do
+    it "builds the experiment, with a fingerprint of what the challenger changes" do
+      klass = triage_class(&haiku_only)
+
+      experiment = klass.squishling_experiment(:call)
+      expect(experiment.name).to eq(:haiku)
+      expect(experiment.hypothesis.to_h).to eq(text: "Haiku is enough", lowers: [:cost], raises: [],
+        holds: %i[feedback failures])
+      expect(experiment.ends_at).to eq(Time.utc(2999, 1, 1))
+      expect(experiment.fingerprint).to match(/\A\h{12}\z/)
+      expect(experiment.challenger_summary).to eq(changed: ["model"], settings: { "model" => "haiku" })
+      expect(experiment.key("Triage#call")).to eq("Triage#call/haiku")
+      expect(experiment).to be_frozen
+    end
+
+    it "keeps the fingerprint across a ramp, and changes it with the treatment" do
+      fingerprint = lambda do |percent, model|
+        triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: percent, model:
+        end.squishling_experiment(:call).fingerprint
+      end
+
+      expect(fingerprint.call(10, "haiku")).to eq(fingerprint.call(20, "haiku"))
+      expect(fingerprint.call(10, "haiku")).not_to eq(fingerprint.call(10, "opus"))
+    end
+
+    it "is inherited by subclasses" do
+      klass = triage_class(&haiku_only)
+
+      expect(Class.new(klass).squishling_experiment(:call).name).to eq(:haiku)
+    end
+
+    it "reads dates in UTC, keeps an offset, and takes a Date or a Time" do
+      runs = lambda do |value|
+        triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: value
+          challenger traffic_percent: 5, model: "haiku"
+        end.squishling_experiment(:call).ends_at
+      end
+
+      expect(runs.call("2999-01-01 10:30")).to eq(Time.utc(2999, 1, 1, 10, 30))
+      expect(runs.call("2999-01-01T10:30:00+02:00")).to eq(Time.utc(2999, 1, 1, 8, 30))
+      expect(runs.call(Date.new(2999, 1, 1))).to eq(Time.utc(2999, 1, 1))
+      expect(runs.call(Time.utc(2999, 2, 3))).to eq(Time.utc(2999, 2, 3))
+    end
+
+    it "reads a date String in Time.zone when there is one (Rails)" do
+      zone = Object.new.tap { |object| object.define_singleton_method(:parse) { |_text| Time.utc(2999, 5, 5) } }
+      Time.define_singleton_method(:zone) { zone }
+      begin
+        ends = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-05-05"
+          challenger traffic_percent: 5, model: "haiku"
+        end.squishling_experiment(:call).ends_at
+      ensure
+        Time.singleton_class.remove_method(:zone)
+      end
+
+      expect(ends).to eq(Time.utc(2999, 5, 5))
+    end
+
+    {
+      "no hypothesis" => [proc {
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, model: "haiku"
+      }, /needs a hypothesis/],
+      "no window" => [proc {
+        hypothesis "x", lowers: :cost
+        challenger traffic_percent: 5, model: "haiku"
+      }, /needs a window with ends_at:/],
+      "no challenger" => [proc {
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+      }, /needs a challenger/],
+      "two challengers" => [proc {
+        challenger traffic_percent: 5, model: "haiku"
+        challenger traffic_percent: 5, model: "opus"
+      }, /declares challenger twice; an experiment has one challenger/],
+      "a hypothesis without signals" => [proc { hypothesis "x" }, /needs lowers:, raises:, or holds:/],
+      "a hypothesis without text" => [proc { hypothesis lowers: :cost }, /needs its text/],
+      "a signal in two lists" => [proc { hypothesis "x", lowers: :cost, holds: :cost }, /names :cost in more than one/],
+      "a signal that isn't a name" => [proc { hypothesis "x", lowers: 3 }, /signals must be Symbols/],
+      "an end before the start" => [proc {
+        window starts_at: "2999-02-01", ends_at: "2999-01-01"
+      }, /ends_at: must be after starts_at:/],
+      "a date that isn't one" => [proc { window ends_at: "soon" }, /ends_at: must be a date or time/],
+      "no end" => [proc { window starts_at: "2999-01-01" }, /window needs ends_at:/],
+      "a squawk_on_end that isn't a boolean" => [proc {
+        window ends_at: "2999-01-01", squawk_on_end: 1
+      }, /true or false/],
+      "a bad split" => [proc { split_by 3 }, /split_by must name an input or be a Proc/],
+      "no traffic_percent" => [proc { challenger model: "haiku" }, /traffic_percent: above 0 and below 100/],
+      "a traffic_percent of 100" => [proc { challenger traffic_percent: 100, model: "haiku" }, /below 100/],
+      "a traffic_percent below a bucket" => [proc { challenger traffic_percent: 0.001, model: "haiku" }, /above 0/],
+      "a change to the contract" => [proc { challenger traffic_percent: 5, output_schema: {} }, /method's contract/],
+      "an unknown key" => [proc { challenger traffic_percent: 5, colour: "red" }, /doesn't take :colour/],
+      "an adapter without a model" => [proc {
+        challenger traffic_percent: 5, adapter: :local
+      }, /adapter: needs model:/],
+      "an adapter with an escalation" => [proc {
+        challenger traffic_percent: 5, model: "a", escalation: ["b"], adapter: :local
+      }, /adapter: goes on each escalation: step/],
+      "a squish: that isn't a rule" => [proc { challenger traffic_percent: 5, squish: :yes }, /squish: must be true/],
+      "an implementation that isn't a name" => [proc { challenger traffic_percent: 5, implementation: 3 },
+                                                /implementation: must name an instance method/],
+      "revert_on a Squishling error" => [proc {
+        challenger traffic_percent: 5, model: "haiku", revert_on: [Squishling::InvalidOutputError]
+      }, /can't name Squishling's own errors/],
+      "revert_on a non-StandardError" => [proc {
+        challenger traffic_percent: 5, model: "haiku", revert_on: [NotImplementedError]
+      }, /inherit StandardError/],
+      "a challenger that changes nothing" => [proc { challenger traffic_percent: 5 }, /changes nothing/],
+      "a challenger that only names reverts" => [proc { challenger traffic_percent: 5, revert_on: [IOError] },
+                                                 /changes nothing/],
+      "a provider without a model" => [proc {
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, provider: :openai
+      }, /challenger provider: needs a model:/],
+      "an override that changes a field's type" => [proc {
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger(traffic_percent: 5) { output_schema_override { integer :priority } }
+      }, /priority must keep its type in the output schema/],
+      "an override of a field the schema lacks" => [proc {
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger(traffic_percent: 5) { output_schema_override { string :team } }
+      }, /the output schema has no field team/],
+      "an override with no fields" => [proc {
+        challenger(traffic_percent: 5) { output_schema_override { nil } }
+      }, /declares no fields/],
+      "a challenger block without an override" => [proc {
+        challenger(traffic_percent: 5) { nil }
+      }, /block needs an output_schema_override/],
+      "two output_schema_overrides" => [proc {
+        challenger(traffic_percent: 5) do
+          output_schema_override { string :priority, description: "a" }
+          output_schema_override { string :priority, description: "b" }
+        end
+      }, /output_schema_override twice/],
+      "an output_schema_override without a block" => [proc {
+        challenger(traffic_percent: 5) { output_schema_override }
+      }, /needs a block/]
+    }.each do |what, (body, message)|
+      it "refuses #{what}" do
+        expect { triage_class(&body) }.to raise_error(Squishling::ConfigurationError, message)
+      end
+    end
+
+    it "checks an override against the method it tests, leaving an experiment without a method to verify" do
+      single = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage."
+        squish(:triage) { string :priority }
+      end
+      expect do
+        single.squish_experiment(:x) do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger(traffic_percent: 5) { output_schema_override { string :priority, description: "y" } }
+        end
+      end.not_to raise_error
+
+      two = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage."
+        output_schema { string :a } # so call is in use too: the experiment can't tell which method it tests
+        squish(:triage) { string :priority }
+
+        def self.to_s = "Two"
+      end
+      expect do
+        two.squish_experiment(:y) do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger(traffic_percent: 5) { output_schema_override { string :priority, description: "y" } }
+        end
+      end.not_to raise_error
+      expect(Squishling.verify(two).problems.map(&:message)).to include(a_string_starting_with("needs on:"))
+    end
+
+    it "refuses a name that isn't one, an on: that isn't a method name, and a missing block" do
+      klass = triage_class(&haiku_only)
+
+      expect { klass.squish_experiment("bad name") { nil } }.to raise_error(Squishling::ConfigurationError, /name/)
+      expect { klass.squish_experiment(:other, on: 3) { nil } }.to raise_error(Squishling::ConfigurationError, /on:/)
+      expect { klass.squish_experiment(:other) }.to raise_error(Squishling::ConfigurationError, /needs a block/)
+    end
+
+    it "refuses a second experiment on the same method" do
+      klass = triage_class(&haiku_only)
+
+      expect { klass.squish_experiment(:again, &haiku_only) }
+        .to raise_error(Squishling::ConfigurationError, /already has an experiment/)
+    end
+  end
+
+  describe "assignment" do
+    let(:assignment) { Squishling::Experiment::Assignment }
+
+    it "hashes a unit to the same bucket in every process (pinned, so a change to the hash can't slip in)" do
+      expect(assignment.bucket("Triage#call/haiku", "acct-1")).to eq(9622)
+      expect(assignment.bucket("Triage#call/other", "acct-1")).not_to eq(9622)
+    end
+
+    it "only moves units from the champion to the challenger when the share grows" do
+      buckets = (1..2_000).map { |n| assignment.bucket("Triage#call/haiku", "acct-#{n}") }
+      at10 = buckets.map { |bucket| assignment.arm(bucket, 10) }
+      at20 = buckets.map { |bucket| assignment.arm(bucket, 20) }
+
+      expect(at10.zip(at20)).not_to include(%i[challenger champion])
+      expect(at10.count(:challenger)).to be_within(80).of(200)
+      expect(at20.count(:challenger)).to be_within(100).of(400)
+    end
+
+    it "gives every call of one unit the same arm, and tags the calls" do
+      klass = triage_class do
+        hypothesis "Haiku is enough", lowers: :cost
+        window ends_at: "2999-01-01"
+        split_by :account_id
+        challenger traffic_percent: 50, model: "haiku"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+
+      by_account = (1..20).to_h do |n|
+        answers = Array.new(3) { klass.call(text: "x", account_id: "acct-#{n}").priority }
+        [n, answers.uniq]
+      end
+
+      expect(by_account.values).to all(satisfy { |answers| answers.size == 1 })
+      expect(by_account.values.flatten.uniq).to contain_exactly("high", "low")
+      buckets = agent.exposures.group_by(&:unit_bucket).transform_values { |list| list.map(&:arm).uniq }
+      expect(buckets.values).to all(satisfy { |arms| arms.size == 1 })
+      expect(agent.exposures.map(&:unit).uniq).to eq([{ kind: "input", name: "account_id" }])
+    end
+
+    it "groups by a Proc's unit, and says where the Proc is" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        split_by ->(text:, **) { text.split.first }
+        challenger traffic_percent: 50, model: "haiku"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+
+      klass.call(text: "acme one")
+      klass.call(text: "acme two")
+
+      first, second = agent.exposures
+      expect(first.unit_bucket).to eq(second.unit_bucket)
+      expect(first.unit).to include(kind: "rule", name: a_string_including("experiment_spec.rb:"))
+    end
+
+    it "sends a call whose unit is nil to the champion, unreported, and warns once" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        split_by :account_id
+        challenger traffic_percent: 99.99, model: "haiku"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      2.times { expect(klass.call(text: "x", account_id: nil).priority).to eq("high") }
+
+      expect(agent.exposures).to be_empty
+      expect(agent.calls.map(&:experiment)).to eq([nil, nil])
+      expect(log.string.scan("split_by gave nil").size).to eq(1)
+    end
+
+    it "resolves a declared call id once for a call whose unit is nil" do
+      ids = []
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        split_by ->(**) {}
+        challenger traffic_percent: 50, model: "haiku"
+      end
+      klass.squishling(call_id: lambda { |text:, **|
+        ids << text
+        text
+      })
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      klass.call(text: "t1")
+
+      expect(ids).to eq(["t1"])
+      expect(log.string).not_to include("gave an id a second time")
+    end
+
+    it "refuses a unit that isn't a String, Symbol, or Integer" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        split_by :account
+        challenger traffic_percent: 50, model: "haiku"
+      end
+
+      expect { klass.call(text: "x", account: Object.new) }
+        .to raise_error(Squishling::ConfigurationError, /split_by gave a Object/)
+    end
+
+    it "assigns nothing before the window opens, or with experiments turned off" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window starts_at: "2998-01-01", ends_at: "2999-01-01"
+        challenger traffic_percent: 99.99, model: "haiku"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      expect(klass.call(text: "x").priority).to eq("high")
+      expect(agent.exposures).to be_empty
+      expect(agent.calls.map(&:arm)).to eq([nil])
+    end
+
+    it "sends everyone to the champion when experiments are turned off" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 99.99, model: "haiku"
+      end
+      Squishling.config.experiments_enabled = false
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      expect(klass.call(text: "x").priority).to eq("high")
+      expect(agent.exposures).to be_empty
+    end
+
+    it "puts every call on a forced arm, whatever the window or the share" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window starts_at: "2998-01-01", ends_at: "2999-01-01"
+        challenger traffic_percent: 0.01, model: "haiku"
+      end
+      Squishling.config.experiments_enabled = false
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+
+      answer = Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call(text: "x").priority }
+
+      expect(answer).to eq("low")
+      expect(sole(agent.exposures).arm).to eq(:challenger)
+    end
+  end
+
+  describe "when the window has closed" do
+    let(:ended) do
+      triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2000-01-01", squawk_on_end: true
+        challenger traffic_percent: 99.99, model: "haiku"
+      end
+    end
+
+    it "sends everyone to the champion, and tells it once per process: log, agent, and squawk" do
+      reports = []
+      Squishling.config.squawk = ->(**report) { reports << report }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      2.times { expect(ended.call(text: "x").priority).to eq("high") }
+
+      expect(agent.exposures).to be_empty
+      ending = sole(agent.endings)
+      expect(ending.to_h).to include(experiment: "Triage#call/haiku", name: :haiku, label: "Triage#call",
+        ends_at: Time.utc(2000, 1, 1))
+      expect(ending.fingerprint).to eq(ended.squishling_experiment(:call).fingerprint)
+      expect(log.string.scan("the experiment ended").size).to eq(1)
+      notice = reports.find { |report| report[:metadata][:experiment_ended] }
+      expect(notice).to include(output: nil, error: nil)
+      expect(notice[:metadata]).to include(experiment: "Triage#call/haiku", final: true,
+        experiment_ended: Time.utc(2000, 1, 1))
+      expect(reports.count { |report| report[:metadata][:experiment_ended] }).to eq(1)
+    end
+
+    it "sends no squawk report without squawk_on_end:" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2000-01-01"
+        challenger traffic_percent: 5, model: "haiku"
+      end
+      reports = []
+      Squishling.config.squawk = ->(**report) { reports << report }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      klass.call(text: "x")
+
+      expect(reports.map { |report| report[:metadata][:experiment_ended] }).to eq([nil])
+      expect(agent.endings.size).to eq(1)
+    end
+  end
+
+  describe "a call on the challenger" do
+    def forced(klass, arm = :challenger, &)
+      Squishling::Experiment.forcing(klass, :haiku, arm, &)
+    end
+
+    it "makes its requests with the challenger's settings, tagged, and reports the exposure" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => FakeChat::Response.new({ "priority" => "low" }, "haiku",
+        { input_tokens: 10, output_tokens: 3, cache_read_tokens: 2 }))
+      squawked = []
+      Squishling.config.squawk = ->(metadata:, **) { squawked << metadata }
+
+      result = Squishling.with_call_id("ticket-9") do |handle|
+        forced(klass) { klass.call(text: "x") }.tap do
+          expect(handle.experiment).to eq("Triage#call/haiku")
+          expect(handle.arm).to eq(:challenger)
+          expect(handle.inspect).to include('experiment="Triage#call/haiku" arm=:challenger')
+        end
+      end
+
+      expect(result.priority).to eq("low")
+      fingerprint = klass.squishling_experiment(:call).fingerprint
+      call = sole(agent.calls)
+      expect(call.to_h).to include(experiment: "Triage#call/haiku", arm: :challenger, fingerprint:, model: "haiku",
+        call_id: "ticket-9", request_id: "ticket-9.1")
+      expect(sole(squawked)).to include(experiment: "Triage#call/haiku", arm: :challenger, fingerprint:,
+        rescued: false)
+      exposure = sole(agent.exposures)
+      expect(exposure.to_h).to include(experiment: "Triage#call/haiku", name: :haiku, label: "Triage#call",
+        arm: :challenger, fingerprint:, traffic_percent: 50.0, unit: { kind: "call" }, call_id: "ticket-9",
+        request_ids: ["ticket-9.1"], accepted_request_id: "ticket-9.1", loss_request_id: nil)
+      expect(exposure.unit_bucket).to eq(Squishling::Experiment::Assignment.bucket("Triage#call/haiku", "ticket-9"))
+      expect(exposure.facts.to_h).to include(squished: true, attempts: 1, fallback: false, reverted: false,
+        error: nil, error_message: nil, tokens: { input: 10, output: 3, cache_read: 2, cache_write: 0 })
+      expect(exposure.facts.latency_ms).to be_a(Integer)
+      expect(exposure.occurred_at).to be_utc
+    end
+
+    it "sends the challenger's field descriptions, and returns a result of the method's own type" do
+      klass = triage_class do
+        hypothesis "x", lowers: :corrections
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50 do
+          output_schema_override { string :priority, description: "One of low, medium, high." }
+        end
+      end
+      chats = stub_llm({ "priority" => "low" }, { "priority" => "high" })
+
+      challenger = forced(klass) { klass.call(text: "x") }
+      champion = forced(klass, :champion) { klass.call(text: "x") }
+
+      sent = chats.map { |chat| chat.schema.dig("schema", "properties", "priority", "description") }
+      expect(sent).to eq(["One of low, medium, high.", "How urgent."])
+      expect(challenger.class).to equal(champion.class)
+      expect(agent.exposures.map(&:arm)).to eq(%i[challenger champion])
+    end
+
+    it "holds the challenger's output to its own rules, with the champion's result type" do
+      klass = triage_class do
+        hypothesis "A third level helps", raises: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50 do
+          output_schema_override { string :priority, enum: %w[low medium high] }
+        end
+      end
+      klass.output_schema { string :priority, enum: %w[low high] }
+      answer_by_model("sonnet" => { "priority" => "medium" })
+
+      challenger = forced(klass) { klass.call(text: "x") }
+
+      expect(challenger.priority).to eq("medium")
+      expect(challenger).to be_a(klass.squishling_definition(:call).schema.result_class)
+      expect { forced(klass, :champion) { klass.call(text: "x") } }.to raise_error(Squishling::InvalidOutputError)
+    end
+
+    it "holds a challenger's implementation to the challenger's rules too" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :alt do
+          output_schema_override { string :priority, enum: %w[low high] }
+        end
+      end
+      klass.define_method(:call) { |text:| { priority: text } }
+      klass.define_method(:alt) { |text:| { priority: text } }
+
+      expect(forced(klass, :champion) { klass.call(text: "urgent") }.priority).to eq("urgent")
+      expect(forced(klass) { klass.call(text: "high") }.priority).to eq("high")
+      expect(forced(klass) { klass.call(text: "urgent") }.priority).to eq("urgent") # the champion, after a revert
+      expect(agent.exposures.last.facts.to_h).to include(reverted: true, error: "Squishling::InvalidOutputError")
+    end
+
+    it "holds neither the override class nor its rules in a cached Schema, so a reloaded class can be collected" do
+      rule = ->(value, **) { "bad" unless value == "x" }
+      override = Squishling::FieldValidation.create { string :priority, validate: rule }
+      schema = Squishling::Schema.for(Squishling::FieldValidation.create { string :priority })
+
+      changed = schema.with_overrides(override, "Triage#call")
+
+      held = [schema, changed].flat_map do |each|
+        each.instance_variables.map do |name|
+          each.instance_variable_get(name)
+        end
+      end
+      expect(held.none? { |value| value.equal?(rule) || value.equal?(override) }).to be(true)
+      expect(schema.instance_variable_get(:@overridden)).to be_a(ObjectSpace::WeakKeyMap)
+      expect(changed.field_validators).to eq(priority: rule)
+    end
+
+    it "replaces a redeclared field's validate: rule, keeps the others, and builds each override once" do
+      own = ->(value, **) { "must not be x" if value == "x" }
+      own.define_singleton_method(:description) { "Never x." }
+      theirs = ->(value, **) { "must not be y" if value == "y" }
+      schema = Squishling::Schema.for(Squishling::FieldValidation.create do
+        string :priority, validate: own, description: "Old."
+        string :team, validate: own
+      end)
+      override = Squishling::FieldValidation.create { string :priority, validate: theirs, description: "New." }
+
+      changed = schema.with_overrides(override, "Triage#call")
+
+      expect(changed.llm_schema.dig("schema", "properties", "priority", "description")).to eq("New.")
+      expect(changed.field_validators).to eq(priority: theirs, team: own)
+      expect(schema.field_validators).to eq(priority: own, team: own)
+      expect(changed.result_class).to equal(schema.result_class)
+      expect(schema.with_overrides(override, "Triage#call")).to equal(changed)
+    end
+
+    it "shows a judge the schema the challenger's samples were sent" do
+      klass = triage_class do
+        hypothesis "x", lowers: :corrections
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50 do
+          output_schema_override { string :priority, description: "One of low, medium, high." }
+        end
+      end
+      klass.squishling(harness: { type: :judged_squishsum, judge: { model: "jev", type: :judgment } })
+      stub_llm_chats([{ "priority" => "low" }], [{ "priority" => "high" }])
+      calls = stub_judgment({ choice: :a, probabilities: { a: 0.9, b: 0.1 } })
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("low")
+      expect(sole(calls)[:input][:output_schema].dig("properties", "priority", "description"))
+        .to eq("One of low, medium, high.")
+    end
+
+    it "uses the challenger's purpose, adapter, and params" do
+      klass = triage_class do
+        hypothesis "x", raises: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, purpose: "Triage it carefully.", model: "haiku", adapter: :fast,
+          params: { temperature: 0.2 }
+      end
+      chats = stub_llm({ "priority" => "low" })
+      Squishling.config.adapters = { fast: fake_adapter }
+
+      forced(klass) { klass.call(text: "x") }
+
+      expect(sole(chats).instructions).to start_with("Triage it carefully.")
+      expect(sole(chats).params).to include(temperature: 0.2)
+      expect(sole(agent.calls).adapter).to eq(:fast)
+    end
+
+    it "is not an exposure when the method's implementation answers and only settings differ" do
+      klass = triage_class(&haiku_only)
+      klass.define_method(:call) { |text:| { priority: text } }
+
+      expect(forced(klass) { klass.call(text: "low") }.priority).to eq("low")
+      expect(agent.exposures).to be_empty
+    end
+
+    it "counts a hand-off to the model as an exposure, unless squish!'s own arguments replace every change" do
+      klass = triage_class(&haiku_only)
+      klass.define_method(:call) { |model: nil, **| model ? squish!(model:) : squish! }
+      answer_by_model("haiku" => { "priority" => "low" }, "opus" => { "priority" => "high" })
+
+      forced(klass) { klass.call(text: "x") }
+      2.times { forced(klass) { klass.call(text: "x", model: "opus") } }
+
+      expect(sole(agent.exposures).facts.squished).to be(true)
+      expect(log.string.scan("squish!'s own arguments replace everything the challenger changes").size).to eq(1)
+    end
+
+    it "runs a squish: rule, counting only the calls the two arms route differently" do
+      klass = triage_class do
+        hypothesis "The model handles DHL", holds: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: ->(carrier:, **) { carrier != "ups" }
+      end
+      klass.squish_when { |carrier:, **| !%w[ups dhl].include?(carrier) }
+      klass.define_method(:call) { |carrier:| { priority: "parsed-#{carrier}" } }
+      stub_llm({ "priority" => "squished" }, { "priority" => "squished" })
+
+      answers = %w[ups dhl acme].map { |carrier| forced(klass) { klass.call(carrier:).priority } }
+
+      expect(answers).to eq(%w[parsed-ups squished squished])
+      exposure = sole(agent.exposures)
+      expect(exposure.facts.squished).to be(true)
+    end
+
+    it "routes every call with squish: true or false" do
+      klass = triage_class do
+        hypothesis "x", holds: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false
+      end
+      klass.squish_when { true }
+      klass.define_method(:call) { |text:| { priority: text } }
+
+      expect(forced(klass) { klass.call(text: "ruby") }.priority).to eq("ruby")
+      expect(sole(agent.exposures).facts.squished).to be(false)
+    end
+
+    it "runs the implementation: method with the call's arguments and block" do
+      klass = triage_class do
+        hypothesis "The streaming parser is faster", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :call_streaming
+      end
+      klass.define_method(:call) { |text, &block| { priority: "old #{text} #{block&.call}" } }
+      klass.define_method(:call_streaming) { |text, &block| { priority: "new #{text} #{block&.call}" } }
+      klass.send(:private, :call_streaming)
+
+      expect(forced(klass) { klass.call("x") { "!" } }.priority).to eq("new x !")
+      expect(forced(klass, :champion) { klass.call("x") { "!" } }.priority).to eq("old x !")
+      expect(agent.exposures.map(&:arm)).to eq(%i[challenger champion])
+      expect(agent.exposures.map { |exposure| exposure.facts.squished }).to eq([false, false])
+    end
+
+    it "keeps the outermost call's arm through recursion, reporting one exposure" do
+      klass = triage_class(&haiku_only)
+      klass.define_method(:call) do |depth:|
+        depth.zero? ? squish! : { priority: call(depth: depth - 1).priority }
+      end
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect(forced(klass) { klass.call(depth: 2) }.priority).to eq("low")
+      exposure = sole(agent.exposures)
+      expect(exposure.arm).to eq(:challenger)
+      expect(exposure.facts.squished).to be(false) # the outer call's implementation answered
+      expect(exposure.request_ids).to eq(["#{exposure.call_id}.1"])
+      expect(exposure.accepted_request_id).to be_nil
+      expect(agent.calls.map { |call| [call.arm, call.call_id] }).to eq([[:challenger, exposure.call_id]])
+    end
+  end
+
+  describe "when the challenger fails" do
+    def forced(klass, &)
+      Squishling::Experiment.forcing(klass, :haiku, :challenger, &)
+    end
+
+    it "lets the champion answer, and reports a loss with the error's message" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => { "priority" => 1 }, "sonnet" => { "priority" => "high" })
+      squawked = []
+      Squishling.config.squawk = ->(metadata:, **) { squawked << metadata }
+
+      result = Squishling.with_call_id("t1") { forced(klass) { klass.call(text: "x") } }
+
+      expect(result.priority).to eq("high")
+      exposure = sole(agent.exposures)
+      expect(exposure.arm).to eq(:challenger)
+      expect(exposure.request_ids).to eq(%w[t1.1 t1.2])
+      expect(exposure.loss_request_id).to eq("t1.1")
+      expect(exposure.accepted_request_id).to eq("t1.2")
+      expect(exposure.facts.to_h).to include(reverted: true, squished: true, attempts: 2,
+        error: "Squishling::InvalidOutputError")
+      expect(exposure.facts.error_message).to include("priority")
+      expect(agent.calls.map(&:arm)).to eq(%i[challenger champion])
+      expect(squawked.map { |metadata| metadata.slice(:arm, :rescued) })
+        .to eq([{ arm: :challenger, rescued: false }, { arm: :champion, rescued: true }])
+      expect(log.string).to include("Triage#call/haiku: the challenger failed (Squishling::InvalidOutputError)")
+    end
+
+    it "clears the handle's accepted request when the challenger's answer is dropped" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :alt, revert_on: [ArgumentError]
+      end
+      klass.define_method(:call) { |text:| { priority: "champion #{text}" } }
+      klass.define_method(:alt) do |text:|
+        squish!
+        raise ArgumentError, "after the hand-off #{text}"
+      end
+      answer_by_model("sonnet" => { "priority" => "low" })
+
+      handle = nil
+      result = Squishling.with_call_id("abc") do |given|
+        handle = given
+        forced(klass) { klass.call(text: "x") }
+      end
+
+      expect(result.priority).to eq("champion x")
+      expect(handle.accepted_request_id).to be_nil
+      expect(sole(agent.exposures).loss_request_id).to eq("abc.1")
+    end
+
+    it "falls back on a provider failure, and never runs squish_fallback for the challenger" do
+      klass = triage_class(&haiku_only)
+      fallbacks = []
+      klass.squish_fallback do |error, **|
+        fallbacks << error.class
+        { priority: "fallback" }
+      end
+      answer_by_model("haiku" => Squishling::LLMError.new("down"), "sonnet" => Squishling::LLMError.new("down"))
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("fallback")
+      expect(fallbacks).to eq([Squishling::LLMError])
+      expect(sole(agent.exposures).facts.to_h).to include(reverted: true, fallback: true, squished: false,
+        error: "Squishling::LLMError")
+    end
+
+    it "keeps squish_fallback for a call the arms answer the same way" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :alt
+      end
+      klass.squish_when { true }
+      klass.define_method(:alt) { |text:| { priority: text } }
+      klass.squish_fallback { |_error, **| { priority: "fallback" } }
+      answer_by_model("sonnet" => Squishling::LLMError.new("down"))
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("fallback")
+      expect(agent.exposures).to be_empty
+    end
+
+    it "runs a recursive call on the champion once the challenger has failed" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :alt, revert_on: [KeyError]
+      end
+      klass.define_method(:call) { |n:| n.zero? ? { priority: "champion" } : { priority: call(n: n - 1).priority } }
+      klass.define_method(:alt) { |n:| n.zero? ? { priority: "alt" } : raise(KeyError, "alt broke") }
+
+      expect(forced(klass) { klass.call(n: 1) }.priority).to eq("champion")
+      expect(sole(agent.exposures).facts.reverted).to be(true)
+    end
+
+    it "raises the call's own error when the agent's experiment raises too, and logs the agent's" do
+      klass = triage_class(&haiku_only)
+      agent.define_singleton_method(:experiment) { |_exposure| raise IOError, "agent down" }
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(Squishling::ConfigurationError, "bad key")
+      expect(log.string).to include("the outer-loop agent's experiment raised (IOError) while the call was failing")
+    end
+
+    it "lets the agent's own exception through when the call succeeded" do
+      klass = triage_class(&haiku_only)
+      agent.define_singleton_method(:experiment) { |_exposure| raise IOError, "agent down" }
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(IOError, "agent down")
+    end
+
+    it "raises a setup mistake instead of falling back" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(Squishling::ConfigurationError, "bad key")
+      expect(sole(agent.exposures).facts.to_h).to include(reverted: false, error: "Squishling::ConfigurationError",
+        error_message: nil)
+    end
+
+    context "with an implementation: that raises" do
+      let(:parse_error) { Class.new(StandardError) }
+
+      def streaming_class(revert_on)
+        error = parse_error
+        klass = triage_class do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, implementation: :call_streaming, revert_on: revert_on.call(error)
+        end
+        klass.define_method(:call) { |text:| { priority: "old #{text}" } }
+        klass.define_method(:call_streaming) { |text:| raise error, "can't read #{text}" }
+        klass
+      end
+
+      it "lets a bug propagate when revert_on: doesn't name it" do
+        klass = streaming_class(->(_) { [] })
+
+        expect { forced(klass) { klass.call(text: "x") } }.to raise_error(parse_error, "can't read x")
+        expect(sole(agent.exposures).facts.error).to eq(parse_error.name)
+      end
+
+      it "falls back on an error revert_on: names, or on any with StandardError" do
+        [->(error) { [error] }, ->(_) { [StandardError] }].each do |names|
+          klass = streaming_class(names)
+
+          expect(forced(klass) { klass.call(text: "x") }.priority).to eq("old x")
+        end
+        expect(agent.exposures.map { |exposure| exposure.facts.error_message }).to eq(["can't read x"] * 2)
+        expect(agent.exposures.map(&:loss_request_id)).to eq([nil, nil])
+      end
+    end
+
+    it "tries squish_rescue first, on the challenger's settings" do
+      parse_error = Class.new(StandardError)
+      klass = triage_class(&haiku_only)
+      klass.squish_rescue parse_error
+      klass.define_method(:call) { |text:| raise parse_error, text }
+      answer_by_model("haiku" => { "priority" => "rescued" })
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("rescued")
+      expect(sole(agent.exposures).facts.reverted).to be(false)
+    end
+
+    it "cuts a long error message" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :other, revert_on: [ArgumentError]
+      end
+      klass.define_method(:call) { |text:| { priority: text } }
+      klass.define_method(:other) { |**| raise ArgumentError, "x" * 2_000 }
+
+      forced(klass) { klass.call(text: "ok") }
+
+      expect(sole(agent.exposures).facts.error_message.length).to eq(1_000)
+    end
+  end
+
+  describe "an outer-loop agent without experiment" do
+    it "is not asked" do
+      plain = Object.new
+      plain.define_singleton_method(:around) { |_call, &block| block.call }
+      Squishling.config.outer_loop_agent = plain
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect(Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call(text: "x").priority }).to eq("low")
+    end
+  end
+
+  describe "Squishling.verify" do
+    it "passes a sound experiment" do
+      expect(Squishling.verify(triage_class(&haiku_only))).to be_ok
+    end
+
+    it "warns, without failing, about an experiment that has ended" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2000-01-01"
+        challenger traffic_percent: 5, model: "haiku"
+      end
+
+      report = Squishling.verify(klass)
+
+      expect(report).to be_ok
+      expect(report.warnings.map(&:to_s)).to eq([
+        "Triage squish_experiment :haiku: ended at 2000-01-01T00:00:00Z: every call gets the champion; make the " \
+        "winner the method's declaration and delete the experiment"
+      ])
+      expect(report.to_s).to include("no problems found\nWarnings:\n  Triage squish_experiment :haiku: ended")
+    end
+
+    it "finds what the experiment can't run with" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet", apprentice_mode: true
+        purpose "Triage."
+
+        def self.to_s = "Triage"
+
+        def call(text:) = { priority: text }
+        def faster(body:) = { priority: body }
+
+        squish_experiment :faster do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          split_by :account_id
+          challenger traffic_percent: 5, implementation: :faster, squish: ->(carrier:) { carrier } do
+            output_schema_override { string :team, description: "x" }
+          end
+        end
+
+        output_schema { string :priority } # after the experiment, so only verify can check the override
+      end
+
+      messages = Squishling.verify(klass).problems.map(&:message)
+
+      expect(messages).to include(
+        "runs apprentice mode too; a method uses one or the other",
+        "split_by names :account_id, which is not an input of the method (inputs: text)",
+        a_string_starting_with("challenger squish: requires carrier:"),
+        "challenger implementation: faster requires body:, which the method doesn't take",
+        "challenger implementation: faster doesn't accept text:, which the method takes (add **)",
+        "challenger output_schema_override: the output schema has no field team"
+      )
+    end
+
+    it "finds an implementation: the class doesn't define, and squish: false with no implementation" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, implementation: :nope, squish: false
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message)).to include(
+        "challenger squish: false needs an implementation to run",
+        "challenger implementation: names :nope, which the class doesn't define"
+      )
+    end
+
+    it "finds an implementation: that needs more positional arguments than the method takes" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, implementation: :other
+      end
+      klass.define_method(:call) { |text| { priority: text } }
+      klass.define_method(:other) { |text, extra| { priority: text + extra } }
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger implementation: other requires 2 positional argument(s), but the method takes 1")
+    end
+
+    it "finds an experiment that needs on:, names a method that isn't squished, or doubles up" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage."
+
+        def self.to_s = "Carrier"
+
+        squish(:status) { string :status }
+        squish(:customs) { string :code }
+      end
+      body = proc do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, model: "haiku"
+      end
+      klass.squish_experiment(:unaimed, &body)
+      klass.squish_experiment(:nowhere, on: :ghost, &body)
+
+      problems = Squishling.verify(klass).problems.map(&:to_s)
+
+      expect(problems).to include(
+        "Carrier squish_experiment :unaimed: needs on: to name its method (the class has 2 squished methods: " \
+        "status, customs)",
+        "Carrier squish_experiment :nowhere: on: names :ghost, which is not a squished method"
+      )
+
+      single = triage_class(&haiku_only)
+      single.squish_experiment(:twice, on: :call, &body)
+      expect(Squishling.verify(single).problems.map(&:message))
+        .to include("tests call, which already has an experiment; a method runs one experiment at a time")
+    end
+
+    it "checks the challenger's settings as a call resolves them" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 5, model: "haiku", adapter: :missing
+      end
+
+      problems = Squishling.verify(klass).problems
+
+      expect(problems.map(&:label)).to include("Triage#call/haiku challenger")
+    end
+  end
+end

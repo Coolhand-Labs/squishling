@@ -10,8 +10,12 @@ module Squishling
     # each log also carries the request's id (OuterLoopAgent::Call#request_id), and an apprentice's review (see
     # Apprentice) is sent as feedback on the request that produced the LLM's result: the Ruby result as the revised
     # output when they differ. Each message of a rejected response (see #invalid_output) is sent as disliking feedback
-    # on its request too. Used automatically when the coolhand gem is loaded and configured (see
-    # OuterLoopAgent.resolve). See docs/coolhand.md.
+    # on its request too. Under an experiment (see Experiment), each log is tagged with the experiment, arm, and
+    # fingerprint (with a coolhand gem whose with_context takes experiment:), each exposure and the experiment's
+    # registration go to Coolhand.experiment_service (when the gem has one), and a challenger that reverted is sent
+    # as disliking feedback on its last request. Every feedback Squishling sends is marked creator_type: "agent", so
+    # Coolhand doesn't count it as a person's verdict. Used automatically when the coolhand gem is loaded and
+    # configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
     class Coolhand
       REPORTER = "squishling"
 
@@ -24,8 +28,14 @@ module Squishling
       # How many rejected responses' feedback can be waiting to be sent at once; one beyond that is dropped and logged.
       MAX_PENDING_FEEDBACK = 100
 
+      # Marks every feedback Squishling sends as an agent's, not a person's.
+      CREATOR_TYPE = "agent"
+      # Who sends the feedback for a challenger that reverted (counted by Coolhand from the exposure, not again here).
+      EXPERIMENT_CREATOR = "squishling-experiment"
+
       FEEDBACK_LOCK = Mutex.new
-      private_constant :FEEDBACK_LOCK
+      EXPERIMENTS_LOCK = Mutex.new
+      private_constant :FEEDBACK_LOCK, :EXPERIMENTS_LOCK
 
       # Whether Coolhand is loaded, new enough to declare workloads, and set up to send logs.
       def self.available?
@@ -41,12 +51,43 @@ module Squishling
       end
 
       # Whether the coolhand gem can tag a log with Squishling's id for the request, which feedback then names.
-      def self.client_ids?
+      def self.client_ids? = context_keyword?(:client_unique_id)
+
+      # Whether the coolhand gem's with_context can tag a log with its experiment (experiment_key:, arm:, fingerprint:),
+      # which it stores in coolhand_declared, next to the declared template.
+      def self.experiment_tags? = %i[experiment_key arm fingerprint].all? { |name| context_keyword?(name) }
+
+      # Whether Coolhand.with_context takes the keyword.
+      def self.context_keyword?(keyword)
         ::Coolhand.method(:with_context).parameters.any? do |type, name|
-          KeywordHook::KEYWORD_TYPES.include?(type) && name == :client_unique_id
+          KeywordHook::KEYWORD_TYPES.include?(type) && name == keyword
         end
       rescue StandardError
         false
+      end
+      private_class_method :context_keyword?
+
+      # Whether the coolhand gem takes experiment registrations, exposures, and endings (Coolhand.experiment_service,
+      # with register, expose, and ended, each queued by the gem like its logs).
+      def self.experiment_service?
+        ::Coolhand.respond_to?(:experiment_service)
+      end
+
+      # Whether this process has registered the experiment at this fingerprint and traffic_percent (a ramp is sent
+      # again, so Coolhand knows the share it should see).
+      def self.registered?(key, fingerprint, traffic_percent)
+        EXPERIMENTS_LOCK.synchronize { (@registered ||= {}).key?([key, fingerprint, traffic_percent]) }
+      end
+
+      # Marks the experiment registered, once Coolhand took the registration (so one that failed is sent again with the
+      # next exposure; two threads may both send it, which Coolhand upserts).
+      def self.registered!(key, fingerprint, traffic_percent)
+        EXPERIMENTS_LOCK.synchronize { (@registered ||= {})[[key, fingerprint, traffic_percent]] = true }
+      end
+
+      # Forgets which experiments this process registered. For tests.
+      def self.reset_experiments!
+        EXPERIMENTS_LOCK.synchronize { @registered = {} }
       end
 
       # The one background worker behind every Coolhand outer-loop agent's rejection feedback (OuterLoopAgent.resolve
@@ -101,6 +142,9 @@ module Squishling
           template: { key: template, name: "#{workload} · #{role_name(call)}" }
         }
         declared[:client_unique_id] = call.request_id if call.request_id && self.class.client_ids?
+        if call.experiment && self.class.experiment_tags?
+          declared.merge!(experiment_key: call.experiment, arm: call.arm.to_s, fingerprint: call.fingerprint)
+        end
         ::Coolhand.with_context(**declared, &)
       end
 
@@ -123,7 +167,8 @@ module Squishling
           explanation: "#{review.label}'s Ruby implementation " \
                        "#{review.match ? 'returned the same result' : 'returned the revised output'} " \
                        "(Squishling apprentice)",
-          creator_unique_id: REPORTER
+          creator_unique_id: REPORTER,
+          creator_type: CREATOR_TYPE
         }
         feedback[:revised_output] = JSON.generate(review.ruby) unless review.match
         ::Coolhand.feedback_service.create_feedback(feedback)
@@ -152,19 +197,69 @@ module Squishling
         end
         return if feedbacks.empty?
 
-        send_in_background(feedbacks)
+        send_in_background { create_feedbacks(feedbacks) }
+      end
+
+      # Sends an experiment's exposure (see OuterLoopAgent::Exposure) to Coolhand.experiment_service, after the
+      # experiment's registration the first time this process sees it at this fingerprint and traffic_percent; and, when
+      # the challenger reverted, a disliking feedback with the error's message on the challenger's last request (unless
+      # config.coolhand_rejection_feedback is false). Coolhand counts the loss once, from the exposure's reverted.
+      # The service is asked on the call's thread (the gem queues what it sends); the feedback goes from the background
+      # worker. Failures are logged, never raised.
+      def experiment(exposure)
+        if self.class.experiment_service?
+          service_call do |service|
+            revision = [exposure.experiment, exposure.fingerprint, exposure.traffic_percent]
+            unless self.class.registered?(*revision)
+              service.register(ExperimentPayloads.registration(exposure))
+              self.class.registered!(*revision)
+            end
+            messages = Squishling.config.coolhand_rejection_feedback
+            service.expose(ExperimentPayloads.exposure(exposure, messages:))
+          end
+        end
+        feedback = loss_feedback(exposure)
+        send_in_background { create_feedbacks([feedback]) } if feedback
+      end
+
+      # Tells Coolhand.experiment_service, once per process, that the experiment's window has closed.
+      def experiment_ended(ending)
+        return unless self.class.experiment_service?
+
+        service_call { |service| service.ended(ExperimentPayloads.ending(ending)) }
       end
 
       private
 
+      def loss_feedback(exposure)
+        facts = exposure.facts
+        return unless facts.reverted && exposure.loss_request_id && Squishling.config.coolhand_rejection_feedback
+        return unless self.class.client_ids? && ::Coolhand.respond_to?(:feedback_service)
+
+        explanation = "#{exposure.experiment}: the challenger failed (#{facts.error}), so the champion answered: " \
+                      "#{facts.error_message}"
+        { client_unique_id: exposure.loss_request_id, sentiment: "dislike", explanation: truncated(explanation),
+          creator_unique_id: EXPERIMENT_CREATOR, creator_type: CREATOR_TYPE }
+      end
+
+      def service_call
+        yield ::Coolhand.experiment_service
+      rescue StandardError => e
+        Squishling.config.logger&.warn("[Squishling] Coolhand experiment data was not sent (#{e.class})")
+      end
+
+      def truncated(explanation)
+        explanation.length > MAX_EXPLANATION_LENGTH ? "#{explanation[0, MAX_EXPLANATION_LENGTH - 1]}…" : explanation
+      end
+
       def rejection_feedback(rejection, detail)
         explanation = "#{rejection.label}#{role_note(rejection)} output rejected (#{detail.source}): #{detail.message}"
-        explanation = "#{explanation[0, MAX_EXPLANATION_LENGTH - 1]}…" if explanation.length > MAX_EXPLANATION_LENGTH
         {
           client_unique_id: rejection.request_id,
           sentiment: "dislike",
-          explanation:,
-          creator_unique_id: REPORTER
+          explanation: truncated(explanation),
+          creator_unique_id: REPORTER,
+          creator_type: CREATOR_TYPE
         }
       end
 
@@ -175,18 +270,22 @@ module Squishling
         " #{[rejection.role, rejection.sample].compact.join(' ')}"
       end
 
-      def send_in_background(feedbacks)
-        self.class.feedback_runner.call(-> { deliver(feedbacks) })
+      def send_in_background(&work)
+        self.class.feedback_runner.call(-> { deliver(&work) })
       rescue ThreadError => e
         # No thread to send from: telemetry must not replace the InvalidOutputError the call is about to raise.
         warn_not_sent(e)
       end
 
-      def deliver(feedbacks)
-        service = ::Coolhand.feedback_service
-        feedbacks.each { |feedback| service.create_feedback(feedback) }
+      def deliver
+        yield
       rescue StandardError => e
         warn_not_sent(e)
+      end
+
+      def create_feedbacks(feedbacks)
+        service = ::Coolhand.feedback_service
+        feedbacks.each { |feedback| service.create_feedback(feedback) }
       end
 
       def warn_not_sent(error)
