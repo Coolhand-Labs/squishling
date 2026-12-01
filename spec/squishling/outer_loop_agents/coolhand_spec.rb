@@ -167,13 +167,37 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     end
 
     it "doesn't break the call over a key Coolhand would reject" do
-      ["A" * 300, " Padded", "Doubled//Slash", "/Leading"].each do |name|
+      ["A" * 300, " Padded", "Doubled//Slash", "/Leading", "Bell\a", "Zero\u200BWidth", "\u00A0NoBreakSpace",
+       "Bidi\u202E", "Invalid\xFF", "\xDCber".dup.force_encoding("ISO-8859-1")].each do |name|
         rejected = Class.new(klass).tap { |subclass| subclass.define_singleton_method(:to_s) { name } }
         stub_llm(high)
 
         expect(rejected.call(text: "x").priority).to eq("high")
       end
       expect(declared).to be_empty
+    end
+
+    it "leaves a method undeclared whose name ends in a space or slash Coolhand would reject" do
+      ["call\u00A0", "/"].map(&:to_sym).each do |name|
+        klass.define_method(name) { |text:| squish!(context: { text: }) }
+        klass.squish name
+        stub_llm(high)
+
+        expect(klass.new.public_send(name, text: "x").priority).to eq("high")
+      end
+      expect(declared).to be_empty
+    end
+
+    it "still declares a label with inner spaces or letters outside ASCII" do
+      ["Ticket Triage", "Überprüfung", "チケット"].each do |name|
+        named = Class.new(klass).tap { |subclass| subclass.define_singleton_method(:to_s) { name } }
+        stub_llm(high)
+
+        named.call(text: "x")
+      end
+
+      expect(contexts.map { |context| context.dig(:workload, :key) })
+        .to eq(["Ticket Triage#call", "Überprüfung#call", "チケット#call"])
     end
   end
 
