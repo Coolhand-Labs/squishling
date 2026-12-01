@@ -15,7 +15,7 @@ group :development, :test do
   gem "rspec", "~> 3.13"
   gem "ruby_llm", "~> 2.2" # the RubyLLM adapter's specs and the live examples; not a runtime dependency
   gem "webmock", "~> 3.36" # the OpenAI-compatible adapter's specs
-  gem "rubocop", "~> 1.92"
+  gem "rubocop", "~> 1.93"
   gem "rubocop-performance", "~> 1.23", require: false
   gem "rubocop-rspec", "~> 3.4", require: false
 
