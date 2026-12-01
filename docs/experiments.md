@@ -75,10 +75,11 @@ A mistake in the block raises `ConfigurationError` when the class loads: a missi
 [`Squishling.verify`](verifying.md) checks the rest before any call (see [Verifying](#verifying)).
 
 The experiment's **key** is `"Class#method/name"` (`"Billing::TicketTriage#call!/haiku_is_enough"`), the name the
-outer-loop agent and Coolhand know it by. A name is letters, digits, and underscores. Coolhand takes keys that start
-with a letter or digit, use only letters, digits, and `_.:#/?!-`, and have at most 255 characters, so an operator
-method (`+`, `[]`) can't be tested. A key that breaks this is a `ConfigurationError` when the class loads (for a named
-class whose method is known), and a problem in [`Squishling.verify`](#verifying) otherwise.
+outer-loop agent knows it by. A name is letters, digits, and underscores. Squishling takes any method; what an
+outer-loop agent can send is up to the agent. Coolhand, for one, takes keys that start with a letter or digit, use only
+letters, digits, and `_.:#/?!-`, and have at most 255 characters: an experiment on an operator method (`+`, `[]`) or an
+anonymous class still runs, but the [Coolhand agent](coolhand.md#experiments) logs a warning once and doesn't tag its
+logs or send its registration, exposures, or ending (a revert's feedback still goes on the challenger's request).
 
 `traffic_percent:` is a share of **units**. Without `split_by`, each call is a unit, so it is a share of calls. With
 `split_by :vendor_id`, it is a share of vendors. All of a vendor's calls go to one arm, so the share of calls can
@@ -448,7 +449,6 @@ The hypothesis, the experiment's name, and the arm never go to the provider.
 [`Squishling.verify`](verifying.md) checks each experiment without a request:
 
 - `on:` names a squished method, and is given when the class has more than one
-- the experiment's key is one Coolhand can take
 - the method has no other experiment and no `apprentice_mode:`
 - `split_by` names an input, or its Proc takes the inputs
 - a `squish:` rule takes the inputs, and `squish: false` has an implementation to run

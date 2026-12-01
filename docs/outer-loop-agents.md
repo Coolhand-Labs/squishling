@@ -286,6 +286,15 @@ A method named `report` on an outer-loop agent is taken as this hook, so an agen
 own. Use `squawk` for a per-class sink (this class's rejections to an error tracker), and `report` when the tool that
 wraps your requests should also get what came back.
 
+## Optional hooks, and whose job they are
+
+`around` is the only method an outer-loop agent must define. Squishling calls each of the others (`apprentice`,
+`invalid_output`, `report`, `experiment`, `experiment_ended`) only when the agent responds to it, and otherwise does
+nothing: an agent that doesn't care about experiments simply doesn't define `experiment`. What an agent does with what
+it is told, and what its backend can take, is the agent's job, not Squishling's. Squishling holds no rule of any one
+backend. The [Coolhand outer-loop agent](coolhand.md#never-breaking-a-call), for example, skips an experiment whose key
+Coolhand can't take, and feature-detects every coolhand gem version, logging what it can't send instead of raising it.
+
 ## Errors
 
 An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method) propagates unchanged, and is never retried, escalated, or handed to

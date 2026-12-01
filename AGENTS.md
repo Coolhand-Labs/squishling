@@ -306,6 +306,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   squawk hook is set, since defining `report` is the deliberate opt-in. `Testing::OuterLoopAgent` forwards it.
   An outer-loop agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
   the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
+  Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `invalid_output`, `report`,
+  `experiment`, `experiment_ended`) only when it defines them, and holds no rule of any one agent's backend (an
+  experiment key Coolhand can't take is the Coolhand agent's to skip, not a core error). The Coolhand outer-loop agent is
+  failsafe: it feature-detects each coolhand gem feature before using it, and anything the gem raises outside the
+  request itself (in `with_context` before or after the request, `create_feedback`, `experiment_service`) is logged by
+  class, never raised, so no Coolhand version, or none at all, changes what a call does. Only the explicit
+  `outer_loop_agent = :coolhand` raises, when assigned, for a missing or too-old gem.
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while

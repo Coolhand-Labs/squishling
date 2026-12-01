@@ -241,4 +241,180 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
     expect(log.string).to include("Coolhand experiment data was not sent (IOError)")
   end
+
+  def sole_reverted_error
+    exposures = service_calls.filter_map { |name, payload| payload if name == :expose }
+    expect(exposures.size).to eq(1)
+    exposures.first.dig(:facts, :error)
+  end
+
+  describe "keys Coolhand can take" do
+    it "takes a namespaced class and a bang or predicate method, up to 255 characters" do
+      expect(described_class.experiment_key?("Ns::Triage#call!/haiku")).to be(true)
+      expect(described_class.experiment_key?("Ns::Triage#valid?/haiku")).to be(true)
+      expect(described_class.experiment_key?("N#{'a' * 254}")).to be(true)
+      expect(described_class.experiment_key?("N#{'a' * 255}")).to be(false)
+      expect(described_class.experiment_key?("Ns::Calc#+/haiku")).to be(false)
+      expect(described_class.experiment_key?("#<Class:0x1>#call/haiku")).to be(false)
+    end
+
+    it "runs an experiment Coolhand can't take, untagged and unsent, and says so once" do
+      stub_const("Coolhand", coolhand_gem)
+      calc = stub_const("Ns::Calc", Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Add."
+        squish(:+) { string :priority }
+
+        squish_experiment :haiku, on: :+ do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, model: "haiku"
+        end
+      end)
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      2.times { Squishling::Experiment.forcing(calc, :haiku, :challenger) { calc.new + 1 } }
+
+      expect(declared.map(&:keys).flatten).not_to include(:experiment_key)
+      expect(service_calls).to be_empty
+      expect(log.string.scan("Coolhand can't take the experiment key").size).to eq(1)
+    end
+  end
+
+  describe "never breaking a call" do
+    it "makes the request without the declaration when with_context raises before it, and says so once" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:with_context) { |**| raise ArgumentError, "unknown keyword: :fingerprint" }
+      stub_const("Coolhand", gem)
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      2.times { expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low") }
+      expect(log.string.scan("Coolhand.with_context raised ArgumentError").size).to eq(1)
+    end
+
+    it "keeps the response when with_context raises after the request" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:with_context) do |**, &block|
+        block.call
+        raise IOError, "log queue closed"
+      end
+      stub_const("Coolhand", gem)
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
+      expect(log.string).to include("Coolhand.with_context raised IOError")
+    end
+
+    it "keeps the request's own error when with_context raises while it unwinds" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:with_context) do |**, &block|
+        block.call
+      ensure
+        raise IOError, "log queue closed"
+      end
+      stub_const("Coolhand", gem)
+      answer_by_model("haiku" => Squishling::LLMError.new("down"), "sonnet" => { "priority" => "high" })
+
+      # Reverted to the champion, as without Coolhand.
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("high")
+      expect(sole_reverted_error).to eq("Squishling::LLMError")
+    end
+
+    it "gives a request error raised after with_context failed no cause from Coolhand" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:with_context) { |**| raise ArgumentError, "unknown keyword: :fingerprint" }
+      stub_const("Coolhand", gem)
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(Squishling::ConfigurationError) do |error|
+        chain = []
+        cause = error.cause
+        (chain << cause) && (cause = cause.cause) while cause
+        expect(chain.grep(ArgumentError)).to be_empty # the gem's error isn't in the chain
+        expect(log.string).to include("Coolhand.with_context raised ArgumentError")
+      end
+    end
+
+    it "raises the request's own error when with_context swallows it" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:with_context) do |**, &block|
+        block.call
+      rescue Exception # rubocop:disable Lint/RescueException -- a gem that swallows everything
+        nil
+      end
+      stub_const("Coolhand", gem)
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(Squishling::ConfigurationError, "bad key")
+    end
+
+    it "makes the request once when with_context runs the block twice, and once when it never runs it" do
+      twice = coolhand_gem
+      twice.define_singleton_method(:with_context) do |**, &block|
+        block.call
+        block.call
+      end
+      stub_const("Coolhand", twice)
+      answer_by_model("haiku" => { "priority" => "low" })
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
+      expect(fake_adapter.chats.size).to eq(1)
+
+      never = coolhand_gem
+      never.define_singleton_method(:with_context) { |**| nil }
+      stub_const("Coolhand", never)
+      answer_by_model("haiku" => { "priority" => "low" })
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
+      expect(fake_adapter.chats.size).to eq(1)
+      expect(log.string).to include("Coolhand.with_context didn't run the request")
+    end
+
+    it "logs, without raising into the call, feedback that can't even be queued" do
+      stub_const("Coolhand", coolhand_gem)
+      allow(described_class).to receive(:feedback_runner).and_raise(RuntimeError, "no worker")
+      answer_by_model("haiku" => { "priority" => 1 }, "sonnet" => { "priority" => "high" })
+
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("high")
+      # The rejected reply's feedback and the revert's.
+      expect(log.string.scan("Coolhand feedback was not sent (RuntimeError)").size).to eq(2)
+    end
+
+    it "lets the request's own error through with_context" do
+      stub_const("Coolhand", coolhand_gem)
+      answer_by_model("haiku" => Squishling::ConfigurationError.new("bad key"))
+
+      expect { challenger { klass.call(text: "x", account_id: "a") } }
+        .to raise_error(Squishling::ConfigurationError, "bad key")
+      expect(log.string).not_to include("with_context raised")
+    end
+
+    it "logs feedback that can't be sent, apprentice and loss feedback alike" do
+      gem = coolhand_gem
+      gem.define_singleton_method(:feedback_service) { raise IOError, "down" }
+      stub_const("Coolhand", gem)
+      agent = described_class.new
+      review = Squishling::Apprentice::Review.new(label: "Triage#call", call_id: "c", request_id: "c.1", model: "m",
+        ruby: {}, match: true, error: nil)
+
+      expect(agent.apprentice(review)).to be_nil
+      answer_by_model("haiku" => { "priority" => 1 }, "sonnet" => { "priority" => "high" })
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("high")
+      described_class.drain(timeout: 5)
+      # The apprentice's, the rejected reply's, and the loss's.
+      expect(log.string.scan("Coolhand feedback was not sent (IOError)").size).to eq(3)
+    end
+
+    it "keeps experiments, squawk, and every call working without the coolhand gem" do
+      hide_const("Coolhand")
+      reports = []
+      Squishling.config.squawk = ->(metadata:, **) { reports << metadata[:arm] }
+      answer_by_model("haiku" => { "priority" => "low" })
+
+      expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("low")
+      expect(reports).to eq([:challenger])
+    end
+  end
 end

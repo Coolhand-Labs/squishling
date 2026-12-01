@@ -156,6 +156,30 @@ failure and never retries it, and Squishling doesn't either. With a [background 
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
 
+## Never breaking a call
+
+Coolhand is telemetry, so the Coolhand outer-loop agent never breaks a call or changes its result. Each coolhand gem
+feature is detected before it is used, and anything the gem raises outside the request itself is logged (by class),
+never raised:
+
+| Missing or failing | What happens |
+|---|---|
+| The `coolhand` gem isn't installed, or isn't configured | No outer-loop agent runs (with the default `outer_loop_agent = nil`). Every call works as without Coolhand |
+| A gem without `Coolhand.with_context` | No outer-loop agent runs. With `outer_loop_agent = :coolhand`, assigning it raises `ConfigurationError` at boot, since the app asked for Coolhand by name |
+| A gem whose `with_context` lacks `client_unique_id:` (before 0.12) | Logs carry no request id, and no feedback is sent |
+| A gem whose `with_context` lacks `experiment_key:`, `arm:`, `fingerprint:` | Logs aren't tagged with the experiment |
+| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent |
+| A gem without `feedback_service` | No feedback is sent |
+| `Coolhand.with_context` raises before the request | The request is made without the declaration, and a warning is logged once |
+| `Coolhand.with_context` raises after the request | The response is kept, and a warning is logged once |
+| `Coolhand.with_context` raises while a failed request unwinds | The request's own error is raised, as without Coolhand |
+| `Coolhand.with_context` never runs the request, or runs it twice | The request is made exactly once, and a warning is logged once if it ran without the declaration |
+| The feedback worker can't be started or queued | That feedback isn't sent, and a warning is logged |
+| `create_feedback` or `experiment_service` raises | The feedback or event isn't sent, and a warning is logged |
+| An experiment key Coolhand can't take | Its logs aren't tagged and its registration, exposures, and ending aren't sent (a revert's feedback still is, on the request), and a warning is logged once; the experiment still runs |
+
+The request's own errors (an `LLMError`, a `ConfigurationError`) still reach the call as they would without Coolhand.
+
 ## Experiments
 
 Under an [experiment](experiments.md), the Coolhand outer-loop agent sends Coolhand what it needs to judge each arm.
