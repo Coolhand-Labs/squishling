@@ -35,11 +35,8 @@ module Squishling
 
       private
 
-      # Where a report goes: the squawk hook, then the outer-loop agent's report when it defines one and squawk isn't
-      # silenced for this method. Both are callables taking the report's keywords.
-      def report_sinks
-        [@definition.squawk, (OuterLoopAgent.reporter unless @definition.squawk_silenced?)].compact
-      end
+      # Where a report goes (see Squawk.sinks).
+      def report_sinks = Squawk.sinks(@definition)
 
       def deliver(sinks, **report)
         sinks.each { |sink| Squawk.call(sink, **report) }
@@ -71,7 +68,7 @@ module Squishling
         {
           label:, attempt:, attempts:, final:, repeated:, model:, provider:, params:, input:,
           usage: response&.usage, finish_reason: response&.finish_reason, role:, sample:, stopped:,
-          call_id:, apprentice: @definition.apprentice_run
+          call_id:, apprentice: @definition.apprentice_run, **@definition.experiment_tags
         }
       end
     end

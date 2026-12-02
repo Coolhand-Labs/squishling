@@ -61,6 +61,7 @@ returns. If the request fails, the error is raised through `yield`, so a `begin/
 |---|---|
 | `nil` (default) | The Coolhand outer-loop agent when `coolhand` is loaded and configured, otherwise none |
 | `:coolhand` | The Coolhand outer-loop agent, always. Raises `ConfigurationError` if the gem is missing or too old |
+| `{ type: :coolhand, raise_errors: true }` | The same, and it [raises instead of logging](coolhand.md#raise_errors-for-development) what Coolhand can't do: for development |
 | any object responding to `around` | That outer-loop agent |
 | `false` | None, even when Coolhand is configured |
 
@@ -85,6 +86,7 @@ Anything else raises `ConfigurationError` when you assign it.
 | `call_id` | The squished call this request belongs to (a UUID, or your own id from [`with_call_id`](#supplying-your-own-call-id) or a [`call_id:` declaration](#declaring-the-call-id), shared by all its requests) |
 | `request_id` | This request: `"<call_id>.<n>"`, numbered in the order the call's requests start |
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
+| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. `nil` otherwise |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
 `around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through
@@ -178,6 +180,48 @@ output, which a request's `around` never does.
 The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
 request.
 
+## Experiments
+
+An outer-loop agent that also responds to `experiment(exposure)` is told about each exposed call of an
+[experiment](experiments.md): a call the champion and the challenger would answer differently, on either arm, once the
+call is done. Squishling counts nothing and decides nothing, so this is how an agent measures an experiment. The
+`Squishling::OuterLoopAgent::Exposure` (a `Data`) has:
+
+- `experiment`, `name`, `label`: `"Class#method/name"`, the experiment's own name, and `"Class#method"`.
+- `arm`: `:champion` or `:challenger`. A call the champion answered after the challenger failed stays the
+  challenger's.
+- `fingerprint`: a short hash of what the challenger changes and how calls are split. It changes when someone edits
+  the challenger, not when `traffic_percent` is ramped.
+- `hypothesis`: an `Experiment::Hypothesis` (`text`, `lowers`, `raises`, `holds`, each a list of signal Symbols).
+- `starts_at`, `ends_at`: the window (`starts_at` is `nil` when it has no start).
+- `traffic_percent`: the challenger's share when the call was assigned.
+- `unit`: how calls are grouped: `{ kind: "call" }`, `{ kind: "input", name: "account_id" }`, or
+  `{ kind: "rule", name: "file:line" }`. Never a unit's value.
+- `unit_bucket`: which of the 10,000 assignment buckets the call's unit fell in. Calls of one unit share it, so an
+  agent can group them.
+- `challenger`: what it changes, `{ changed: [...], settings: {...} }` (prompt text in full, a Proc by where it is
+  defined).
+- `squawk_on_end`: whether the experiment sends a squawk report when its window closes.
+- `call_id`, `request_ids`, `accepted_request_id`: the call, every request it made (both arms'), and the one whose
+  output was accepted (`nil` when an implementation answered).
+- `loss_request_id`: the challenger's last request before it reverted, else `nil`.
+- `facts`: an `OuterLoopAgent::ExposureFacts`: `squished`, `tokens` (`{ input:, output:, cache_read:, cache_write: }`),
+  `latency_ms`, `attempts` (requests made), `fallback` (`squish_fallback` answered), `reverted` (the champion answered
+  because the challenger failed), `error` (a class name), and `error_message` (only when `reverted`; see
+  [A revert is a loss](experiments.md#a-revert-is-a-loss-for-the-challenger)).
+- `occurred_at`: when the call finished, in UTC.
+
+It never carries the call's inputs or output. Every exposure is reported, the calls nothing went wrong with included,
+so an agent always has the total to divide by.
+
+An agent that responds to `experiment_ended(ending)` is told once per process, the first time a call finds the
+window closed. The `Squishling::OuterLoopAgent::ExperimentEnd` has `experiment`, `name`, `label`, `fingerprint`,
+`ends_at`, and `noticed_at`. A fleet tells it once per process, so dedupe on the experiment and fingerprint.
+
+The [Coolhand outer-loop agent](coolhand.md#experiments) defines both. Exceptions they raise propagate, like any
+outer-loop agent's, except one `experiment` raises while the call is already failing: that is logged (by class) so the
+call's own error is the one raised.
+
 ## Invalid output
 
 An outer-loop agent that also responds to `invalid_output(rejection)` is told about every response that failed the output check
@@ -242,6 +286,15 @@ A method named `report` on an outer-loop agent is taken as this hook, so an agen
 `squawk` itself is unchanged and stays the way to send output somewhere for one class or method, with a hook of its
 own. Use `squawk` for a per-class sink (this class's rejections to an error tracker), and `report` when the tool that
 wraps your requests should also get what came back.
+
+## Optional hooks, and whose job they are
+
+`around` is the only method an outer-loop agent must define. Squishling calls each of the others (`apprentice`,
+`invalid_output`, `report`, `experiment`, `experiment_ended`) only when the agent responds to it, and otherwise does
+nothing: an agent that doesn't care about experiments simply doesn't define `experiment`. What an agent does with what
+it is told, and what its backend can take, is the agent's job, not Squishling's. Squishling holds no rule of any one
+backend. The [Coolhand outer-loop agent](coolhand.md#never-breaking-a-call), for example, skips an experiment whose key
+Coolhand can't take, and feature-detects every coolhand gem version, logging what it can't send instead of raising it.
 
 ## Errors
 

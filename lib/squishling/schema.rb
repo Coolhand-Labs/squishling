@@ -21,6 +21,11 @@ module Squishling
     LOCAL_ONLY_KEYWORDS = %w[if then else dependentRequired dependentSchemas].freeze
     # Keywords whose value is a map of names to schemas: the names are data, never keywords to strip.
     SCHEMA_MAPS = %w[properties patternProperties $defs definitions].freeze
+    # Keywords that only constrain a value (see .shape): what a challenger's redeclared field may change.
+    RULE_KEYWORDS = %w[description title enum const pattern format minimum maximum exclusiveMinimum exclusiveMaximum
+                       multipleOf minLength maxLength minItems maxItems uniqueItems default examples].freeze
+    OVERRIDES_LOCK = Mutex.new
+    private_constant :OVERRIDES_LOCK
     # Keywords whose value is literal data, copied untouched.
     DATA_KEYWORDS = %w[enum const default examples].freeze
     # Keywords whose schemas json_schemer applies to the very value their own schema is applied to. Not those it always
@@ -88,7 +93,11 @@ module Squishling
     # Schema is the value of a cache keyed weakly by that class, so holding it would keep the class alive.
     def field_validators
       source = @validators_source
-      source&.weakref_alive? ? source.squishling_field_validators : {}
+      own = source&.weakref_alive? ? source.squishling_field_validators : {}
+      return own unless @override_fields
+
+      override = @override_source
+      own.except(*@override_fields).merge(override&.weakref_alive? ? override.squishling_field_validators : {})
     end
 
     # How much of a JSON pointer an error message keeps: the pointer can hold a key the model chose.
@@ -105,7 +114,68 @@ module Squishling
       result_class ? result_class.from_h(data, squished:) : data
     end
 
+    # This schema with some of its top-level fields redeclared by an experiment's challenger (override: a schema class
+    # of those fields; see Experiment). Each must keep its name and JSON type, so results stay this schema's own type
+    # (result_class is shared); its rules (description, enum, format, range, validate:) replace the field's own, both
+    # in what the model is sent and in what the output is checked against. Raises ConfigurationError for a field this
+    # schema doesn't have, or one whose type differs. Built once per override, and held weakly by it (this Schema is a
+    # cached value that must not keep a reloaded class alive). label names the method.
+    def with_overrides(override, label)
+      OVERRIDES_LOCK.synchronize do
+        (@overridden ||= ObjectSpace::WeakKeyMap.new)[override] ||= overridden_by(override, label)
+      end
+    end
+
+    # A JSON Schema with what only constrains a value (its rules) left out: two fields of the same shape take the same
+    # values' types and build the same typed result.
+    def self.shape(node)
+      case node
+      when Array then node.map { |item| shape(item) }
+      when Hash then node.reject { |key, _| rule?(key) }.to_h { |key, value| [key, shape_of(key, value)] }
+      else node
+      end
+    end
+
+    # Whether a keyword only constrains a value (see .shape).
+    def self.rule?(keyword) = RULE_KEYWORDS.include?(keyword) || LOCAL_ONLY_KEYWORDS.include?(keyword)
+
+    # A keyword's value with its rules left out: a map of names to schemas keeps its names.
+    def self.shape_of(keyword, value)
+      return shape(value) unless SCHEMA_MAPS.include?(keyword) && value.is_a?(Hash)
+
+      value.transform_values { |item| shape(item) }
+    end
+
     private
+
+    def overridden_by(override, label)
+      redeclared = Schema.for(override)
+      json = self.class.jsonify(@json_schema)
+      own = json["properties"] || {}
+      redeclared.json_schema.fetch("properties", {}).each do |field, property|
+        unless own.key?(field)
+          raise ConfigurationError, "#{label} output_schema_override: the output schema has no field #{field}"
+        end
+        unless self.class.shape(own[field]) == self.class.shape(property)
+          raise ConfigurationError, "#{label} output_schema_override: #{field} must keep its type in the output " \
+                                    "schema (a challenger changes a field's rules, never its type)"
+        end
+
+        own[field] = property
+      end
+      copy_with(json, redeclared, override)
+    end
+
+    def copy_with(json, redeclared, override)
+      dup.tap do |copy|
+        copy.instance_variable_set(:@json_schema, json)
+        copy.instance_variable_set(:@llm_schema, @llm_schema.merge("schema" => provider_schema(json)))
+        copy.instance_variable_set(:@validator, validator_for(json))
+        copy.instance_variable_set(:@override_fields, redeclared.json_schema.fetch("properties", {}).keys.map(&:to_sym))
+        copy.instance_variable_set(:@override_source, validators_source_of(override))
+        copy.instance_variable_set(:@overridden, nil)
+      end
+    end
 
     # The error's message, with the JSON pointer it quotes (`/h/key`, which can hold a key the model chose, even a
     # long one or one with a newline, a bidi override, or a backtick in it) kept to one line and POINTER_LIMIT

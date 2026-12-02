@@ -209,6 +209,9 @@ sees it right where the value goes, and the purpose stays short and about the go
   - [`:judged_squishsum`](docs/harnesses.md#the-judge): a chat or Jev judge picks between disagreeing samples
   - [Your own](docs/harnesses.md#custom-harnesses): `Squishling.register_harness` plugs a custom harness into the same
     machinery (samples, judges, `squawk`, `squish_fallback`)
+- **[Experiments](docs/experiments.md)**: `squish_experiment` tests one change (a model, a prompt, a harness, or which
+  code runs) against the method as declared on a share of live traffic, for a set window, and tags every request
+  with its arm so your outer-loop agent can judge it. A failing challenger reverts to the champion.
 - **Cost caps**: `max_total_output_tokens:` and `max_total_input_tokens:` stop a call that keeps failing from
   spending without limit (see [Capping a call's cost](docs/failures.md#capping-a-calls-cost-token-budgets)).
 - **Output contracts**: beyond the strict schema, conditional rules (`given`) and Ruby checks (`squish_validate`)
@@ -236,6 +239,8 @@ sees it right where the value goes, and the purpose stays short and about the go
 - [Images](docs/images.md): what the model sees of an image, and the `Squishling::Image` class
 - [Apprentice mode](docs/apprentice.md): return the Ruby result and run the LLM alongside it, on every call or a
   sample, to measure the model against your mature code (with Coolhand Labs feedback)
+- [Experiments](docs/experiments.md): A/B test one change to a squished method (a model, a prompt, a harness, or which
+  code runs) on live traffic, champion against challenger, judged by your outer-loop agent
 - [Output schemas](docs/schemas.md): schema forms, strict mode, typed results, optional vs. empty, contracts
 - [Failure handling](docs/failures.md): escalation, `squish_validate`, error classes, fallbacks
 - [Harnesses](docs/harnesses.md): escalation, squishsum, judges (chat or Jev), and custom harnesses

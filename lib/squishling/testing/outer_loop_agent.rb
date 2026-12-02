@@ -48,6 +48,16 @@ module Squishling
       def invalid_output(rejection)
         @previous.invalid_output(rejection) if @previous.respond_to?(:invalid_output)
       end
+
+      # So does an experiment's exposure (see Squishling::OuterLoopAgent.exposure).
+      def experiment(exposure)
+        @previous.experiment(exposure) if @previous.respond_to?(:experiment)
+      end
+
+      # So does the end of an experiment's window (see Squishling::OuterLoopAgent.experiment_ended).
+      def experiment_ended(ending)
+        @previous.experiment_ended(ending) if @previous.respond_to?(:experiment_ended)
+      end
     end
   end
 end

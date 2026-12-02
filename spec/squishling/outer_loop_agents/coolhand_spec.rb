@@ -287,7 +287,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(feedback).to eq([{
         client_unique_id: context[:client_unique_id], sentiment: "dislike",
         explanation: "TicketTriage#call's Ruby implementation returned the revised output (Squishling apprentice)",
-        creator_unique_id: "squishling", revised_output: '{"priority":"high","team":"api"}'
+        creator_unique_id: "squishling", creator_type: "agent", revised_output: '{"priority":"high","team":"api"}'
       }])
     end
 
@@ -392,7 +392,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       by_request = sent.group_by { |hash| hash[:client_unique_id] }
       expect(by_request.keys).to contain_exactly(ids[0], ids[1])
       expect(by_request[ids[0]]).to eq([{
-        client_unique_id: ids[0], sentiment: "dislike", creator_unique_id: "squishling",
+        client_unique_id: ids[0], sentiment: "dislike", creator_unique_id: "squishling", creator_type: "agent",
         explanation: "TicketTriage#call output rejected (validator): priority: must not be low"
       }])
       expect(by_request[ids[1]].map { |hash| hash[:explanation] }).to eq([

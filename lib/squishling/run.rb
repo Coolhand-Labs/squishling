@@ -41,7 +41,8 @@ module Squishling
       @steps = definition.escalation_path(receiver, inputs).freeze
       @call_id = call_id || SecureRandom.uuid
       @client = LLMClient.new(definition.label, purpose:, harness: harness.type, handed_off: definition.handed_off,
-        budget: definition.budget, call_id: @call_id, apprentice: definition.apprentice_run)
+        budget: definition.budget, call_id: @call_id, apprentice: definition.apprentice_run, trial: definition.trial,
+        experiment: definition.experiment_tags.except(:rescued))
       @client.check_adapters!(@steps, prompt.files)
       @output_check = OutputCheck.new(definition, receiver, inputs)
       @owner = Thread.current

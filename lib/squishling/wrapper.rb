@@ -41,7 +41,7 @@ module Squishling
             -> { raise NoImplementation, "#{self.class}##{name} has no implementation" }
           end
 
-        Router.dispatch(self, name, args, kwargs, impl, wrapper:)
+        Router.dispatch(self, name, args, kwargs, impl, wrapper:, block:)
       end
     end
 

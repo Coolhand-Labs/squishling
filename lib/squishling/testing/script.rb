@@ -7,8 +7,9 @@ module Squishling
     class Rule
       # What a rule answers. nil means any. kind is :chat (Adapter#complete) or :judgment (Adapter#judge); role is
       # nil (an escalation attempt, or any role when the rule names none), :sample, or :judge. apprentice is true for a
-      # rule that answers only an apprentice's shadow run (its escalation attempts), nil for any request.
-      Selector = Data.define(:kind, :role, :sample, :model, :provider, :adapter, :attempt, :apprentice)
+      # rule that answers only an apprentice's shadow run (its escalation attempts), nil for any request. arm is
+      # :champion or :challenger for a rule that answers only one arm of an experiment's call, nil for any.
+      Selector = Data.define(:kind, :role, :sample, :model, :provider, :adapter, :attempt, :apprentice, :arm)
 
       # Rule#take when nothing is left to answer with.
       EXHAUSTED = Object.new.freeze
@@ -46,16 +47,18 @@ module Squishling
 
         selector.kind == kind && fits?(selector.role, call[:role]) && fits?(selector.sample, call[:sample]) &&
           fits?(selector.model, call[:model]) && fits?(selector.provider, call[:provider]) &&
-          fits?(selector.adapter, call[:adapter]) && fits?(selector.attempt, call[:attempt])
+          fits?(selector.adapter, call[:adapter]) && fits?(selector.attempt, call[:attempt]) &&
+          fits?(selector.arm, call[:arm])
       end
 
       # How narrowly the rule aims, lowest first: rules for a sample or the judge, then apprentice rules, then those
-      # naming the most of a model, a provider, an adapter, and an attempt, then the rest.
+      # naming the most of a model, a provider, an adapter, an attempt, and an arm, then the rest.
       def specificity
         return 0 if selector.sample || selector.role
 
-        named = [selector.model, selector.provider, selector.adapter, selector.attempt].count { |part| !part.nil? }
-        (selector.apprentice ? 0 : 5) + 5 - named
+        named = [selector.model, selector.provider, selector.adapter, selector.attempt, selector.arm]
+          .count { |part| !part.nil? }
+        (selector.apprentice ? 0 : 6) + 6 - named
       end
 
       # The next answer, or EXHAUSTED. Called with the script's lock held.
@@ -158,9 +161,13 @@ module Squishling
 
       # Escalation attempts (and any other chat request no sample or judge rule claims) on a model, a provider, an
       # adapter name (the step's adapter:), or :any model; attempt: narrows it to one attempt of the escalation
-      # (counting from 1).
-      def step(model = :any, provider: nil, adapter: nil, attempt: nil)
-        add(:chat, model: model == :any ? nil : model, provider:, adapter:, attempt:)
+      # (counting from 1), and arm: to one arm of an experiment's call (:champion or :challenger).
+      def step(model = :any, provider: nil, adapter: nil, attempt: nil, arm: nil)
+        unless [nil, :champion, :challenger].include?(arm)
+          raise SetupError, "step(arm:) takes :champion or :challenger, got #{arm.inspect}"
+        end
+
+        add(:chat, model: model == :any ? nil : model, provider:, adapter:, attempt:, arm:)
       end
 
       # The escalation attempts of an apprentice's shadow run (see docs/apprentice.md), narrowed like #step, before
@@ -193,8 +200,9 @@ module Squishling
 
       private
 
-      def add(kind, role: nil, sample: nil, model: nil, provider: nil, adapter: nil, attempt: nil, apprentice: nil)
-        selector = Rule::Selector.new(kind:, role:, sample:, model:, provider:, adapter:, attempt:, apprentice:)
+      def add(kind, role: nil, sample: nil, model: nil, provider: nil, adapter: nil, attempt: nil, apprentice: nil,
+        arm: nil)
+        selector = Rule::Selector.new(kind:, role:, sample:, model:, provider:, adapter:, attempt:, apprentice:, arm:)
         Rule.new(selector).tap { |rule| @rules << rule }
       end
     end

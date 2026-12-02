@@ -213,7 +213,8 @@ module Squishling
     end
 
     def state(candidates)
-      { input: @payload, output_schema: @definition.schema.llm_schema["schema"], candidates: }
+      # The schema the samples were sent (with an experiment challenger's field descriptions).
+      { input: @payload, output_schema: @definition.call_schema.llm_schema["schema"], candidates: }
     end
 
     def judge_instructions

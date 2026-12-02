@@ -3,6 +3,8 @@
 module Squishling
   # Class-level DSL available to every squishling class.
   module ClassMethods
+    include Experiment::ClassMethods
+
     DEFAULT_METHOD = :call
 
     # Set class-wide options in one call:

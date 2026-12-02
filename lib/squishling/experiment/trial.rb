@@ -1,0 +1,284 @@
+# frozen_string_literal: true
+
+module Squishling
+  class Experiment
+    # One call of a method under an experiment: the arm it was assigned, the champion's and the challenger's
+    # definitions, and what the call did (requests, tokens, time, how it ended). Router routes the call through #run,
+    # which reverts to the champion when the challenger fails and reports the exposure to the outer-loop agent.
+    #
+    # A call of the same method inside it (recursion) is a nested trial: it runs on the outer call's arm, as part of the
+    # outer call (its id, its request numbering, its tokens, its exposure), and never reverts on its own.
+    class Trial
+      # How much of an error message an exposure carries.
+      MAX_MESSAGE = 1_000
+      # The challenger settings a squish! argument replaces: the model path is replaced by model: or escalation:.
+      PATH = %i[model escalation provider adapter].freeze
+      private_constant :PATH
+
+      attr_reader :experiment, :label, :key, :arm, :unit_bucket
+
+      # The trial of a call that its experiment assigns, or nil when the method has no experiment, or its experiment
+      # doesn't assign this call (outside its window, experiments disabled, or no unit). outer is the trial of the call
+      # this one is nested in, if any. raw is the call's [args, kwargs, block], for an implementation: method.
+      def self.start(frame, outer, raw)
+        definition = frame.definition
+        experiment = definition.klass.squishling_experiment(definition.name)
+        return unless experiment
+        return new(experiment, frame, raw, arm: outer.answering_arm, outer:) if outer
+
+        forced = Experiment.forced_arm(definition.klass, experiment.name)
+        assign(experiment, frame, raw, forced) if forced || experiment.live?(definition)
+      end
+
+      # The call's trial on the arm its unit hashes to (or the forced one), or nil when split_by gives no unit. The
+      # unit is read before the call id is resolved, so a call left to the champion resolves its id once, as usual.
+      def self.assign(experiment, frame, raw, forced)
+        definition = frame.definition
+        key = experiment.key(definition.label)
+        unit = experiment.unit_for(frame.receiver, frame.inputs, definition.label) if experiment.split
+        if experiment.split && unit.nil? && !forced
+          return Notices.warn_once(:unit, key, "split_by gave nil, so those calls get the champion and aren't " \
+                                               "reported")
+        end
+
+        call_id = definition.call_id_for(frame.receiver, frame.inputs, frame.supplied&.call_id) || SecureRandom.uuid
+        bucket = Assignment.bucket(key, unit || call_id)
+        arm = forced || Assignment.arm(bucket, experiment.challenger.traffic_percent)
+        frame.supplied&.assign!(key, arm)
+        new(experiment, frame, raw, arm:, call_id:, unit_bucket: bucket)
+      end
+      private_class_method :assign
+
+      def initialize(experiment, frame, raw, arm:, call_id: nil, unit_bucket: nil, outer: nil)
+        @experiment = experiment
+        @receiver = frame.receiver
+        @inputs = frame.inputs
+        @raw = raw
+        @arm = arm
+        @call_id = call_id
+        @unit_bucket = unit_bucket
+        @outer = outer
+        @supplied = frame.supplied
+        @label = frame.definition.label
+        @key = experiment.key(@label)
+        @champion = frame.definition.for_champion(self)
+        @challenger = frame.definition.for_challenger(self, experiment)
+        @lock = Mutex.new
+        @request_ids = []
+        @tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+      end
+
+      def fingerprint = experiment.fingerprint
+
+      # Whether this trial makes its own decisions (a nested one only follows its outer call's arm).
+      def challenging? = @outer.nil?
+
+      # The call's id: a nested trial's is its outer call's.
+      def call_id = @outer ? @outer.call_id : @call_id
+
+      # Whether the champion is answering because the challenger failed.
+      def reverted? = @reverted ? true : false
+
+      # The arm answering the call now: the one assigned, or the champion once the challenger has failed. A nested call
+      # runs on it.
+      def answering_arm = reverted? ? :champion : arm
+
+      # Whether the challenger answers this call differently from the champion, as far as the call has gone: only those
+      # calls are exposures, and only on those does the challenger revert (and skip squish_fallback). A nested trial
+      # answers for its outer call.
+      def exposed?
+        return @outer.exposed? if @outer
+
+        @reverted || @routes_differ || @implementation_differs || @reached_differently ? true : false
+      end
+
+      # Routes the call: yields the arm's definition, the implementation to run, and whether to squish the call, and
+      # returns what that returns. On the challenger, a failure that may revert (see #revert?) yields again, on
+      # the champion. Reports the exposure when the call is done, however it ended.
+      def run(impl, &)
+        @started = Apprentice.clock
+        result = route(impl, &)
+      rescue Exception => e # rubocop:disable Lint/RescueException -- recorded on the exposure and re-raised
+        @error = e
+        deliver(quietly: true) if @started
+        raise
+      else
+        deliver
+        result
+      end
+
+      # The next request id of the call, "<call_id>.<n>", numbered across both arms (the champion's requests after a
+      # revert continue the challenger's, and a nested call's continue its outer call's).
+      def next_request_id
+        return @outer.next_request_id if @outer
+
+        @lock.synchronize do
+          id = "#{call_id}.#{@request_ids.size + 1}"
+          @request_ids << id
+          id
+        end
+      end
+
+      # Counts a response's tokens (an Adapter::Response or a judgment). Returns the response.
+      def add_usage(response)
+        return @outer.add_usage(response) if @outer
+
+        usage = OuterLoopAgent.usage(response)
+        @lock.synchronize do
+          { input: usage.input_tokens, output: usage.output_tokens, cache_read: usage.cache_read_tokens,
+            cache_write: usage.cache_write_tokens }.each do |kind, count|
+            @tokens[kind] += count if count.is_a?(Integer)
+          end
+        end
+        response
+      end
+
+      # The request whose output the call accepted. A nested call's answer isn't the outer call's.
+      def accept!(request_id)
+        @accepted_request_id = request_id unless @outer
+      end
+
+      # squish_fallback answered the call.
+      def fallback_answered!
+        @outer ? @outer.fallback_answered! : @fallback = true
+      end
+
+      # A squish! (or squish_rescue) is handing the call to the LLM with these overrides. When they replace every
+      # setting the challenger changes, the arms send the same request, so the hand-off doesn't count as a difference.
+      def handing_off(overrides)
+        @covered = covers?(overrides.compact)
+        return unless @covered
+
+        Notices.warn_once(:covered, key, "squish!'s own arguments replace everything the challenger changes, so " \
+                                         "those calls are the same on both arms and aren't reported")
+      end
+
+      # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
+      def reached_llm!(differently = @experiment.challenger.settings_changed? && !@covered)
+        @covered = false
+        return @outer.reached_llm!(differently) if @outer
+
+        @reached_differently = true if differently
+      end
+
+      private
+
+      # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
+      # call is known to differ or not before it runs.
+      def route(impl, &)
+        champion_squish = @champion.squish?(@receiver, @inputs)
+        challenger_squish = challenger_squish?(champion_squish)
+        plan(champion_squish, challenger_squish)
+        return yield(@champion, impl, champion_squish) if @arm == :champion
+
+        challenge([@challenger, challenger_impl(impl), challenger_squish], [@champion, impl, champion_squish], &)
+      end
+
+      # The champion runs after the rescue clause has ended, so nothing it raises gets the challenger's error as its
+      # cause.
+      def challenge(challenger, champion, &)
+        failed = nil
+        begin
+          return yield(*challenger)
+        rescue StandardError => e
+          raise unless revert?(e)
+
+          failed = e
+        end
+        revert!(failed)
+        yield(*champion)
+      end
+
+      def challenger_squish?(champion_squish)
+        squish = @experiment.challenger.squish
+        return champion_squish if squish.equal?(UNSET)
+        return squish unless squish.is_a?(Proc)
+
+        @receiver.instance_exec(**@inputs, &squish) ? true : false
+      end
+
+      # Which differences between the arms are known before the call runs: how it is routed, and, when both run an
+      # implementation, which one.
+      def plan(champion_squish, challenger_squish)
+        @routes_differ = champion_squish != challenger_squish
+        @implementation_differs = !@routes_differ && !champion_squish && !@experiment.challenger.implementation.nil?
+      end
+
+      def challenger_impl(impl)
+        name = @experiment.challenger.implementation
+        return impl unless name
+
+        receiver = @receiver
+        args, kwargs, block = @raw
+        -> { receiver.send(name, *args, **kwargs, &block) }
+      end
+
+      # Reverts when the challenger made a difference and failed: a Squishling error worth another try
+      # (InvalidOutputError, LLMError), or one of your own revert_on: names. Never a setup mistake.
+      def revert?(error)
+        return false if @outer || !exposed?
+        return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError)
+        return false if error.is_a?(Error) || (defined?(Testing::Error) && error.is_a?(Testing::Error))
+
+        @experiment.challenger.revert_on.any? { |klass| error.is_a?(klass) }
+      end
+
+      def revert!(error)
+        @reverted = true
+        @loss = error
+        @loss_request_id = @request_ids.last
+        @accepted_request_id = nil
+        @supplied&.accept!(nil) # the challenger's accepted request no longer answers the call
+        Squishling.config.logger&.warn(
+          "[Squishling] #{key}: the challenger failed (#{error.class}), so the champion answered the call"
+        )
+      end
+
+      def covers?(overrides)
+        challenger = @experiment.challenger
+        return false if challenger.schema_override || challenger.settings.empty?
+
+        challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
+      end
+
+      def replaced?(setting, settings, overrides)
+        return overrides.key?(:model) || overrides.key?(:escalation) if PATH.include?(setting)
+        return false if setting == :append_to_purpose # squish!'s sections add to the challenger's
+        return (settings[:params].keys - overrides.fetch(:params, {}).keys).empty? if setting == :params
+
+        overrides.key?(setting)
+      end
+
+      # Tells the outer-loop agent about the exposure. quietly: when the call is already raising, an exception from the
+      # agent is logged (by class) instead of replacing the call's own error.
+      def deliver(quietly: false)
+        return if @outer || !exposed?
+
+        OuterLoopAgent.exposure(OuterLoopAgent::Exposure.new(
+          **@experiment.details(@label), arm:, unit_bucket:, call_id:, request_ids: @request_ids.dup.freeze,
+          accepted_request_id: @accepted_request_id, loss_request_id: @loss_request_id, facts:,
+          occurred_at: Time.now.utc
+        ))
+      rescue StandardError => e
+        raise unless quietly
+
+        Squishling.config.logger&.warn("[Squishling] #{key}: the outer-loop agent's experiment raised (#{e.class}) " \
+                                       "while the call was failing; the call's own error is raised")
+      end
+
+      def facts
+        error = @loss || @error
+        OuterLoopAgent::ExposureFacts.new(
+          squished: !@accepted_request_id.nil?, tokens: @tokens.dup.freeze,
+          latency_ms: ((Apprentice.clock - @started) * 1000).round, attempts: @request_ids.size,
+          fallback: @fallback ? true : false, reverted: reverted?, error: error&.class&.name,
+          error_message: @loss && truncated(@loss.message)
+        )
+      end
+
+      def truncated(message)
+        message.length > MAX_MESSAGE ? "#{message[0, MAX_MESSAGE - 1]}…" : message
+      end
+    end
+  end
+end

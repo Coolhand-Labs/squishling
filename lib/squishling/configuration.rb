@@ -84,6 +84,10 @@ module Squishling
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
 
+    # Whether experiments assign calls at all: true (the default), or false to send every call to the champion, whatever
+    # the classes declare (a kill switch, and what Squishling::Testing sets for a test suite; see Experiment).
+    attr_reader :experiments_enabled
+
     # Whether the Coolhand outer-loop agent sends a disliking feedback for each message of every rejected response (see
     # OuterLoopAgents::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
     # It changes nothing for other outer-loop agents, which are told of rejections whatever it says.
@@ -147,6 +151,7 @@ module Squishling
       @apprentice_report = nil
       @apprentice_runner = :inline
       @apprentice_enabled = true
+      @experiments_enabled = true
       @coolhand_rejection_feedback = true
       @apprentice_listener = nil
     end
@@ -262,9 +267,8 @@ module Squishling
     end
 
     def outer_loop_agent=(agent)
-      OuterLoopAgent.validate(agent, "Squishling.configure")
-      # A named outer-loop agent is built now, so a missing gem fails at setup rather than on the first request.
-      OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+      agent = OuterLoopAgent.validate(agent, "Squishling.configure")
+      OuterLoopAgent.check_setup(agent)
       @outer_loop_agent = agent
     end
 
@@ -285,6 +289,11 @@ module Squishling
     # true or false.
     def apprentice_enabled=(enabled)
       @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
+    end
+
+    # true or false.
+    def experiments_enabled=(enabled)
+      @experiments_enabled = boolean!(:experiments_enabled, enabled)
     end
 
     # true or false.

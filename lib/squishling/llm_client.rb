@@ -16,8 +16,13 @@ module Squishling
     # purpose, harness (the harness type), handed_off (squish! sent the call here), and apprentice (an apprentice's
     # shadow run) are only told to the outer-loop agent. call_id names the call; each request gets its own id under it
     # (see OuterLoopAgent::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
-    def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false)
+    # trial is the call's Experiment::Trial, which numbers the requests of both arms and counts their tokens, and
+    # experiment the tags its requests carry (experiment:, arm:, fingerprint:), when an experiment assigned the call.
+    def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false, trial: nil,
+      experiment: {})
       @label = label
+      @trial = trial
+      @experiment = experiment
       @purpose = purpose
       @harness = harness
       @handed_off = handed_off
@@ -106,7 +111,7 @@ module Squishling
     # A System One judgment on one step, through the step's adapter.
     # Judge#check_judgments! has already refused an adapter that can't.
     def judge(input, questions:, step:)
-      @tally.add(adapter_for(step).judge(input, questions:, step:, label: @label))
+      counted(adapter_for(step).judge(input, questions:, step:, label: @label))
     end
 
     # #judge inside the configured outer-loop agent (see OuterLoopAgent), attempt counting in attempts.
@@ -176,6 +181,12 @@ module Squishling
       end
 
       chat.messages = messages + [{ role: :assistant, content: response.text }]
+      counted(response)
+    end
+
+    # Counts the response's tokens against the budget, and in the experiment's trial.
+    def counted(response)
+      @trial&.add_usage(response)
       @tally.add(response)
     end
 
@@ -211,12 +222,16 @@ module Squishling
     def call_info(step, request, attempt:, attempts:, role: nil, sample: nil)
       OuterLoopAgent::Call.new(label: @label, purpose: @purpose, harness: @harness, handed_off: @handed_off, role:,
         sample:, attempt:, attempts:, model: step.model, provider: step.provider, adapter: step.adapter, request:,
-        call_id: @call_id, request_id: next_request_id, apprentice: @apprentice)
+        call_id: @call_id, request_id: next_request_id, apprentice: @apprentice, **@experiment)
     end
 
-    # "<call_id>.<n>", numbered in the order requests start (samples start theirs on worker threads).
+    # "<call_id>.<n>", numbered in the order requests start (samples start theirs on worker threads). Under an
+    # experiment, the trial numbers them, so the champion's requests after a revert continue the challenger's.
     def next_request_id
       return unless @call_id
+
+      trial_id = @trial&.next_request_id
+      return trial_id if trial_id
 
       "#{@call_id}.#{@requests_lock.synchronize { @requests += 1 }}"
     end

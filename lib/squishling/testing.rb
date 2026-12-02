@@ -161,6 +161,17 @@ module Squishling
         config.apprentice_listener, config.apprentice_enabled = previous
       end
 
+      # Runs the block with every call of the class's experiment (by its name) on the challenger, whatever its window or
+      # traffic_percent say, and returns the block's value. Experiments are off under Testing otherwise (see #install).
+      def with_challenger(klass, experiment, &)
+        Squishling::Experiment.forcing(klass, experiment_name(klass, experiment), :challenger, &)
+      end
+
+      # Runs the block with every call of the class's experiment on the champion, tagged as the champion's.
+      def with_champion(klass, experiment, &)
+        Squishling::Experiment.forcing(klass, experiment_name(klass, experiment), :champion, &)
+      end
+
       # Puts back what the helpers changed (the adapter, outer-loop agent, and apprentice_enabled) and clears the stubs,
       # after waiting for any apprentice shadow runs still pending on a background runner (see Apprentice.drain). The
       # mixins do this after every test; call it yourself with a custom setup.
@@ -187,17 +198,27 @@ module Squishling
         State.restore!
       end
 
-      # The adapter for every request: the default, and the one a step names with adapter:.
+      # The adapter for every request: the default, and the one a step names with adapter:. Experiments are turned off
+      # too (config.experiments_enabled), so a test gets the champion unless it asks for an arm (#with_challenger).
       def route_all_to(adapter)
         State.set(:adapter, adapter)
         State.set(:adapter_override, adapter)
+        State.set(:experiments_enabled, false)
       end
 
-      # An outer-loop agent the app configured itself (an object, or :coolhand) is kept in the chain; the default
-      # Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
+      def experiment_name(klass, name)
+        known = klass.respond_to?(:squishling_experiments) ? klass.squishling_experiments.values.map(&:name) : []
+        return name.to_sym if known.include?(name.to_sym)
+
+        raise SetupError, "#{klass} has no experiment #{name.inspect} (it declares " \
+                          "#{known.empty? ? 'none' : known.map(&:inspect).join(', ')})"
+      end
+
+      # An outer-loop agent the app configured itself (an object, :coolhand, or { type: :coolhand, ... }) is kept in the
+      # chain; the default Coolhand auto-detection, and our own outer-loop agent from an earlier install, are not.
       def chained_outer_loop_agent(agent)
         return agent.previous if agent.is_a?(OuterLoopAgent)
-        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol)
+        return Squishling::OuterLoopAgent.resolve(agent) if agent.is_a?(Symbol) || agent.is_a?(Hash)
 
         agent if agent.respond_to?(:around)
       end
