@@ -101,16 +101,10 @@ module Squishling
       end
 
       def around(call, &)
-        workload = call.label
-        template = "#{workload}/#{role_key(call)}"
-        return yield unless declarable?(workload) && declarable?(template)
-
-        declared = {
-          reporter: REPORTER,
-          workload: { key: workload, name: workload, description: description(call) },
-          template: { key: template, name: "#{workload} · #{role_name(call)}" }
-        }
+        declared = declaration(call)
         declared[:client_unique_id] = call.request_id if call.request_id && self.class.client_ids?
+        return yield if declared.empty?
+
         ::Coolhand.with_context(**declared, &)
       end
 
@@ -166,6 +160,18 @@ module Squishling
       end
 
       private
+
+      def declaration(call)
+        workload = call.label
+        template = "#{workload}/#{role_key(call)}"
+        return {} unless declarable?(workload) && declarable?(template)
+
+        {
+          reporter: REPORTER,
+          workload: { key: workload, name: workload, description: description(call) },
+          template: { key: template, name: "#{workload} · #{role_name(call)}" }
+        }
+      end
 
       def rejection_feedback(rejection, detail)
         explanation = "#{rejection.label}#{role_note(rejection)} output rejected (#{detail.source}): #{detail.message}"

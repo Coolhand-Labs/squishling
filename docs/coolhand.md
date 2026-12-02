@@ -64,7 +64,8 @@ So `Parser#call/squish:L2` is the second attempt of `Parser#call`, e.g. `Parser#
   and name stay `Class#method` either way, so calls that went through `squish!` and calls that didn't share one
   workload.
 - With coolhand 0.12.0 or later (whose `Coolhand.with_context` takes `client_unique_id:`), each request is also tagged
-  with its [`request_id`](outer-loop-agents.md#the-call), so feedback can name it (see below).
+  with its [`request_id`](outer-loop-agents.md#the-call), so feedback can name it (see below). A request that is left
+  undeclared is tagged too.
 - `outer_loop_agent = :coolhand` loads the gem when it is assigned, so assign it after `coolhand` is available (the default
   needs no ordering).
 
