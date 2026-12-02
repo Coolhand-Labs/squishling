@@ -189,11 +189,11 @@ module Squishling
       end
 
       def build_transport(open_timeout, read_timeout, total_timeout, max_response_bytes)
-        open_timeout = Options.number(:open_timeout, open_timeout)
-        read_timeout = Options.number(:read_timeout, read_timeout)
+        open_timeout = Options.timeout(:open_timeout, open_timeout)
+        read_timeout = Options.timeout(:read_timeout, read_timeout)
         Transport.new(endpoint: @endpoint, open_timeout:, read_timeout:,
           total_timeout: Options.total_timeout(total_timeout, open_timeout, read_timeout),
-          max_response_bytes: Options.number(:max_response_bytes, max_response_bytes, type: Integer))
+          max_response_bytes: Options.max_response_bytes(max_response_bytes))
       end
 
       # Built once per call, before any request and outside the network-error rescue, so the developer's own api_key

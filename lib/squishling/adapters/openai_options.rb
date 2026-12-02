@@ -19,6 +19,11 @@ module Squishling
                              "https, or pass allow_insecure_http: true to accept the risk on a network you trust"
       INVALID_HEADER = "adapter :openai_compatible headers (and the api_key) can't contain line breaks or NUL"
 
+      # 24 hours. No single completion should wait longer, and it keeps well clear of what Ruby's waits and the platform
+      # accept: they raise a bare RangeError past the range of a Time (Infinity included), and macOS refuses a socket
+      # wait over 100,000,000 seconds (EINVAL). Three of these (the default total_timeout) stay under both.
+      MAX_TIMEOUT = 86_400
+
       module_function
 
       def endpoint(base_url)
@@ -40,7 +45,7 @@ module Squishling
         all = Image::MEDIA_TYPES.keys + Document::MEDIA_TYPES.keys
         if types.nil?
           return [*Image::MEDIA_TYPES.keys,
-                  *(Document::MEDIA_TYPES.keys if endpoint.host == "api.openai.com")].freeze
+                  *(Document::MEDIA_TYPES.keys if endpoint.hostname.downcase == "api.openai.com")].freeze
         end
 
         types = Array(types).map(&:to_s)
@@ -94,7 +99,7 @@ module Squishling
       def total_timeout(value, open_timeout, read_timeout)
         return open_timeout + (2 * read_timeout) if value.nil?
 
-        number(:total_timeout, value)
+        timeout(:total_timeout, value)
       end
 
       def default_model(model)
@@ -104,11 +109,19 @@ module Squishling
         raise ConfigurationError, "adapter :openai_compatible default_model must be a model name, got #{model.inspect}"
       end
 
-      def number(name, value, type: Numeric)
-        return value if value.is_a?(type) && value.positive?
+      def timeout(name, value)
+        # Real before it is compared, since a Complex can't be. Positive as a Float, since a tiny Rational is 0.0 there.
+        return value if value.is_a?(Numeric) && value.real? && value <= MAX_TIMEOUT && value.to_f.positive?
 
-        kind = type == Integer ? "Integer" : "number"
-        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive #{kind}, got #{value.inspect}"
+        raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive number of seconds, at most " \
+                                  "#{MAX_TIMEOUT} (24 hours), got #{value.inspect}"
+      end
+
+      def max_response_bytes(value)
+        return value if value.is_a?(Integer) && value.positive?
+
+        raise ConfigurationError, "adapter :openai_compatible max_response_bytes must be a positive Integer, " \
+                                  "got #{value.inspect}"
       end
 
       def retries(value)

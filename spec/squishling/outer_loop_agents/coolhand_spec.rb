@@ -167,13 +167,37 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     end
 
     it "doesn't break the call over a key Coolhand would reject" do
-      ["A" * 300, " Padded", "Doubled//Slash", "/Leading"].each do |name|
+      ["A" * 300, " Padded", "Doubled//Slash", "/Leading", "Bell\a", "Zero\u200BWidth", "\u00A0NoBreakSpace",
+       "Bidi\u202E", "Invalid\xFF", "\xDCber".dup.force_encoding("ISO-8859-1")].each do |name|
         rejected = Class.new(klass).tap { |subclass| subclass.define_singleton_method(:to_s) { name } }
         stub_llm(high)
 
         expect(rejected.call(text: "x").priority).to eq("high")
       end
       expect(declared).to be_empty
+    end
+
+    it "leaves a method undeclared whose name ends in a space or slash Coolhand would reject" do
+      ["call\u00A0", "/"].map(&:to_sym).each do |name|
+        klass.define_method(name) { |text:| squish!(context: { text: }) }
+        klass.squish name
+        stub_llm(high)
+
+        expect(klass.new.public_send(name, text: "x").priority).to eq("high")
+      end
+      expect(declared).to be_empty
+    end
+
+    it "still declares a label with inner spaces or letters outside ASCII" do
+      ["Ticket Triage", "Überprüfung", "チケット"].each do |name|
+        named = Class.new(klass).tap { |subclass| subclass.define_singleton_method(:to_s) { name } }
+        stub_llm(high)
+
+        named.call(text: "x")
+      end
+
+      expect(contexts.map { |context| context.dig(:workload, :key) })
+        .to eq(["Ticket Triage#call", "Überprüfung#call", "チケット#call"])
     end
   end
 
@@ -265,6 +289,19 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         explanation: "TicketTriage#call's Ruby implementation returned the revised output (Squishling apprentice)",
         creator_unique_id: "squishling", creator_type: "agent", revised_output: '{"priority":"high","team":"api"}'
       }])
+    end
+
+    it "keeps feedback linked when the workload, or just its template, can't be declared" do
+      stub_const("Coolhand", coolhand_with_ids)
+      ["A" * 300, "A" * 245, "Doubled//Slash"].each do |name|
+        subclass = Class.new(klass).tap { |named| named.define_singleton_method(:to_s) { name } }
+        stub_llm(low)
+
+        expect(subclass.call(text: "site down").priority).to eq("high")
+      end
+
+      expect(feedback.size).to eq(3)
+      expect(contexts).to eq(feedback.map { |entry| entry.slice(:client_unique_id) })
     end
 
     it "tags the request with the caller's own call id, and sends the feedback against it" do
@@ -381,6 +418,17 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
 
       expect(sent.map { |hash| hash[:explanation] }).to eq(["TicketTriage#call sample a output rejected (schema): " \
                                                             "value at `/priority` is not a string"])
+    end
+
+    it "tags the rejected request it names when the workload can't be declared" do
+      subclass = Class.new(klass).tap { |named| named.define_singleton_method(:to_s) { "Doubled//Slash" } }
+      subclass.squishling(escalation: [{ model: "test-model", attempts: 2 }])
+      stub_llm(wrong, good)
+
+      sent = settled { subclass.call(text: "x") }
+
+      expect(contexts.map(&:keys)).to eq([[:client_unique_id]] * 2)
+      expect(sole(sent)[:client_unique_id]).to eq(contexts.first[:client_unique_id])
     end
 
     it "cuts a long explanation" do

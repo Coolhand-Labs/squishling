@@ -56,15 +56,17 @@ So `Parser#call/squish:L2` is the second attempt of `Parser#call`, e.g. `Parser#
 - The model is deliberately not in the key. It is on the log, and the position is the stable identity.
 - Repeated attempts on the same step count as separate levels, because the level is the attempt's position in the
   expanded escalation.
-- A class name long enough to push a key past Coolhand's 255-character limit is left undeclared rather than
-  breaking the call.
+- A request whose key Coolhand would reject is left undeclared rather than breaking the call: one over 255 characters,
+  or with control or invisible characters, whitespace at either end, a leading, trailing or doubled `/`, or text
+  outside ASCII that isn't valid UTF-8.
 - Squishling's declaration is made inside any `Coolhand.with_context` you wrapped around the call, so for the fields it
   sets, Squishling's wins.
 - The description never contains the purpose text, which can be a proc that differs per call. The workload's key
   and name stay `Class#method` either way, so calls that went through `squish!` and calls that didn't share one
   workload.
 - With coolhand 0.12.0 or later (whose `Coolhand.with_context` takes `client_unique_id:`), each request is also tagged
-  with its [`request_id`](outer-loop-agents.md#the-call), so feedback can name it (see below).
+  with its [`request_id`](outer-loop-agents.md#the-call), so feedback can name it (see below). A request that is left
+  undeclared is tagged too.
 - `outer_loop_agent = :coolhand` loads the gem when it is assigned, so assign it after `coolhand` is available (the default
   needs no ordering).
 
