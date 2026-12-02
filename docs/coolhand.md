@@ -55,8 +55,9 @@ So `Parser#call/squish:L2` is the second attempt of `Parser#call`, e.g. `Parser#
 - The model is deliberately not in the key. It is on the log, and the position is the stable identity.
 - Repeated attempts on the same step count as separate levels, because the level is the attempt's position in the
   expanded escalation.
-- A class name long enough to push a key past Coolhand's 255-character limit is left undeclared rather than
-  breaking the call.
+- A request whose key Coolhand would reject is left undeclared rather than breaking the call: one over 255 characters,
+  or with control or invisible characters, whitespace at either end, a leading, trailing or doubled `/`, or text
+  outside ASCII that isn't valid UTF-8.
 - Squishling's declaration is made inside any `Coolhand.with_context` you wrapped around the call, so for the fields it
   sets, Squishling's wins.
 - The description never contains the purpose text, which can be a proc that differs per call. The workload's key

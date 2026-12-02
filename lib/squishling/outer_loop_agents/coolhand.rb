@@ -18,6 +18,16 @@ module Squishling
       # Coolhand rejects keys longer than this.
       MAX_KEY_LENGTH = 255
 
+      # Coolhand's rule for a key (Coolhand::DeclaredContext): no control or invisible characters, no whitespace at
+      # either end, and no leading, trailing or doubled "/".
+      KEY_FORMAT = %r{
+        \A(?!/)(?!.*//)
+        [^\p{Cntrl}\p{Cf}[:space:]]
+        (?:[^\p{Cntrl}\p{Cf}]*[^\p{Cntrl}\p{Cf}[:space:]])?
+        (?<!/)\z
+      }x
+      private_constant :KEY_FORMAT
+
       # A feedback's explanation is cut to this, since a validate: message can interpolate a long value.
       MAX_EXPLANATION_LENGTH = 1_000
 
@@ -201,11 +211,12 @@ module Squishling
         call.handed_off ? "#{call.label} (rescue)" : call.label
       end
 
-      # Coolhand rejects, and drops the whole log for, a key over the limit, with surrounding whitespace, or with
-      # a leading, trailing or doubled "/".
+      # Coolhand.with_context raises for a key that breaks its rule, which would end the call being declared. A key
+      # whose encoding is broken, or can't be matched, isn't valid either.
       def declarable?(key)
-        key.length <= MAX_KEY_LENGTH && key == key.strip && !key.start_with?("/") && !key.end_with?("/") &&
-          !key.include?("//")
+        key.length <= MAX_KEY_LENGTH && KEY_FORMAT.match?(key)
+      rescue ArgumentError, EncodingError
+        false
       end
 
       def role_key(call)
