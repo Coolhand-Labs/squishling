@@ -837,6 +837,12 @@ RSpec.describe "Squishling harnesses" do
         expect { klass.squishling(harness: { type: :judged_squishsum, judge: jev.merge(params: { state: "x" }) }) }
           .to raise_error(Squishling::ConfigurationError, /state can't be set through params/)
       end
+
+      it "lets a chat judge set them" do
+        judge = { model: "judge-model", params: { state: "x", questions: [] } }
+
+        expect { klass.squishling(harness: { type: :judged_squishsum, judge: }) }.not_to raise_error
+      end
     end
   end
 end
