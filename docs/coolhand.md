@@ -326,7 +326,8 @@ requests use the champion's templates, so the fingerprint, not a template, names
   - `cost`, priced through `request_ids`: each request's log has its model and token counts, so a cheap model and an
     expensive one compare in money, not tokens (`tokens` is the call's unpriced total)
   - `latency`, from `latency_ms`
-  - `failures`: `attempts > 1`, `reverted`, or `fallback`
+  - `failures`: `attempts > 1`, `reverted`, or `fallback`. `attempts` counts every request, samples and judges
+    included, so compare `failures` only between arms with the same harness
   - `squished`
   - `feedback`: human like/dislike on the joined requests. Agent feedback, such as the revert dislike, is excluded,
     since each revert already counts as one loss

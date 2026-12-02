@@ -32,10 +32,18 @@ module Squishling
           rescued: @arm == :champion && @trial.reverted? }
       end
 
-      # The schema a call sends the model and checks what comes back against (from either path): the output schema,
-      # with a challenger's redeclared fields in it. Its results are #schema's own type either way.
+      # The schema the model is sent and its output checked against: the output schema, with a challenger's
+      # redeclared fields in it (a Ruby result is checked against #result_schema). Its results are #schema's own type.
       def call_schema
         @schema_override ? schema&.with_overrides(@schema_override, label) : schema
+      end
+
+      # The schema a Ruby result is checked against: the challenger's redeclared fields apply to what its own
+      # implementation: returns, not to the method's own implementation running on the challenger arm (which answers as
+      # the champion would).
+      def result_schema
+        foreign = @arm == :challenger && @trial && @trial.experiment.challenger.implementation.nil?
+        foreign ? schema : call_schema
       end
 
       protected

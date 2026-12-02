@@ -229,8 +229,7 @@ module Squishling
       raise unless handler
 
       Squishling.config.logger&.warn("[Squishling] #{label} LLM failed, using fallback: #{e.message}")
-      @trial&.fallback_answered!
-      coerce(receiver.instance_exec(e, **inputs, &handler))
+      coerce(receiver.instance_exec(e, **inputs, &handler)).tap { @trial&.fallback_answered! }
     end
 
     # Deterministic and fallback return values: with an output_schema, every value is validated and
@@ -240,14 +239,14 @@ module Squishling
     end
 
     # A result of this schema's own class passes through; any other result is re-validated via to_h, against the
-    # schema the call checks (a challenger's redeclared fields included).
+    # schema a Ruby result is checked against (see Experiment::Arms#result_schema).
     def build_result(attrs, squished:)
       raise ConfigurationError, "#{label} has no output_schema" unless schema
       return attrs if schema.result_class && attrs.is_a?(schema.result_class)
 
       attrs = attrs.to_h if attrs.is_a?(Result::Instance)
       data, errors = jsonify_return(attrs)
-      errors = InvalidOutputError::Detail.from(call_schema.validate(data), :schema) if errors.empty?
+      errors = InvalidOutputError::Detail.from(result_schema.validate(data), :schema) if errors.empty?
       raise InvalidOutputError.new(errors:, raw: attrs, source: "Deterministic") if errors.any?
 
       schema.build(data, squished:)

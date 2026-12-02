@@ -174,12 +174,18 @@ module Squishling
         challenge([@challenger, challenger_impl(impl), challenger_squish], [@champion, impl, champion_squish], &)
       end
 
-      def challenge(challenger, champion)
-        yield(*challenger)
-      rescue StandardError => e
-        raise unless revert?(e)
+      # The champion runs after the rescue clause has ended, so nothing it raises gets the challenger's error as its
+      # cause.
+      def challenge(challenger, champion, &)
+        failed = nil
+        begin
+          return yield(*challenger)
+        rescue StandardError => e
+          raise unless revert?(e)
 
-        revert!(e)
+          failed = e
+        end
+        revert!(failed)
         yield(*champion)
       end
 

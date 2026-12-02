@@ -562,6 +562,20 @@ RSpec.describe "Squishling experiments" do
       expect { forced(klass, :champion) { klass.call(text: "x") } }.to raise_error(Squishling::InvalidOutputError)
     end
 
+    it "holds the method's own implementation on the challenger arm to the champion's rules" do
+      klass = triage_class do
+        hypothesis "A third level helps", raises: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50 do
+          output_schema_override { string :priority, enum: %w[high low] }
+        end
+      end
+      klass.define_method(:call) { |text:| { priority: text } }
+
+      expect(forced(klass) { klass.call(text: "medium") }.priority).to eq("medium")
+      expect(agent.exposures).to be_empty
+    end
+
     it "holds a challenger's implementation to the challenger's rules too" do
       klass = triage_class do
         hypothesis "x", lowers: :latency
@@ -782,6 +796,30 @@ RSpec.describe "Squishling experiments" do
       expect(result.priority).to eq("champion x")
       expect(handle.accepted_request_id).to be_nil
       expect(sole(agent.exposures).loss_request_id).to eq("abc.1")
+    end
+
+    it "gives the champion's error no cause from the challenger's" do
+      champion_bug = Class.new(StandardError)
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, implementation: :alt, revert_on: [ArgumentError]
+      end
+      klass.define_method(:call) { |**| raise champion_bug, "champion broke" }
+      klass.define_method(:alt) { |**| raise ArgumentError, "challenger broke" }
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(champion_bug) do |error|
+        expect(error.cause).to be_nil
+      end
+    end
+
+    it "reports fallback only when squish_fallback answered" do
+      klass = triage_class(&haiku_only)
+      klass.squish_fallback { |_error, **| raise KeyError, "no fallback today" }
+      answer_by_model("haiku" => Squishling::LLMError.new("down"), "sonnet" => Squishling::LLMError.new("down"))
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(KeyError)
+      expect(sole(agent.exposures).facts.to_h).to include(fallback: false, reverted: true)
     end
 
     it "falls back on a provider failure, and never runs squish_fallback for the challenger" do

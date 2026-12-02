@@ -125,8 +125,9 @@ end
 - Each declaration replaces that field's rules on the challenger: its `description:`, `enum:`, `format:`, ranges
   (`minimum:`, `maxLength:`, …), and `validate:`. The model is sent them, and its output is checked against them. An
   `implementation:`'s output is checked against the redeclared schema rules too, though not `validate:`, which (as
-  everywhere) [runs only on model output](schemas.md#rules-for-one-field-validate). Fields you don't redeclare keep the
-  champion's rules.
+  everywhere) [runs only on model output](schemas.md#rules-for-one-field-validate). The method's own implementation,
+  when it answers a challenger's call, is still checked against the champion's rules, since it answers as the champion
+  would. Fields you don't redeclare keep the champion's rules.
 - A redeclared field takes the challenger's declaration whole, so a champion `validate:` rule on it doesn't carry
   over unless you declare it again.
 - To crown the challenger, copy each declaration over the field's in `output_schema`.
@@ -327,7 +328,7 @@ Squishling doesn't judge the hypothesis. It sends it to the outer-loop agent, an
 |---|---|---|
 | `:cost` | tokens per call (input, output, and cache), priced by the model of each request (the agent finds them by `request_ids`) | Squishling, on every exposure |
 | `:latency` | milliseconds per call | Squishling |
-| `:failures` | requests past the first, reverts to the champion, and `squish_fallback` answers | Squishling |
+| `:failures` | requests past the first, reverts to the champion, and `squish_fallback` answers. Every request counts, samples and judges included, so a challenger that samples always makes more than one: don't hold `:failures` across a harness change | Squishling |
 | `:squished` | the share of calls the model answered | Squishling |
 | `:feedback` | the like/dislike rate (people's, not agents') | the outer-loop agent |
 | `:correctness_pass_rate`, `:correctness_score` | how the agent's evals grade the joined requests | the outer-loop agent ([Coolhand](coolhand.md#registration-exposures-and-endings) computes both) |
@@ -368,7 +369,7 @@ end
 - `squished`: whether the model's answer was accepted (`false` when an implementation or `squish_fallback` answered)
 - `tokens`: `{ input:, output:, cache_read:, cache_write: }` over every request the call made
 - `latency_ms`: how long the call took, in whole milliseconds
-- `attempts`: how many requests it made
+- `attempts`: how many requests it made (every request: escalation attempts, samples, and judges)
 - `fallback`: whether `squish_fallback` answered
 - `reverted`: whether the champion answered because the challenger failed
 - `error` and `error_message`: the class of the error that made the challenger revert (else of the error the call
@@ -554,7 +555,8 @@ If the descriptions win, they move onto the fields in `output_schema`, and this 
 
 When the judge rejects both samples, the `DisagreementError` reverts to the champion: the caller gets a
 single-model answer, and the challenger takes a loss. `holds: :cost` is a strict ask here, since the judged harness
-makes at least two requests per call.
+makes at least two requests per call. For the same reason, don't hold `:failures`, which counts every request past
+the first: count the reverts in the agent's data instead.
 
 ```ruby
 class TicketTriager

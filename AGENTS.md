@@ -170,7 +170,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `squish!` declared in advance (`Definition#for_challenger`, layered by the same `Layering#overlay` as `for_call`),
   plus `squish:`, `implementation:`, `revert_on:`, and an `output_schema_override` that redeclares top-level fields
   with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
-  `Definition#call_schema` sends and checks them, sharing the champion's result class); it can't change a field's type,
+  `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
+  sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
+  champion's schema, `Arms#result_schema`); it can't change a field's type,
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
   sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
