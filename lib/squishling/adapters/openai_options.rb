@@ -40,7 +40,7 @@ module Squishling
         all = Image::MEDIA_TYPES.keys + Document::MEDIA_TYPES.keys
         if types.nil?
           return [*Image::MEDIA_TYPES.keys,
-                  *(Document::MEDIA_TYPES.keys if endpoint.host == "api.openai.com")].freeze
+                  *(Document::MEDIA_TYPES.keys if endpoint.hostname.downcase == "api.openai.com")].freeze
         end
 
         types = Array(types).map(&:to_s)
