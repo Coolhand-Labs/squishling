@@ -258,6 +258,8 @@ end
   other providers use, such as `systemInstruction`, `cachedContent`/`cached_content`, `toolConfig`/`tool_config`,
   `outputConfig`, `inputs`, …) raise `ConfigurationError`, because they would override the model, the conversation, or
   the strict output format.
+- Reserved names are matched case-insensitively at the top level and inside the recognized containers below. Other provider options retain their spelling. The OpenAI Responses keys `conversation`, `previous_response_id`, and `prompt` are reserved because Squishling builds the conversation and prompt. Anthropic Claude's legacy `output_format` is reserved alongside `output_config`. Use `purpose` for instructions and `output_schema` for the response format.
+- Amazon Bedrock Converse's `additionalModelRequestFields` remains available for model-specific options. RubyLLM renders the strict schema in the separate top-level `outputConfig` field.
 - **Nested containers** such as Gemini's `generationConfig` (and `generation_config` for Gemini Interactions) and
   Mistral Conversations' `completion_args` accept ordinary settings, but reject the keys inside them that carry the
   output format or tools (`responseMimeType`, `responseSchema`, `responseJsonSchema`, `response_format`, `tools`,
