@@ -802,7 +802,7 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       { read_timeout: Float::MAX } => /read_timeout/,
       { open_timeout: 1e19 } => /open_timeout/,
       { read_timeout: 1e19 } => /read_timeout/,
-      { total_timeout: 31_536_001 } => /total_timeout must be .* at most 31536000/,
+      { total_timeout: 86_401 } => /total_timeout must be .* at most 86400/,
       { total_timeout: Complex(1, 2) } => /total_timeout/,
       { max_retries: -1 } => /max_retries/,
       { max_tokens_param: :tokens } => /max_tokens_param must be one of/,
@@ -820,8 +820,8 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       end
     end
 
-    it "takes timeouts of up to 365 days, and the total they add up to" do
-      longest = 31_536_000
+    it "takes timeouts of up to 24 hours, and the total they add up to" do
+      longest = 86_400
 
       expect { described_class.new(open_timeout: longest, read_timeout: longest) }.not_to raise_error
       expect { described_class.new(total_timeout: longest) }.not_to raise_error

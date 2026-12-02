@@ -19,9 +19,10 @@ module Squishling
                              "https, or pass allow_insecure_http: true to accept the risk on a network you trust"
       INVALID_HEADER = "adapter :openai_compatible headers (and the api_key) can't contain line breaks or NUL"
 
-      # 365 days. Ruby's waits raise a bare RangeError past the range of a Time (Infinity included), and macOS refuses a
-      # socket wait over 100,000,000 seconds (EINVAL). Three of these (the default total_timeout) stay under both.
-      MAX_TIMEOUT = 31_536_000
+      # 24 hours. No single completion should wait longer, and it keeps well clear of what Ruby's waits and the platform
+      # accept: they raise a bare RangeError past the range of a Time (Infinity included), and macOS refuses a socket
+      # wait over 100,000,000 seconds (EINVAL). Three of these (the default total_timeout) stay under both.
+      MAX_TIMEOUT = 86_400
 
       module_function
 
@@ -113,7 +114,7 @@ module Squishling
         return value if value.is_a?(Numeric) && value.real? && value <= MAX_TIMEOUT && value.to_f.positive?
 
         raise ConfigurationError, "adapter :openai_compatible #{name} must be a positive number of seconds, at most " \
-                                  "#{MAX_TIMEOUT} (365 days), got #{value.inspect}"
+                                  "#{MAX_TIMEOUT} (24 hours), got #{value.inspect}"
       end
 
       def max_response_bytes(value)
