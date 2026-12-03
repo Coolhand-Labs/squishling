@@ -51,7 +51,8 @@ live model can't be made to fail on demand.
 
 `coolhand_example.rb` checks Squishling's [Coolhand outer-loop agent](../docs/coolhand.md) against the real `coolhand` gem
 (0.9.0 or newer, the first with `Coolhand.with_context`; the experiment scenarios need 0.12 or newer, whose logs carry
-request ids, and the bundle pins `~> 0.13`) and real provider requests. It runs the same small
+request ids, and the bundle pins `~> 0.14`, the first with experiment tags, `experiment_service`, and
+`experiment_status`) and real provider requests. It runs the same small
 requests as the scripts above, but Coolhand's log requests go to a throwaway server on `127.0.0.1` instead of
 coolhandlabs.com, so no Coolhand account is needed and each scenario can read back exactly what Coolhand received.
 
@@ -69,8 +70,9 @@ coolhandlabs.com, so no Coolhand account is needed and each scenario can read ba
 
 The capture server records Coolhand's logs, feedback, and experiment events. The experiment scenarios work out from
 the gem itself (not from the agent they test) whether it takes experiment tags and has `experiment_service`: with
-coolhand 0.13 they check that an experiment's logs go untagged, that no events are sent, and that `raise_errors: true`
-names both missing experiment features; with a gem that has them, they check the tags and events instead.
+coolhand 0.14 they check the `declared.experiment` tag on the logged request, that experiment events reach Coolhand, and
+that `raise_errors: true` takes the gem; with an older gem they check that an experiment's logs go untagged, that no
+events are sent, and that `raise_errors: true` names each missing experiment feature.
 
 It takes `--provider openai` (default) or `--provider anthropic`, plus the usual `--api-key` and `--model`, and makes
 about 13 small requests. Like the other scripts, it expects the model to answer validly and the samples to agree, so a
