@@ -12,8 +12,9 @@ module Squishling
     RESERVED_KEYS = %i[
       model messages input inputs instructions contents system system_instruction systemInstruction cachedContent
       cached_content stream stream_options store include response_format text output_config outputConfig tools
-      tool_choice toolConfig tool_config schema functions function_call preset
-    ].freeze
+      tool_choice toolConfig tool_config schema functions function_call preset conversation previous_response_id prompt
+      output_format
+    ].to_set { |key| key.downcase(:ascii) }.freeze
 
     # Some protocols carry the structured-output format (or tool selection) inside a container that is
     # itself allowed, because it also holds ordinary settings (Gemini's topK, Mistral's top_p, ...). RubyLLM
@@ -23,13 +24,13 @@ module Squishling
     GENERATION_CONFIG_RESERVED_KEYS = %i[
       responseMimeType response_mime_type responseSchema response_schema responseJsonSchema response_json_schema
       response_format tools tool_choice toolConfig tool_config
-    ].freeze
+    ].to_set { |key| key.downcase(:ascii) }.freeze
     COMPLETION_ARGS_RESERVED_KEYS = %i[response_format tools tool_choice].freeze
     NESTED_RESERVED_KEYS = {
       generationConfig: GENERATION_CONFIG_RESERVED_KEYS, # Gemini
       generation_config: GENERATION_CONFIG_RESERVED_KEYS, # Gemini Interactions
       completion_args: COMPLETION_ARGS_RESERVED_KEYS # Mistral Conversations
-    }.freeze
+    }.transform_keys { |key| key.downcase(:ascii) }.freeze
 
     module_function
 
@@ -46,25 +47,30 @@ module Squishling
 
     # Raises when params sets any of the keys Squishling owns. hint is appended inside the parenthetical.
     def reject_reserved!(params, keys, label, hint = "")
-      reserved = params.keys & keys
+      reserved = reserved_keys(params, keys)
       return if reserved.empty?
 
       raise ConfigurationError, "#{label}: #{reserved.join(', ')} can't be set through params " \
                                 "(controlled by Squishling and the adapter#{hint})"
     end
 
-    # Nested keys are compared as symbols so a string-keyed "responseMimeType" can't slip past the check.
+    # Match protocol names case-insensitively, preserving the caller's spelling for diagnostics and delivery.
+    def reserved_keys(params, keys)
+      params.each_key.select do |key|
+        key.respond_to?(:to_sym) && keys.include?(key.to_sym.downcase(:ascii))
+      end
+    end
+
     # A non-Hash container would replace (not merge into) the one the adapter builds, wiping the strict format.
     # Validated containers are copied and frozen so they can't be mutated after the check.
     def reject_nested_reserved!(params, label)
-      nested = NESTED_RESERVED_KEYS.flat_map do |container, reserved|
-        value = params[container]
-        next [] if value.nil?
+      nested = params.flat_map do |container, value|
+        keys = NESTED_RESERVED_KEYS[container.downcase(:ascii)]
+        next [] unless keys && !value.nil?
         raise ConfigurationError, "#{label}: #{container} must be a Hash, got #{value.class}" unless value.is_a?(Hash)
 
-        params[container] = value.dup.freeze
-        (value.keys.filter_map { |key| key.to_sym if key.respond_to?(:to_sym) } & reserved)
-          .map { |key| "#{container}.#{key}" }
+        snapshot = params[container] = value.dup.freeze
+        reserved_keys(snapshot, keys).map { |key| "#{container}.#{key}" }
       end
       return if nested.empty?
 
