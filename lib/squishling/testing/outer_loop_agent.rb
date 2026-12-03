@@ -54,6 +54,12 @@ module Squishling
         @previous.experiment(exposure) if @previous.respond_to?(:experiment)
       end
 
+      # So does the question of whether an experiment still runs (see Squishling::OuterLoopAgent.experiment_running?),
+      # true when the app's outer-loop agent doesn't ask its backend.
+      def experiment_running?(key, fingerprint)
+        !@previous.respond_to?(:experiment_running?) || @previous.experiment_running?(key, fingerprint)
+      end
+
       # So does the end of an experiment's window (see Squishling::OuterLoopAgent.experiment_ended).
       def experiment_ended(ending)
         @previous.experiment_ended(ending) if @previous.respond_to?(:experiment_ended)

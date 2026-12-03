@@ -29,6 +29,21 @@ module Squishling
         failsafe("experiment data") { ::Coolhand.experiment_service.ended(ExperimentPayloads.ending(ending)) }
       end
 
+      # Whether Coolhand still has the experiment running at this fingerprint: false once Coolhand has marked it, or
+      # this revision, concluded or cancelled (see Coolhand::ExperimentStatus, which never makes the call wait). True
+      # with a gem that can't say (no experiment_status), for a key Coolhand can't take, and when it has no answer.
+      def experiment_running?(key, fingerprint)
+        # What fails here, on the call's thread (the gem's experiment_service, a worker that can't start), is logged and
+        # answers nil (running); the fetch itself fails on the worker.
+        failsafe("experiment status check") do
+          next true unless Coolhand::ExperimentStatus.supported? && sendable?(key)
+
+          Coolhand::ExperimentStatus.running?(key, fingerprint) do |&fetch|
+            failsafe("experiment status check", background: true, &fetch)
+          end
+        end
+      end
+
       private
 
       def send_exposure(exposure)

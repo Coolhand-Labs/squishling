@@ -260,8 +260,18 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         .to raise_error(Squishling::ConfigurationError, /needs the coolhand gem/)
     end
 
+    it "loads the gem when only its version is defined (a gem installed from a path or git)" do
+      stub_const("Coolhand", Module.new)
+      loaded = coolhand
+      allow(described_class).to receive(:load_library) { stub_const("Coolhand", loaded) }
+
+      expect { Squishling.configure { |c| c.outer_loop_agent = :coolhand } }.not_to raise_error
+      expect(described_class).to have_received(:load_library)
+    end
+
     it "raises a clear ConfigurationError at setup when the gem can't declare workloads" do
       stub_const("Coolhand", Module.new)
+      allow(described_class).to receive(:load_library) # the installed gem is too old: loading it adds nothing
 
       expect { Squishling.configure { |c| c.outer_loop_agent = :coolhand } }
         .to raise_error(Squishling::ConfigurationError, /Coolhand\.with_context/)
