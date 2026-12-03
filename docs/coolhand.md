@@ -179,6 +179,8 @@ never raised:
 | `Coolhand.with_context` never runs the request, or runs it twice | The request is made exactly once, and a warning is logged once if it ran without the declaration |
 | The feedback worker can't be started or queued | That feedback isn't sent, and a warning is logged |
 | `create_feedback` or `experiment_service` raises | The feedback or event isn't sent, and a warning is logged |
+| A gem without `experiment_service.experiment_status` (before 0.14) | The experiment runs until its window closes |
+| Coolhand can't be reached for an experiment's status | No change: a running experiment keeps running and a stopped one stays stopped (see [Stopping an experiment early](#stopping-an-experiment-early)); a failed fetch logs a warning |
 | An experiment key Coolhand can't take | Its logs aren't tagged and its registration, exposures, and ending aren't sent (a revert's feedback still is, on the request), and a warning is logged once; the experiment still runs |
 
 The request's own errors (an `LLMError`, a `ConfigurationError`) still reach the call as they would without Coolhand.
@@ -203,7 +205,7 @@ With `raise_errors: true`:
 
 - **When it is assigned** (at boot), it raises `ConfigurationError` naming everything the installed gem can't do of what
   Squishling sends it: Coolhand configured and enabled (an `api_key` set, `enabled` not false), request ids on logs,
-  experiment tags on logs, `feedback_service`, and `experiment_service`. Upgrade or configure the gem, or leave
+  experiment tags on logs, `feedback_service`, `experiment_service`, and its `experiment_status`. Upgrade or configure the gem, or leave
   `raise_errors` off to skip what it can't do. It is checked once, so turning Coolhand off later doesn't fail calls.
 - **During a call,** most of what the table above logs is raised instead: `with_context` raising (the gem's own error)
   or not running the request, `create_feedback` or `experiment_service` raising on the call's thread, an experiment key
@@ -359,6 +361,26 @@ is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling
 `"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts.
 `config.coolhand_rejection_feedback = false` stops it, and leaves `error_message` out of exposures (`null`), so no
 error message reaches Coolhand.
+
+### Stopping an experiment early
+
+With coolhand 0.14 or newer, concluding or cancelling an experiment in Coolhand (or one revision of it, by fingerprint)
+ends it early: from then on every call gets the champion, untagged and unreported, and Squishling logs a warning once.
+The Coolhand agent asks `Coolhand.experiment_service.experiment_status(experiment_key)`
+(`GET /api/v2/experiments/by_key/*experiment_key`) for it, without ever making a call wait:
+
+- A call uses the last answer this process has. A missing or stale one (older than 30 seconds) is fetched on a
+  background worker, so a verdict reaches a process within about a minute and a half, counting the gem's own 60-second
+  cache of the answer.
+- No answer leaves the experiment as it was: running when this process has never had an answer (an experiment Coolhand
+  hasn't heard of yet, whose first exposure registers it; an error or a timeout; an older server; a gem without
+  `experiment_status`), and stopped when it last heard `concluded` or `cancelled`, so an outage never brings a stopped
+  challenger back. Only an explicit `concluded` or `cancelled` stops it.
+- A fetch that raises is logged (as an error with `raise_errors: true`, since it runs in the background), never
+  raised.
+- A concluded or cancelled experiment stays stopped for every revision: once Coolhand ends it, changing the challenger
+  under the same `squish_experiment` name doesn't restart it (Coolhand doesn't reopen an ended test). Give a new test
+  a new name.
 
 ### What Coolhand relies on
 

@@ -177,15 +177,21 @@ module Squishling
     # The experiment's name as the outer-loop agent knows it: "Class#method/name". Unique per squished method.
     def key(label) = "#{label}/#{name}"
 
-    # Whether the experiment assigns calls now: experiments are enabled, and the window is open. The first call after
-    # the window closed is told to Notices (logged, and reported once per process).
+    # Whether the experiment assigns calls now: experiments are enabled, the window is open, and the outer-loop agent
+    # doesn't say it was stopped (see OuterLoopAgent.experiment_running?). The first call after the window closed is
+    # told to Notices (logged, and reported once per process); a stop is logged once.
     def live?(definition, now = Time.now)
       return false unless Squishling.config.experiments_enabled
       return false if starts_at && now < starts_at
-      return true if now < ends_at
 
-      Notices.ended(self, definition)
-      false
+      unless now < ends_at
+        Notices.ended(self, definition)
+        return false
+      end
+
+      running = OuterLoopAgent.experiment_running?(key(definition.label), fingerprint)
+      Notices.stopped(self, definition) unless running
+      running
     end
 
     def ended?(now = Time.now) = now >= ends_at

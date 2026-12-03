@@ -212,6 +212,8 @@ RSpec.configure do |config|
       Squishling::OuterLoopAgents::Coolhand.reset_feedback_runner!
       warn "Coolhand feedback worker didn't drain after: #{RSpec.current_example&.full_description}"
     end
+    # The same for a pending experiment status fetch (see OuterLoopAgents::Coolhand::ExperimentStatus).
+    Squishling::OuterLoopAgents::Coolhand::ExperimentStatus.drain(timeout: 5)
     Squishling.reset_config!
     Squishling.reset_harnesses!
     Squishling::Experiment::Notices.reset!

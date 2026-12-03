@@ -190,7 +190,12 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `fingerprint:`/`rescued:`) and tells an outer-loop agent that defines `experiment(exposure)` about every exposed
   call (one the arms would answer differently; a nested call is part of the outermost one), and one that defines
   `experiment_ended(ending)` once per process after the window (`Experiment::Notices`, which also sends the optional
-  `squawk_on_end:` report). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its
+  `squawk_on_end:` report). An agent's optional `experiment_running?(key, fingerprint)` can stop an experiment early:
+  `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a `false` sends every
+  call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
+  The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
+  answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment
+  Coolhand hasn't registered yet still starts). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its
   bucket); its `error_message` is set only when the challenger reverted, under the rejection-feedback rules. A method uses an
   experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
@@ -309,7 +314,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   An outer-loop agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
   the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
   Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `invalid_output`, `report`,
-  `experiment`, `experiment_ended`) only when it defines them, and holds no rule of any one agent's backend (an
+  `experiment`, `experiment_ended`, `experiment_running?`) only when it defines them, and holds no rule of any one agent's backend (an
   experiment key Coolhand can't take is the Coolhand agent's to skip, not a core error). The Coolhand outer-loop agent is
   failsafe: it feature-detects each coolhand gem feature before using it, and anything the gem raises outside the
   request itself (in `with_context` before or after the request, `create_feedback`, `experiment_service`) is logged by
@@ -393,7 +398,8 @@ and `squish`. The experiment surface is public too: `squish_experiment` (`on:`) 
 `lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with
 `traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, and
 `output_schema_override` with the schema DSL), `Experiment::Hypothesis`, an outer-loop agent's optional
-`experiment(exposure)` and `experiment_ended(ending)` with `OuterLoopAgent::Exposure`/`ExposureFacts`/`ExperimentEnd`,
+`experiment(exposure)`, `experiment_ended(ending)`, and `experiment_running?(key, fingerprint)` with
+`OuterLoopAgent::Exposure`/`ExposureFacts`/`ExperimentEnd`,
 `CallId::Handle#experiment`/`arm`, the squawk `metadata` keys `experiment:`/`arm:`/`fingerprint:`/`rescued:`/
 `experiment_ended:`, and the payloads the Coolhand outer-loop agent sends (docs/coolhand.md#experiments). The
 verification surface is public too: `Squishling.verify`/`verify!`/
