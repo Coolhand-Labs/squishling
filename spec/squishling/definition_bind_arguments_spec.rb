@@ -81,6 +81,12 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     )
   end
 
+  it "keeps numbering destructured parameters across a rest" do
+    klass = klass_with { def call((a, b), *rest, (c, d)) = [a, b, rest, c, d] }
+
+    expect(sent_arguments(klass, 1, 2, 3, 4)).to eq("arg0" => 1, "rest" => [2, 3], "arg1" => 4)
+  end
+
   it "sends an empty list for an anonymous splat given no arguments" do
     klass = klass_with { def call(*) = nil }
 

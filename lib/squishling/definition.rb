@@ -259,7 +259,7 @@ module Squishling
       bound = {}
       unnamed = 0
 
-      each_supplied_parameter(args.size) do |type, param, surplus|
+      each_bindable_parameter(args.size) do |type, param, surplus|
         case type
         when :req, :opt
           next if positional.empty?
@@ -278,7 +278,8 @@ module Squishling
     private
 
     # Reserve required positionals first. Optionals take the surplus in order, and a rest parameter gets what remains.
-    def each_supplied_parameter(given)
+    # Required parameters are always yielded, so too few arguments fill the leading ones; an optional not given is not.
+    def each_bindable_parameter(given)
       params = parameters
       surplus = [given - params.count { |type, _| type == :req }, 0].max
       params.each do |type, param|
