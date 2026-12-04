@@ -1020,6 +1020,42 @@ RSpec.describe "Squishling experiments" do
       )
     end
 
+    %i[public private].each do |visibility|
+      it "accepts a #{visibility} Ruby replacement for a pure LLM method without running it during verification" do
+        klass = triage_class do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :from_rules
+        end
+        calls = []
+        klass.define_method(:from_rules) do
+          calls << :from_rules
+          { priority: "local" }
+        end
+        klass.send(visibility, :from_rules)
+
+        report = Squishling.verify(klass)
+        expect(calls).to be_empty
+        answer = Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call }
+        expect(answer.priority).to eq("local")
+        expect(answer.squished?).to be(false)
+        expect(calls).to eq([:from_rules])
+        expect(agent.calls).to be_empty
+        expect(report.problems.map(&:message)).to be_empty
+      end
+    end
+
+    it "does not count the pure LLM method's own wrapper as a Ruby replacement" do
+      klass = triage_class do
+        hypothesis "Ruby can answer locally", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false, implementation: :call
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
     it "finds an implementation: the class doesn't define, and squish: false with no implementation" do
       klass = triage_class do
         hypothesis "x", lowers: :latency

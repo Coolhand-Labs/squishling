@@ -58,7 +58,7 @@ module Squishling
       def method_messages(definition, experiment)
         challenger = experiment.challenger
         [*apprentice_messages(definition), *split_messages(definition, experiment.split),
-         *squish_messages(definition, challenger.squish),
+         *squish_messages(definition, challenger),
          *implementation_messages(definition, challenger.implementation),
          *override_messages(definition, experiment)]
       end
@@ -82,8 +82,12 @@ module Squishling
         end
       end
 
-      def squish_messages(definition, squish)
+      def squish_messages(definition, challenger)
+        squish = challenger.squish
         if squish == false && !definition.implemented?
+          name = challenger.implementation
+          return [] if name != definition.name && implementation_defined?(name)
+
           return ["challenger squish: false needs an implementation to run"]
         end
         return [] unless squish.is_a?(Proc)
@@ -91,9 +95,13 @@ module Squishling
         KeywordCheck.messages(squish, *definition.input_names).map { |message| "challenger squish: #{message}" }
       end
 
+      def implementation_defined?(name)
+        name && (@klass.method_defined?(name) || @klass.private_method_defined?(name))
+      end
+
       def implementation_messages(definition, name)
         return [] if name.nil?
-        unless @klass.method_defined?(name) || @klass.private_method_defined?(name)
+        unless implementation_defined?(name)
           return ["challenger implementation: names #{name.inspect}, which the class doesn't define"]
         end
 
