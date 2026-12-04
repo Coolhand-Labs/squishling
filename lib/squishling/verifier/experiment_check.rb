@@ -84,12 +84,9 @@ module Squishling
 
       def squish_messages(definition, challenger)
         squish = challenger.squish
-        if squish == false && !definition.implemented?
-          name = challenger.implementation
-          return [] if name != definition.name && implementation_defined?(name)
-
-          return ["challenger squish: false needs an implementation to run"]
-        end
+        # The challenger runs its implementation: in place of the method's own, so that is what needs Ruby to run.
+        runs_ruby = challenger.implementation ? ruby_body?(challenger.implementation) : definition.implemented?
+        return ["challenger squish: false needs an implementation to run"] if squish == false && !runs_ruby
         return [] unless squish.is_a?(Proc)
 
         KeywordCheck.messages(squish, *definition.input_names).map { |message| "challenger squish: #{message}" }
@@ -97,6 +94,20 @@ module Squishling
 
       def implementation_defined?(name)
         name && (@klass.method_defined?(name) || @klass.private_method_defined?(name))
+      end
+
+      # A named method with Ruby to run. A pure LLM method's wrapper has none, so it squishes; an alias of a wrapper is
+      # resolved to the squished method it dispatches.
+      def ruby_body?(name)
+        return false unless implementation_defined?(name)
+
+        method = @klass.instance_method(name)
+        if Wrapper.wrapper_body?(method)
+          return false unless implementation_defined?(method.original_name)
+
+          method = @klass.instance_method(method.original_name)
+        end
+        !Wrapper.implementation(method).nil?
       end
 
       def implementation_messages(definition, name)
