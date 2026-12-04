@@ -1020,6 +1020,153 @@ RSpec.describe "Squishling experiments" do
       )
     end
 
+    %i[public protected private].each do |visibility|
+      it "accepts a #{visibility} Ruby replacement for a pure LLM method without running it during verification" do
+        klass = triage_class do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :from_rules
+        end
+        calls = []
+        klass.define_method(:from_rules) do
+          calls << :from_rules
+          { priority: "local" }
+        end
+        klass.send(visibility, :from_rules)
+
+        report = Squishling.verify(klass)
+        expect(calls).to be_empty
+        answer = Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call }
+        expect(answer.priority).to eq("local")
+        expect(answer.squished?).to be(false)
+        expect(calls).to eq([:from_rules])
+        expect(agent.calls).to be_empty
+        expect(report.problems.map(&:message)).to be_empty
+      end
+    end
+
+    it "does not count the pure LLM method's own wrapper as a Ruby replacement" do
+      klass = triage_class do
+        hypothesis "Ruby can answer locally", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false, implementation: :call
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
+    it "does not count an alias of the pure LLM method's wrapper as a Ruby replacement" do
+      klass = triage_class do
+        hypothesis "Ruby can answer locally", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false, implementation: :triage
+      end
+      klass.alias_method :triage, :call
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
+    it "flags an implemented method whose replacement is a pure LLM method" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+        squish :other, purpose: "Answer another way."
+        def call = { priority: "ruby" }
+
+        squish_experiment :haiku, on: :call do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :other
+        end
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
+    it "reports, rather than raises, a wrapper copied from another class as the replacement" do
+      other = Class.new do
+        include Squishling
+
+        squish :elsewhere, purpose: "Answer elsewhere."
+      end
+      klass = triage_class do
+        hypothesis "Ruby can answer locally", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false, implementation: :foreign
+      end
+      klass.define_method(:foreign, other.instance_method(:elsewhere))
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
+    it "accepts a Ruby replacement inherited from a superclass's module" do
+      rules = Module.new { def from_rules = { priority: "local" } }
+      klass = Class.new(Class.new { include rules }) do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+        squish_experiment :haiku do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :from_rules
+        end
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message)).to be_empty
+      expect(Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call }.priority).to eq("local")
+    end
+
+    it "accepts an alias of an implemented squished method as a Ruby replacement" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+        squish :ruled, purpose: "Answer by rule."
+        def ruled = { priority: "ruled" }
+        alias_method :ruled_alias, :ruled
+
+        squish_experiment :haiku, on: :call do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :ruled_alias
+        end
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message)).to be_empty
+      expect(Squishling::Experiment.forcing(klass, :haiku, :challenger) { klass.call }.priority).to eq("ruled")
+    end
+
+    it "does not count another pure LLM method as a Ruby replacement" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+        squish :other, purpose: "Answer another way."
+
+        squish_experiment :haiku, on: :call do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :other
+        end
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
     it "finds an implementation: the class doesn't define, and squish: false with no implementation" do
       klass = triage_class do
         hypothesis "x", lowers: :latency
