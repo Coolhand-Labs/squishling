@@ -36,6 +36,51 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(sent_arguments(klass, "a", "b", "c", "d")).to eq("first" => "a", "second" => "b", "args" => %w[c d])
   end
 
+  it "binds a supplied optional only after reserving the required tail" do
+    klass = klass_with do
+      def call(first = "default", tail) = [first, tail] # rubocop:disable Style/OptionalArguments
+    end
+
+    expect(sent_arguments(klass, "T")).to eq("tail" => "T")
+    expect(sent_arguments(klass, "F", "T")).to eq("first" => "F", "tail" => "T")
+  end
+
+  it "reserves trailing positionals across a leading argument, optional and named splat" do
+    klass = klass_with do
+      def call(head, mid = nil, *items, left, right) # rubocop:disable Style/OptionalArguments
+        [head, mid, items, left, right]
+      end
+    end
+
+    expect(sent_arguments(klass, 1, 2, nil)).to eq("head" => 1, "items" => [], "left" => 2, "right" => nil)
+    expect(sent_arguments(klass, 1, 2, 3, 4, 5, 6))
+      .to eq("head" => 1, "mid" => 2, "items" => [3, 4], "left" => 5, "right" => 6)
+  end
+
+  it "routes on the tail after an anonymous splat" do
+    klass = klass_with do
+      squish_when { |tail:, **| tail == "T" }
+      def call(*, tail) = { value: tail }
+    end
+
+    expect(sent_arguments(klass, "T")).to eq("args" => [], "tail" => "T")
+    expect(klass.new.call("R").value).to eq("R")
+  end
+
+  it "hands off the same trailing value that the Ruby implementation received" do
+    klass = klass_with do
+      squish_when { false }
+      def call(*items, tail) = squish!(context: { ruby_values: [items, tail] })
+    end
+    chats = stub_llm({ "value" => "ok" })
+
+    klass.new.call(1, 2)
+
+    expect(JSON.parse(chats.first.messages.first)).to eq(
+      "arguments" => { "items" => [1], "tail" => 2 }, "context" => { "ruby_values" => [[1], 2] }
+    )
+  end
+
   it "sends an empty list for an anonymous splat given no arguments" do
     klass = klass_with { def call(*) = nil }
 

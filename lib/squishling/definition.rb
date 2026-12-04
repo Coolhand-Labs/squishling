@@ -259,20 +259,15 @@ module Squishling
       bound = {}
       unnamed = 0
 
-      parameters.each do |type, param|
+      each_supplied_parameter(args.size) do |type, param, surplus|
         case type
         when :req, :opt
           next if positional.empty?
 
-          value = positional.shift
-          if param
-            bound[param] = value
-          else
-            bound[:"arg#{unnamed}"] = value
-            unnamed += 1
-          end
+          bound[param || :"arg#{unnamed}"] = positional.shift
+          unnamed += 1 unless param
         when :rest
-          bound[input_name(type, param)] = positional.shift(positional.size)
+          bound[input_name(type, param)] = positional.shift(surplus)
         end
       end
       positional.each_with_index { |value, index| bound[:"arg#{unnamed + index}"] = value }
@@ -281,6 +276,18 @@ module Squishling
     end
 
     private
+
+    # Reserve required positionals first. Optionals take the surplus in order, and a rest parameter gets what remains.
+    def each_supplied_parameter(given)
+      params = parameters
+      surplus = [given - params.count { |type, _| type == :req }, 0].max
+      params.each do |type, param|
+        next if type == :opt && surplus.zero?
+
+        surplus -= 1 if type == :opt
+        yield type, param, surplus
+      end
+    end
 
     # The first level that sets squawk (a hook, or false to silence), nil when none does.
     def squawk_setting = [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? }
