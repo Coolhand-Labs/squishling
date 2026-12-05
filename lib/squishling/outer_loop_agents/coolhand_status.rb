@@ -61,7 +61,8 @@ module Squishling
           LOCK.synchronize { @entries = {} }
         end
 
-        # Drops the worker, so the next fetch starts a fresh one. For tests, when a spec left it stuck or needs a new one.
+        # Drops the worker, so the next fetch starts a fresh one. For tests, when a spec left it stuck or needs a new
+        # one.
         def reset_runner!
           LOCK.synchronize { @runner = nil }
         end
