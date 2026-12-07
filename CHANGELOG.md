@@ -28,7 +28,14 @@ refused.
   `config.experiments_enabled = false` is a kill switch. Squishling judges nothing and counts nothing: `squawk` metadata
   and an outer-loop agent's optional `experiment(exposure)` and `experiment_ended(ending)` hooks carry `experiment:`,
   `arm:`, `fingerprint:` and `rescued:`. A method uses an experiment or apprentice mode, never both. `Squishling.verify`
-  checks every declaration. See [Experiments](docs/experiments.md). (#181)
+  checks every declaration. An experiment never fails a call: a unit that can't be bucketed (a nil one, a Float, an
+  Array, an object, text that isn't valid) goes to the champion, untagged and unreported, with one warning per
+  experiment naming only its class (a String of another encoding is converted to UTF-8 first), and an error from an
+  agent's `experiment_ended` or a `squawk_on_end:` sink is logged by class and never reaches the call that closes the
+  window (a `split_by` Proc's own exception, and an agent's `experiment_running?`, still propagate). A challenger that
+  reverts on a `revert_on:` error reports only that error's class in `error_message`; a Squishling error keeps its
+  message. Assignment is deterministic and unsalted, so see [Trust](docs/experiments.md#trust) for what a caller who
+  controls the `split_by` input or the call id can do. See [Experiments](docs/experiments.md). (#181, #196, #197, #198)
 - The Coolhand outer-loop agent tags an experiment's requests with its arm, sends a reverted challenger's loss as
   feedback, and reports each exposure, taking what it can from the installed `coolhand` gem. See
   [Coolhand](docs/coolhand.md#experiments). (#181)
@@ -86,6 +93,8 @@ refused.
 
 - Dependency bumps: RuboCop 1.93 (#171), webmock 3.42 (#172), rubocop-rspec 3.11 (#169), `ruby/setup-ruby` 1.345.0
   (#170) and `rubygems/release-gem` 1.5.0 (#168). The `coolhand` development dependency is now `~> 0.14` (#186).
+- Specs cover how a challenger's settings replace the champion's, window times, the verifier's experiment checks and
+  the Coolhand agent's gem feature detection. (#199)
 - A spec holds the Coolhand agent's copy of Coolhand's key rule to the real gem's `valid_key?`, so a tightening in
   Coolhand fails a spec instead of breaking a call. (#185)
 
