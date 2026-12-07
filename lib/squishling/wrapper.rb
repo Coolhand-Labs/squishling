@@ -31,6 +31,7 @@ module Squishling
 
     # Whether a method's body is a wrapper's, which dispatches the squished method it was defined for (its
     # original_name): an alias of a squished method copies the wrapper onto the class, outside any Wrapper.
+    # source_location is the path as loaded, and so is __FILE__ (unlike the FILE constant, a realpath), so they match.
     def self.wrapper_body?(method) = method.source_location&.first == __FILE__
 
     def wrap(name)

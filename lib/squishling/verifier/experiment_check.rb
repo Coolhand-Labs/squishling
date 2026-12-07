@@ -84,7 +84,8 @@ module Squishling
 
       def squish_messages(definition, challenger)
         squish = challenger.squish
-        # The challenger runs its implementation: in place of the method's own, so that is what needs Ruby to run.
+        # With squish: false the challenger arm runs its implementation: in place of the method's own body, so that
+        # is the method that needs Ruby to run.
         runs_ruby = challenger.implementation ? ruby_body?(challenger.implementation) : definition.implemented?
         return ["challenger squish: false needs an implementation to run"] if squish == false && !runs_ruby
         return [] unless squish.is_a?(Proc)

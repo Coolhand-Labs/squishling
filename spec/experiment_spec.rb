@@ -1068,6 +1068,42 @@ RSpec.describe "Squishling experiments" do
         .to include("challenger squish: false needs an implementation to run")
     end
 
+    it "does not count an alias of an alias of the pure LLM method's wrapper as a Ruby replacement" do
+      klass = triage_class do
+        hypothesis "Ruby can answer locally", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: false, implementation: :triage_again
+      end
+      klass.alias_method :triage, :call
+      klass.alias_method :triage_again, :triage
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include("challenger squish: false needs an implementation to run")
+    end
+
+    it "accepts an alias of an alias of an implemented squished method as a Ruby replacement" do
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+        squish :other, purpose: "Answer another way."
+        def other = { priority: "ruby" }
+        alias_method :first_alias, :other
+        alias_method :second_alias, :first_alias
+
+        squish_experiment :haiku, on: :other do
+          hypothesis "Ruby can answer locally", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, squish: false, implementation: :second_alias
+        end
+      end
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .not_to include("challenger squish: false needs an implementation to run")
+    end
+
     it "flags an implemented method whose replacement is a pure LLM method" do
       klass = Class.new do
         include Squishling
