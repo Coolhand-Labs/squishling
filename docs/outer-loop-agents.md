@@ -218,7 +218,9 @@ so an agent always has the total to divide by.
 
 An agent that responds to `experiment_ended(ending)` is told once per process, the first time a call finds the
 window closed. The `Squishling::OuterLoopAgent::ExperimentEnd` has `experiment`, `name`, `label`, `fingerprint`,
-`ends_at`, and `noticed_at`. A fleet tells it once per process, so dedupe on the experiment and fingerprint.
+`ends_at`, and `noticed_at`. A fleet tells it once per process, so dedupe on the experiment and fingerprint. It runs
+inline on the first call that finds the window closed, so an exception it raises (or one the `squawk_on_end:` report's
+sinks raise) is logged by class, never raised, and isn't retried: unlike the agent's other hooks, it can't end a call.
 
 ### Stopping an experiment early
 
@@ -232,8 +234,9 @@ stops sends no exposures, so a backend that learns of revisions from exposures d
 agent answers `false` for it.
 
 The [Coolhand outer-loop agent](coolhand.md#experiments) defines all three. Exceptions they raise propagate, like any
-outer-loop agent's, except one `experiment` raises while the call is already failing: that is logged (by class) so the
-call's own error is the one raised.
+outer-loop agent's, with two exceptions: an exception `experiment` raises while the call is already failing is logged (by
+class) so the call's own error is the one raised, and `experiment_ended` is always logged by class and never raised (see
+above). `experiment_running?` propagates: it is asked on every call, so a broken one is loud, not silent.
 
 ## Invalid output
 
@@ -311,7 +314,12 @@ Coolhand can't take, and feature-detects every coolhand gem version, logging wha
 
 ## Errors
 
-An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method) propagates unchanged, and is never retried, escalated, or handed to
+An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method) propagates
+unchanged, and is never retried, escalated, or handed to
 `squish_fallback`. Squishling maps a failed request onto `LLMError` or `ConfigurationError` inside the block, so `around` sees those and
 can rescue them or let them pass. If `around` rescues one and returns normally, Squishling raises it again: an
 outer-loop agent can watch a failure, not swallow it.
+
+The one exception is `experiment_ended`: it runs on the first call that finds an experiment's window closed, so an
+exception it raises is logged by class and never raised, and the notice isn't retried (see
+[Experiments](#experiments)).

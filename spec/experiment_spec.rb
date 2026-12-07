@@ -464,16 +464,126 @@ RSpec.describe "Squishling experiments" do
       expect(log.string).not_to include("gave an id a second time")
     end
 
-    it "refuses a unit that isn't a String, Symbol, or Integer" do
-      klass = triage_class do
-        hypothesis "x", lowers: :cost
-        window ends_at: "2999-01-01"
-        split_by :account
-        challenger traffic_percent: 50, model: "haiku"
+    describe "a unit that can't be hashed" do
+      # The rule reads the unit from this, so it can be an object the call's own arguments couldn't carry.
+      let(:holder) { {} }
+      let(:by_input) do
+        triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          split_by :account
+          challenger traffic_percent: 99.99, model: "haiku"
+        end
+      end
+      let(:by_rule) do
+        unit = holder
+        triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          split_by ->(**) { unit[:value] }
+          challenger traffic_percent: 99.99, model: "haiku"
+        end
+      end
+      let(:secret) { Struct.new(:secret).new("hunter2") }
+      # Strings that aren't text can't be an argument (the payload refuses them), but a rule can derive one.
+      let(:bad_strings) do
+        [(+"\xFF\xFE").force_encoding(Encoding::UTF_8), (+"caf\xE9").force_encoding(Encoding::BINARY),
+         (+"\x00\xD8").force_encoding(Encoding::UTF_16LE)]
       end
 
-      expect { klass.call(text: "x", account: Object.new) }
-        .to raise_error(Squishling::ConfigurationError, /split_by gave a Object/)
+      def call_with(how, unit)
+        return by_input.call(text: "x", account: unit) if how == :by_input
+
+        holder[:value] = unit
+        by_rule.call(text: "x")
+      end
+
+      %i[by_input by_rule].each do |how|
+        it "sends the call to the champion, unreported, and names only the class once (#{how})" do
+          answer_by_model("sonnet" => { "priority" => "high" })
+          units = [1.5, %w[a b], { a: 1 }]
+          units += [Object.new, secret, *bad_strings] if how == :by_rule
+
+          units.each { |unit| expect(call_with(how, unit).priority).to eq("high") }
+
+          expect(agent.exposures).to be_empty
+          expect(agent.calls.map(&:experiment).uniq).to eq([nil])
+          expect(log.string.scan("split_by gave a").size).to eq(1)
+          expect(log.string).to include("Triage#call/haiku: split_by gave a Float, which can't be a unit")
+          expect(log.string).not_to include("hunter2")
+        end
+      end
+
+      it "never writes the value of a bad unit to the log" do
+        answer_by_model("sonnet" => { "priority" => "high" })
+
+        2.times { call_with(:by_rule, secret) }
+
+        expect(log.string).to include("split_by gave a #{secret.class}")
+        expect(log.string).not_to include("hunter2")
+      end
+
+      it "says a String that isn't valid text is that, without its bytes" do
+        answer_by_model("sonnet" => { "priority" => "high" })
+
+        call_with(:by_rule, bad_strings.first)
+
+        expect(log.string).to include("split_by gave a String that isn't valid text, so those calls get the champion")
+      end
+
+      it "warns about each kind of bad unit separately, each once" do
+        answer_by_model("sonnet" => { "priority" => "high" })
+
+        2.times do
+          call_with(:by_input, nil)
+          call_with(:by_input, 1.5)
+        end
+
+        expect(log.string.scan("split_by gave nil").size).to eq(1)
+        expect(log.string.scan("split_by gave a Float").size).to eq(1)
+      end
+
+      it "hashes a String of another encoding as the same text in UTF-8" do
+        answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+        text = "café"
+        same = [text, text.encode(Encoding::UTF_16LE), text.encode(Encoding::ISO_8859_1), text.to_sym, text.b]
+
+        same.each { |account| call_with(:by_input, account) }
+
+        expect(agent.exposures.size).to eq(5)
+        expect(agent.exposures.map(&:unit_bucket).uniq.size).to eq(1)
+        expect(log.string).not_to include("split_by gave")
+      end
+
+      it "doesn't warn on a forced arm, which doesn't need a unit" do
+        answer_by_model("haiku" => { "priority" => "low" })
+
+        Squishling::Experiment.forcing(by_input, :haiku, :challenger) do
+          expect(by_input.call(text: "x", account: 1.5).priority).to eq("low")
+        end
+
+        expect(log.string).not_to include("split_by gave")
+      end
+
+      it "still takes a Symbol and an Integer" do
+        answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+
+        call_with(:by_input, :acct)
+        call_with(:by_input, 42)
+
+        expect(agent.exposures.size).to eq(2)
+      end
+
+      it "lets an error the split_by Proc raises propagate, as your own code's" do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          split_by ->(**) { raise KeyError, "no account" }
+          challenger traffic_percent: 50, model: "haiku"
+        end
+
+        expect { klass.call(text: "x") }.to raise_error(KeyError, "no account")
+      end
     end
 
     it "assigns nothing before the window opens, or with experiments turned off" do
@@ -591,6 +701,73 @@ RSpec.describe "Squishling experiments" do
 
       expect(reports.map { |report| report[:metadata][:experiment_ended] }).to eq([nil])
       expect(agent.endings.size).to eq(1)
+    end
+  end
+
+  describe "when the window has closed and the notice's own hooks raise" do
+    let(:ended) do
+      triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2000-01-01", squawk_on_end: true
+        challenger traffic_percent: 99.99, model: "haiku"
+      end
+    end
+
+    it "logs the class of a raising experiment_ended, serves the champion, and doesn't tell again" do
+      told = 0
+      agent.define_singleton_method(:experiment_ended) do |_ending|
+        told += 1
+        raise KeyError, "secret message"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      3.times { expect(ended.call(text: "x").priority).to eq("high") }
+
+      expect(told).to eq(1)
+      expect(agent.exposures).to be_empty
+      expect(log.string.scan("the end-of-experiment notice raised (KeyError)").size).to eq(1)
+      expect(log.string).not_to include("secret message")
+    end
+
+    it "logs the class of a squawk hook that raises on the end report's nil output, and still serves the call" do
+      Squishling.config.squawk = ->(output:, metadata:, **) { output.fetch(:x) if metadata[:experiment_ended] }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      2.times { expect(ended.call(text: "x").priority).to eq("high") }
+
+      expect(log.string.scan("the end-of-experiment notice raised (NoMethodError)").size).to eq(1)
+      expect(log.string).not_to include("undefined method")
+      expect(sole(agent.endings).experiment).to eq("Triage#call/haiku")
+    end
+
+    it "still sends the squawk report when experiment_ended raises" do
+      agent.define_singleton_method(:experiment_ended) { |_ending| raise "boom" }
+      reports = []
+      Squishling.config.squawk = ->(**report) { reports << report }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      ended.call(text: "x")
+
+      expect(reports.count { |report| report[:metadata][:experiment_ended] }).to eq(1)
+    end
+
+    it "still sends the end report to the agent's report when the squawk hook before it raises" do
+      Squishling.config.squawk = ->(metadata:, **) { raise "hook broke" if metadata[:experiment_ended] }
+      reported = []
+      agent.define_singleton_method(:report) { |output:, metadata:, error:| reported << [output, metadata, error] }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      expect(ended.call(text: "x").priority).to eq("high")
+
+      expect(log.string.scan("the end-of-experiment notice raised (RuntimeError)").size).to eq(1)
+      expect(reported.count { |(_, metadata, _)| metadata[:experiment_ended] }).to eq(1)
+    end
+
+    it "doesn't swallow an agent's own exception from experiment_running?" do
+      agent.define_singleton_method(:experiment_running?) { |*| raise ArgumentError, "agent broke" }
+      klass = triage_class(&haiku_only)
+
+      expect { klass.call(text: "x") }.to raise_error(ArgumentError, "agent broke")
     end
   end
 

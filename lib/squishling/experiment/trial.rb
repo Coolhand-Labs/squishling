@@ -30,16 +30,14 @@ module Squishling
         assign(experiment, frame, raw, forced) if forced || experiment.live?(definition)
       end
 
-      # The call's trial on the arm its unit hashes to (or the forced one), or nil when split_by gives no unit. The
-      # unit is read before the call id is resolved, so a call left to the champion resolves its id once, as usual.
+      # The call's trial on the arm its unit hashes to (or the forced one), or nil when split_by gives no usable unit
+      # (Experiment#unit_for warns once). The unit is read before the call id is resolved, so a call left to the
+      # champion resolves its id once, as usual.
       def self.assign(experiment, frame, raw, forced)
         definition = frame.definition
         key = experiment.key(definition.label)
-        unit = experiment.unit_for(frame.receiver, frame.inputs, definition.label) if experiment.split
-        if experiment.split && unit.nil? && !forced
-          return Notices.warn_once(:unit, key, "split_by gave nil, so those calls get the champion and aren't " \
-                                               "reported")
-        end
+        unit = experiment.unit_for(frame.receiver, frame.inputs, definition.label, warn: !forced) if experiment.split
+        return if experiment.split && unit.nil? && !forced
 
         call_id = definition.call_id_for(frame.receiver, frame.inputs, frame.supplied&.call_id) || SecureRandom.uuid
         bucket = Assignment.bucket(key, unit || call_id)

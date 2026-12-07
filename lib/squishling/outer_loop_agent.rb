@@ -219,7 +219,7 @@ module Squishling
     end
 
     # Tells the resolved outer-loop agent that an experiment's window has closed (see ExperimentEnd), when it takes it
-    # (responds to experiment_ended). Its exceptions are its own and propagate.
+    # (responds to experiment_ended). Its exceptions are its own; the caller (Notices.ended) logs them by class.
     def experiment_ended(ending)
       agent = resolve(Squishling.config.outer_loop_agent)
       agent.experiment_ended(ending) if agent.respond_to?(:experiment_ended)

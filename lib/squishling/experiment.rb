@@ -196,16 +196,19 @@ module Squishling
 
     def ended?(now = Time.now) = now >= ends_at
 
-    # The value a call is assigned by under split_by, as a String, or nil when the input or rule gives nil (without
-    # split_by, each call is its own unit: see Trial). Raises ConfigurationError for a value that can't be read the
-    # same way in every process.
-    def unit_for(receiver, inputs, label)
+    # The value a call is assigned by under split_by, as a UTF-8 String, or nil when the input or rule gives nil or a
+    # value that can't be read the same way in every process (anything but a String, Symbol, or Integer, or a String
+    # that isn't valid text): the call goes to the champion, and one warning per experiment and kind (nil, or not
+    # usable) names the value's class, never the value. The unit comes from the caller's input, so a bad one never fails
+    # the call. Without split_by, each call is its own unit (see Trial). An error the split_by Proc raises is your own
+    # code's and propagates. warn: false (a forced arm, which needs no unit) skips the warning.
+    def unit_for(receiver, inputs, label, warn: true)
       value = split.is_a?(Symbol) ? inputs[split] : receiver.instance_exec(**inputs, &split)
-      return if value.nil?
-      return value.to_s if value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Integer)
+      unit = unit_string(value)
+      return unit if unit || !warn
 
-      raise ConfigurationError, "#{key(label)}: split_by gave a #{value.class}; it must give a String, Symbol, or " \
-                                "Integer, the same for every call of one unit"
+      Notices.warn_once(value.nil? ? :unit : :unit_type, key(label),
+        "split_by gave #{unit_problem(value)}, so those calls get the champion and aren't reported")
     end
 
     # How calls are grouped (never a unit's value): each call, an input, or a rule.
@@ -233,6 +236,36 @@ module Squishling
     alias_method :to_s, :inspect
 
     private
+
+    # What is wrong with a unit, by its class only (never its value).
+    def unit_problem(value)
+      return "nil" if value.nil?
+      return "a #{value.class} that isn't valid text" if value.is_a?(String) || value.is_a?(Symbol)
+
+      "a #{value.class}, which can't be a unit (it must be a String, Symbol, or Integer)"
+    end
+
+    # A unit's text as UTF-8 (a String of another encoding is converted, so it hashes as the same text; binary bytes
+    # that are valid UTF-8 are read as it, as they always hashed), or nil when it isn't a String, Symbol, or Integer, or
+    # is text that doesn't convert.
+    def unit_string(value)
+      return value.to_s if value.is_a?(Integer)
+      return unless value.is_a?(String) || value.is_a?(Symbol)
+
+      text = value.to_s
+      text = utf8(text)
+      text.valid_encoding? ? text : nil
+    rescue EncodingError
+      nil
+    end
+
+    def utf8(text)
+      case text.encoding
+      when Encoding::UTF_8 then text
+      when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
+      else text.encode(Encoding::UTF_8)
+      end
+    end
 
     # Checks the challenger's settings exactly as squish! would, and its redeclared fields against the schema of the
     # method it tests when that is known and declared already (verify checks it otherwise), so a mistake fails here,
