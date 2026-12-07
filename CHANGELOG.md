@@ -71,6 +71,9 @@ refused.
   Ruby body whether public, protected, private, inherited or from a module. It also now flags an implemented method
   whose challenger names a pure LLM method as its `implementation:`, since that call would still be squished. (#192,
   thanks @yorzi)
+- A provider param key spelled in another encoding, such as UTF-16 `"response_format"`, is read as UTF-8 before it is
+  matched against the reserved names, so it can no longer slip past the check. A param key that is neither a String nor a
+  Symbol, or can't be converted to UTF-8, is a `ConfigurationError`, where an Integer key was a bare `NoMethodError`.
 - The OpenAI-compatible adapter recognizes the OpenAI PDF endpoint whatever the case of the host in `base_url`, so
   `https://API.OPENAI.COM` takes documents as `https://api.openai.com` does. (#176, thanks @yorzi)
 - The Coolhand outer-loop agent leaves a key Coolhand would reject undeclared (control or invisible characters,
@@ -81,8 +84,10 @@ refused.
 
 ### Internal
 
-- Dependency bumps: webmock 3.42 (#172), rubocop-rspec 3.11 (#169), `ruby/setup-ruby` 1.345.0 (#170) and
-  `rubygems/release-gem` 1.5.0 (#168). The `coolhand` development dependency is now `~> 0.14` (#186).
+- Dependency bumps: RuboCop 1.93 (#171), webmock 3.42 (#172), rubocop-rspec 3.11 (#169), `ruby/setup-ruby` 1.345.0
+  (#170) and `rubygems/release-gem` 1.5.0 (#168). The `coolhand` development dependency is now `~> 0.14` (#186).
+- A spec holds the Coolhand agent's copy of Coolhand's key rule to the real gem's `valid_key?`, so a tightening in
+  Coolhand fails a spec instead of breaking a call. (#185)
 
 ### Thanks
 
