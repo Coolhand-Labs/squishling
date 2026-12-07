@@ -10,6 +10,7 @@
 
 require_relative "support/live_harness"
 require "socket"
+require "squishling/testing" # for with_challenger only; it installs nothing by itself
 
 begin
   require "coolhand"
@@ -23,24 +24,32 @@ unless Coolhand.respond_to?(:with_context)
 end
 
 module CoolhandExample
-  # Stands in for coolhandlabs.com: records each POSTed llm_request_log and answers 201. Plain sockets, so it
-  # needs no gem.
+  # Stands in for coolhandlabs.com: records each POSTed llm_request_log, feedback, and experiment event, and answers
+  # 201. Plain sockets, so it needs no gem.
   class Capture
-    LOGS_PATH = %r{\A/api/v2/llm_request_logs\z}
+    # The endpoints recorded, by path, with the key each one's JSON body wraps its record in (nil: the whole body).
+    ENDPOINTS = {
+      "/api/v2/llm_request_logs" => [:logs, "llm_request_log"],
+      "/api/v2/llm_request_log_feedbacks" => [:feedbacks, "llm_request_log_feedback"],
+      "/api/v2/experiment_events" => [:experiment_events, nil]
+    }.freeze
 
     def initialize
       @server = TCPServer.new("127.0.0.1", 0)
-      @logs = []
+      @records = Hash.new { |hash, kind| hash[kind] = [] }
       @lock = Mutex.new
       @thread = Thread.new { serve }
     end
 
     def base_url = "http://127.0.0.1:#{@server.addr[1]}/api"
 
-    # What Coolhand has sent since the last #clear, as parsed `llm_request_log` Hashes.
-    def logs = @lock.synchronize { @logs.dup }
+    # What Coolhand has sent since the last #clear, as parsed Hashes: `llm_request_log`s, feedbacks, and the bodies of
+    # experiment event batches.
+    def logs = records(:logs)
+    def feedbacks = records(:feedbacks)
+    def experiment_events = records(:experiment_events)
 
-    def clear = @lock.synchronize { @logs.clear }
+    def clear = @lock.synchronize { @records.clear }
 
     def stop
       @thread.kill
@@ -62,45 +71,29 @@ module CoolhandExample
         length = line.split(":", 2).last.to_i if line.downcase.start_with?("content-length:")
       end
       body = client.read(length).to_s
-      record(body) if verb == "POST" && LOGS_PATH.match?(path)
+      endpoint = ENDPOINTS[path.to_s.split("?").first]
+      record(body, *endpoint) if verb == "POST" && endpoint
       client.write("HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 2\r\n" \
                    "Connection: close\r\n\r\n{}")
     ensure
       client.close
     end
 
-    def record(body)
-      log = JSON.parse(body)["llm_request_log"]
-      @lock.synchronize { @logs << log } if log
+    def records(kind) = @lock.synchronize { @records[kind].dup }
+
+    def record(body, kind, key)
+      parsed = JSON.parse(body)
+      entry = key ? parsed[key] : parsed
+      @lock.synchronize { @records[kind] << entry } if entry
     rescue JSON::ParserError => e
-      warn "coolhand_example.rb: Coolhand sent a log that isn't JSON (#{e.message})"
+      warn "coolhand_example.rb: Coolhand sent a body that isn't JSON (#{e.message})"
     end
   end
-
-  PROVIDERS = {
-    "openai" => { env_var: "OPENAI_API_KEY", default_model: "gpt-6-luna", params: { thinking: { effort: :low } } },
-    "anthropic" => { env_var: "ANTHROPIC_API_KEY", default_model: "claude-haiku-4-5-20251001",
-                     params: { temperature: 0 } }
-  }.freeze
 
   REVIEW = "Absolutely love it — best purchase I've made all year!"
 
   class << self
     attr_reader :capture
-
-    def provider
-      name = take_provider_option || "openai"
-      PROVIDERS.key?(name) ? name : abort("coolhand_example.rb: --provider must be #{PROVIDERS.keys.join(' or ')}")
-    end
-
-    # Removes --provider NAME (or --provider=NAME) from ARGV, which LiveHarness would reject, and returns NAME.
-    def take_provider_option
-      inline = ARGV.index { |arg| arg.start_with?("--provider=") }
-      return ARGV.delete_at(inline).delete_prefix("--provider=") if inline
-
-      index = ARGV.index("--provider")
-      ARGV.slice!(index, 2).last if index
-    end
 
     # Points Coolhand at the capture server, with synchronous logging so a log has arrived once the call returns,
     # and runs the scenarios inside it.
@@ -125,7 +118,29 @@ module CoolhandExample
       klass
     end
 
-    def model = Squishling.config.default_model_path.first[:model]
+    def model = LiveHarness.model
+
+    # What the installed coolhand gem takes, worked out here from the gem itself (not from the agent being tested):
+    # experiment tags on logs (with_context's experiment_key:, arm:, fingerprint:) and experiment events
+    # (Coolhand.experiment_service).
+    def gem_takes_experiment_tags?
+      keywords = Coolhand.method(:with_context).parameters.map(&:last)
+      %i[experiment_key arm fingerprint].all? { |keyword| keywords.include?(keyword) }
+    end
+
+    def gem_has_experiment_service? = Coolhand.respond_to?(:experiment_service)
+
+    # Waits up to timeout seconds for the block to hold (feedback is sent from a background worker), and returns
+    # whether it did.
+    def eventually(timeout: 20)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+      until yield
+        return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+        sleep 0.1
+      end
+      true
+    end
 
     # The `declared` identity of every request Coolhand captured since the last scenario.
     def declared
@@ -223,14 +238,101 @@ CoolhandExample::SCENARIOS = [
     "in=#{usage.input_tokens} out=#{usage.output_tokens} #{usage.model}"
   ensure
     Squishling.configure { |config| config.outer_loop_agent = nil }
+  end),
+  LiveHarness::Scenario.new("a challenger's request reaches Coolhand with its id, tagged if the gem can", lambda do
+    CoolhandExample.capture.clear
+    klass = CoolhandExample.define("Experimented", model: CoolhandExample.model)
+    klass.squish_experiment(:careful) do
+      hypothesis "Asking for care doesn't change a clear answer", holds: :feedback
+      window ends_at: "2999-01-01"
+      challenger traffic_percent: 50, append_to_purpose: "Read the whole review before you answer."
+    end
+    call_id = Squishling.with_call_id("example-#{Process.pid}") do |handle|
+      Squishling::Testing.with_challenger(klass, :careful) do
+        klass.call(review: CoolhandExample::REVIEW)
+      end
+      handle.call_id
+    end
+    Coolhand.flush
+
+    log = LiveHarness.sole(CoolhandExample.capture.logs, "captured request")
+    LiveHarness.check(log["client_unique_id"] == "#{call_id}.1", "client_unique_id was #{log['client_unique_id']}")
+    LiveHarness.check(log.dig("declared", "template", "key") == "CoolhandExample::Experimented#call/squish:L1",
+      "declared #{log['declared']}")
+    tag = log.dig("declared", "experiment")
+    if CoolhandExample.gem_takes_experiment_tags?
+      LiveHarness.check(tag.is_a?(Hash) && tag.slice("key", "arm") ==
+        { "key" => "CoolhandExample::Experimented#call/careful", "arm" => "challenger" }, "the tag was #{tag.inspect}")
+      LiveHarness.check(tag["fingerprint"].to_s.match?(/\A\h{12}\z/), "the fingerprint was #{tag['fingerprint']}")
+      next "tagged #{tag['arm']}"
+    end
+
+    LiveHarness.check(tag.nil?, "a gem without experiment tags sent #{tag.inspect}")
+    "coolhand #{Coolhand::VERSION} takes no experiment tags: request id only"
+  end),
+  LiveHarness::Scenario.new("a challenger that reverts sends Coolhand its loss as agent feedback", lambda do
+    CoolhandExample.capture.clear
+    klass = CoolhandExample.define("Reverting", model: CoolhandExample.model)
+    # The challenger's rule rejects every answer, so it runs out of attempts and the champion answers the call.
+    klass.squish_experiment(:picky) do
+      hypothesis "A stricter rule is fine", holds: :failures
+      window ends_at: "2999-01-01"
+      challenger traffic_percent: 50 do
+        output_schema_override do
+          string :sentiment, enum: %w[positive negative neutral], validate: ->(_value, **) { "not this time" }
+        end
+      end
+    end
+    result = Squishling::Testing.with_challenger(klass, :picky) { klass.call(review: CoolhandExample::REVIEW) }
+    LiveHarness.check(result.sentiment == "positive", "the champion answered #{result.to_h}")
+    loss_of = ->(feedback) { feedback["creator_unique_id"] == "squishling-experiment" }
+    arrived = CoolhandExample.eventually { CoolhandExample.capture.feedbacks.any?(&loss_of) }
+    Coolhand.flush
+
+    feedbacks = CoolhandExample.capture.feedbacks
+    loss = feedbacks.find(&loss_of)
+    LiveHarness.check(arrived && loss, "no loss feedback reached Coolhand (got #{feedbacks.size} feedbacks)")
+    LiveHarness.check(loss["sentiment"] == "dislike" && loss["creator_type"] == "agent", "the loss was #{loss}")
+    LiveHarness.check(loss["explanation"].include?("the challenger failed (Squishling::InvalidOutputError)"),
+      "the explanation was #{loss['explanation']}")
+    logged = CoolhandExample.capture.logs.map { |log| log["client_unique_id"] }
+    LiveHarness.check(logged.include?(loss["client_unique_id"]), "the loss names #{loss['client_unique_id']}, " \
+                                                                 "not one of the logged requests #{logged}")
+    if CoolhandExample.gem_has_experiment_service?
+      LiveHarness.check(CoolhandExample.eventually { CoolhandExample.capture.experiment_events.any? },
+        "Coolhand.experiment_service sent no experiment events")
+    else
+      events = CoolhandExample.capture.experiment_events
+      LiveHarness.check(events.empty?, "a gem without experiment_service sent #{events.size} event batches")
+    end
+    "dislike on #{loss['client_unique_id']}, #{logged.size} logged requests"
+  end),
+  LiveHarness::Scenario.new("raise_errors: true checks, when assigned, what the installed gem can do", lambda do
+    # Coolhand is configured (around) and has feedback_service and client ids (0.12+), so only the experiment features
+    # can be missing.
+    missing = []
+    missing << "experiment tags on logs" unless CoolhandExample.gem_takes_experiment_tags?
+    missing << "experiment events" unless CoolhandExample.gem_has_experiment_service?
+    begin
+      Squishling.configure { |config| config.outer_loop_agent = { type: :coolhand, raise_errors: true } }
+    rescue Squishling::ConfigurationError => e
+      LiveHarness.check(missing.any?, "it raised though the gem has the experiment features: #{e.message}")
+      LiveHarness.check(missing.all? { |feature| e.message.include?(feature) }, "the message was #{e.message}")
+      next "coolhand #{Coolhand::VERSION} refused, missing #{missing.join(' and ')}"
+    end
+
+    LiveHarness.check(missing.empty?, "it didn't raise though the gem lacks #{missing.join(' and ')}")
+    "coolhand #{Coolhand::VERSION} has every feature Squishling sends"
+  ensure
+    Squishling.configure { |config| config.outer_loop_agent = nil }
   end)
 ].freeze
 
-provider = CoolhandExample.provider
+provider, settings = LiveHarness.provider_option(File.basename(__FILE__))
 LiveHarness.run(
   script: File.basename(__FILE__),
   provider: provider.to_sym,
   scenarios: CoolhandExample::SCENARIOS,
   around: ->(&scenarios) { CoolhandExample.around(&scenarios) },
-  **CoolhandExample::PROVIDERS.fetch(provider)
+  **settings
 )

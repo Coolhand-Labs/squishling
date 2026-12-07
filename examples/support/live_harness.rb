@@ -38,12 +38,35 @@ module LiveHarness
     end
     @rejected_params = rejected_params
     @ruby_llm = adapter == :ruby_llm
+    @model = options[:model]
 
     puts "Squishling live examples: #{provider} / #{options[:model]} / params #{params.inspect}\n\n"
     count_failures = -> { scenarios.count { |scenario| !run_scenario(scenario) } }
     failures = around ? around.call(&count_failures) : count_failures.call
     puts "\n#{scenarios.size - failures}/#{scenarios.size} passed"
     exit(failures.zero? ? 0 : 1)
+  end
+
+  # The providers a script can pick with --provider (see .provider_option), each with its key's env var, default model,
+  # and the generation params that model supports.
+  PROVIDERS = {
+    "openai" => { env_var: "OPENAI_API_KEY", default_model: "gpt-6-luna", params: { thinking: { effort: :low } } },
+    "anthropic" => { env_var: "ANTHROPIC_API_KEY", default_model: "claude-haiku-4-5-20251001",
+                     params: { temperature: 0 } }
+  }.freeze
+
+  # The provider a script was run with (--provider NAME or --provider=NAME, "openai" by default), taken out of ARGV
+  # so .run's option parser doesn't refuse it, with its PROVIDERS settings: [name, settings].
+  def provider_option(script)
+    inline = ARGV.index { |arg| arg.start_with?("--provider=") }
+    name = if inline
+      ARGV.delete_at(inline).delete_prefix("--provider=")
+    elsif (index = ARGV.index("--provider"))
+      ARGV.slice!(index, 2).last
+    end
+    name ||= "openai"
+    abort("#{script}: --provider must be #{PROVIDERS.keys.join(' or ')}") unless PROVIDERS.key?(name)
+    [name, PROVIDERS.fetch(name)]
   end
 
   def configure_adapter(adapter, provider, api_key)
@@ -80,11 +103,20 @@ module LiveHarness
 
   def rejected_params = @rejected_params
 
+  # The model the run tests (--model, or the script's default).
+  def model = @model
+
   # Whether the run goes through the RubyLLM adapter, the one that acts on cache: (and refuses a cache_control param).
   def ruby_llm? = @ruby_llm
 
   def check(condition, message)
     raise message unless condition
+  end
+
+  # The one item of list, checked to hold exactly one.
+  def sole(list, what)
+    check(list.size == 1, "expected one #{what}, got #{list.size}")
+    list.first
   end
 
   # Routes "hardened" vendors to Ruby and everything else to the LLM.
@@ -268,19 +300,31 @@ module LiveHarness
   end
 
   # Records experiment exposures, passing each request on to the outer-loop agent the script set up (if any).
+  # Records what Squishling tells an outer-loop agent about experiments: each request's Call, each exposure, and each
+  # window's end. Thread-safe, since samples make their requests on worker threads.
   class ExposureRecorder
-    attr_reader :exposures
-
-    def initialize(previous)
+    def initialize(previous = nil)
       @previous = previous.respond_to?(:around) ? previous : nil
-      @exposures = []
+      @records = { calls: [], exposures: [], endings: [] }
+      @lock = Mutex.new
     end
 
+    def calls = read(:calls)
+    def exposures = read(:exposures)
+    def endings = read(:endings)
+
     def around(call, &)
+      add(:calls, call)
       @previous ? @previous.around(call, &) : yield
     end
 
-    def experiment(exposure) = @exposures << exposure
+    def experiment(exposure) = add(:exposures, exposure)
+    def experiment_ended(ending) = add(:endings, ending)
+
+    private
+
+    def read(kind) = @lock.synchronize { @records[kind].dup }
+    def add(kind, record) = @lock.synchronize { @records[kind] << record }
   end
 
   # Fallback that must never run for a setup mistake.
