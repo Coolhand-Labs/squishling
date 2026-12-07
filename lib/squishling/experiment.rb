@@ -245,17 +245,26 @@ module Squishling
       "a #{value.class}, which can't be a unit (it must be a String, Symbol, or Integer)"
     end
 
-    # A unit's text as UTF-8 (a String of another encoding is converted, so it hashes as the same text), or nil when it
-    # isn't a String, Symbol, or Integer, or is text that doesn't convert.
+    # A unit's text as UTF-8 (a String of another encoding is converted, so it hashes as the same text; binary bytes
+    # that are valid UTF-8 are read as it, as they always hashed), or nil when it isn't a String, Symbol, or Integer, or
+    # is text that doesn't convert.
     def unit_string(value)
       return value.to_s if value.is_a?(Integer)
       return unless value.is_a?(String) || value.is_a?(Symbol)
 
       text = value.to_s
-      text = text.encode(Encoding::UTF_8) unless text.encoding == Encoding::UTF_8
+      text = utf8(text)
       text.valid_encoding? ? text : nil
     rescue EncodingError
       nil
+    end
+
+    def utf8(text)
+      case text.encoding
+      when Encoding::UTF_8 then text
+      when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
+      else text.encode(Encoding::UTF_8)
+      end
     end
 
     # Checks the challenger's settings exactly as squish! would, and its redeclared fields against the schema of the

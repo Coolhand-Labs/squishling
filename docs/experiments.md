@@ -390,7 +390,8 @@ exactly the buckets below `traffic_percent × 100`.
 - **Deterministic.** The arm comes from hashing the experiment and the unit's value into 10,000 buckets. No `rand`
   and no stored state are involved, so every process, retry, and deploy agrees, and the same account always gets the
   same arm. A `split_by` value must be a String, Symbol, or Integer, so it reads the same in every process (a String of
-  another encoding, such as UTF-16, is converted to UTF-8 first, so it hashes as the same text). A value that is nil,
+  another encoding, such as UTF-16, is converted to UTF-8 first, so it hashes as the same text; a binary String is
+  read as UTF-8). A value that is nil,
   of another type (a Float, an Array, an object), or a String that isn't valid text sends the call to the champion,
   untagged and unreported, with a warning logged once per experiment (once for nil, once for a value that can't be
   used) that names the value's class, never the value. The value comes from your caller's input, so a bad one never

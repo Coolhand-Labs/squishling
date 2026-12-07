@@ -410,7 +410,7 @@ RSpec.describe "Squishling experiments" do
       let(:secret) { Struct.new(:secret).new("hunter2") }
       # Strings that aren't text can't be an argument (the payload refuses them), but a rule can derive one.
       let(:bad_strings) do
-        [(+"\xFF\xFE").force_encoding(Encoding::UTF_8), (+"caf\xC3\xA9").force_encoding(Encoding::BINARY),
+        [(+"\xFF\xFE").force_encoding(Encoding::UTF_8), (+"caf\xE9").force_encoding(Encoding::BINARY),
          (+"\x00\xD8").force_encoding(Encoding::UTF_16LE)]
       end
 
@@ -469,12 +469,11 @@ RSpec.describe "Squishling experiments" do
       it "hashes a String of another encoding as the same text in UTF-8" do
         answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
         text = "café"
+        same = [text, text.encode(Encoding::UTF_16LE), text.encode(Encoding::ISO_8859_1), text.to_sym, text.b]
 
-        [text, text.encode(Encoding::UTF_16LE), text.encode(Encoding::ISO_8859_1), text.to_sym].each do |account|
-          call_with(:by_input, account)
-        end
+        same.each { |account| call_with(:by_input, account) }
 
-        expect(agent.exposures.size).to eq(4)
+        expect(agent.exposures.size).to eq(5)
         expect(agent.exposures.map(&:unit_bucket).uniq.size).to eq(1)
         expect(log.string).not_to include("split_by gave")
       end
