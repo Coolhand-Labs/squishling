@@ -134,7 +134,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `config.apprentice_listener`, set only by `Testing.with_apprentice`, gets the same report), plus the failure messages an
   outer-loop agent's `invalid_output(rejection)` is given (see the outer-loop agents bullet: they can quote a model-chosen
   key name, and the Coolhand outer-loop agent sends them to Coolhand by default), and the same kind of message as an
-  experiment exposure's `error_message`, set only when a challenger reverted. An outer-loop agent's
+  experiment exposure's `error_message`, set only when a challenger reverted (a Squishling error's message;
+  for an error of the developer's own that `revert_on:` names, only its class name, never its message). An outer-loop agent's
   `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
   that method on purpose (see the outer-loop agent bullet). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
@@ -176,13 +177,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
   sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
-  randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger; a nil unit,
+  randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger (and the hash
+  is unsalted, so a caller who controls the `split_by` input, or the call id when there is no `split_by`, picks its
+  arm, and `unit_bucket` is a weak pseudonym, reversible for a small unit space: docs/experiments.md#trust); a nil unit,
   or one that can't be hashed the same way everywhere (anything but a String, Symbol, or Integer, or a String that isn't
   valid text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
   experiment and kind (nil, unusable) that names its class, never the value (the unit comes from the caller's input,
-  so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with
-  `config.experiments_enabled` false, or under `Testing` (unless `with_challenger`/`with_champion` forces an arm),
-  nothing is assigned or tagged. A failing challenger reverts
+  so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates).
+  Outside the window, with `config.experiments_enabled` false, or under `Testing` (unless
+  `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
   `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
@@ -202,8 +205,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
   answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment
   Coolhand hasn't registered yet still starts). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its
-  bucket); its `error_message` is set only when the challenger reverted, under the rejection-feedback rules. A method uses an
-  experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
+  bucket); its `error_message` is set only when the challenger reverted: a Squishling error's message under the
+  rejection-feedback rules, and for an error of the developer's own (`revert_on:`) just its class, never its message.
+  A method uses an experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
   `"<call_id>.<n>"` (`OuterLoopAgent::Call#call_id`/`request_id`, mutex-counted since samples run concurrently). `Run#origin`
   maps a produced result to the request that answered it, so a later report (an apprentice's) can name it. The id is

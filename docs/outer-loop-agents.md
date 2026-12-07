@@ -199,6 +199,8 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
   `{ kind: "rule", name: "file:line" }`. Never a unit's value.
 - `unit_bucket`: which of the 10,000 assignment buckets the call's unit fell in. Calls of one unit share it, so an
   agent can group them.
+  It is a pseudonym, not a secret: the hash is unsalted, so where units are few and guessable (small integer ids) a
+  receiver can match candidates to it. Treat it like the id (see [Trust](experiments.md#trust)).
 - `challenger`: what it changes, `{ changed: [...], settings: {...} }` (prompt text in full, a Proc by where it is
   defined).
 - `squawk_on_end`: whether the experiment sends a squawk report when its window closes.
@@ -207,8 +209,8 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
 - `loss_request_id`: the challenger's last request before it reverted, else `nil`.
 - `facts`: an `OuterLoopAgent::ExposureFacts`: `squished`, `tokens` (`{ input:, output:, cache_read:, cache_write: }`),
   `latency_ms`, `attempts` (requests made), `fallback` (`squish_fallback` answered), `reverted` (the champion answered
-  because the challenger failed), `error` (a class name), and `error_message` (only when `reverted`; see
-  [A revert is a loss](experiments.md#a-revert-is-a-loss-for-the-challenger)).
+  because the challenger failed), `error` (a class name), and `error_message` (only when `reverted`: a Squishling error's message, or the class name of one of your own;
+  see [A revert is a loss](experiments.md#a-revert-is-a-loss-for-the-challenger)).
 - `occurred_at`: when the call finished, in UTC.
 
 It never carries the call's inputs or output. Every exposure is reported, the calls nothing went wrong with included,

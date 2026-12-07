@@ -52,8 +52,9 @@ module Squishling
     # accepted (squished), the tokens of every request it made (input, output, cache_read, cache_write), how long it
     # took (latency_ms, whole milliseconds), how many requests it made (attempts), whether squish_fallback answered
     # (fallback), whether the champion answered because the challenger failed (reverted), and the error class: the one
-    # that made the challenger revert, else the one the call raised. error_message is set only when reverted is, to
-    # that error's message (a Squishling error's never carries output; your own is whatever your code put in it).
+    # that made the challenger revert, else the one the call raised. error_message is set only when reverted is: the
+    # message of a Squishling error (it never carries output), or just the class name of an error of your own that
+    # revert_on: named (its message never leaves).
     ExposureFacts = Data.define(:squished, :tokens, :latency_ms, :attempts, :fallback, :reverted, :error,
       :error_message)
 

@@ -272,18 +272,18 @@ call's `call_id` and its request numbering.
 
 ### A revert is a loss for the challenger
 
-The exposure stays the challenger's, reported with `reverted: true` and the error that caused it (its class and its
-message). The outer-loop agent counts it as a loss for the challenger. The [Coolhand outer-loop agent](coolhand.md)
-also sends it as `dislike` feedback on the challenger's last request, the way it sends rejected output. A challenger
-that keeps reverting shows up as the failure it is. The caller saw the champion's answer, so the call says nothing
+The exposure stays the challenger's, reported with `reverted: true` and the error that caused it (its class, and its
+message when it is a Squishling error). The outer-loop agent counts it as a loss for the challenger. The
+[Coolhand outer-loop agent](coolhand.md) also sends it as `dislike` feedback on the challenger's last request, the
+way it sends rejected output. A challenger that keeps reverting shows up as the failure it is. The caller saw the champion's answer, so the call says nothing
 good or bad about the champion.
 
 The message is sent under the same rules as rejection feedback:
 
 - A Squishling error's message never carries the model's output. The one documented exception is a model-chosen key
   name.
-- One of your own exceptions reaches the agent only when `revert_on:` names it. Its message is whatever your code
-  put in it, so keep inputs out of the messages of the errors you name.
+- One of your own exceptions reaches the agent only when `revert_on:` names it, and only as its class name (for
+  example `Net::ReadTimeout`): its message can carry anything your code or a library put in it, so it never leaves.
 - `config.coolhand_rejection_feedback = false` stops the Coolhand agent sending these messages, both as feedback and
   in the exposure it sends Coolhand. Other outer-loop agents get the message whatever it says.
 
@@ -373,7 +373,8 @@ end
 - `fallback`: whether `squish_fallback` answered
 - `reverted`: whether the champion answered because the challenger failed
 - `error` and `error_message`: the class of the error that made the challenger revert (else of the error the call
-  raised), and that error's message only when `reverted` is true
+  raised), and, only when `reverted` is true, `error_message`: a Squishling error's message, or just the class name for
+  an error of your own that `revert_on:` named
 
 Squishling reports every exposure, including the ones where nothing went wrong, so the agent always has the total to
 divide by. Feedback (a user's correction, a reassigned ticket) reaches the agent through its own channels, joined by
@@ -414,6 +415,26 @@ exactly the buckets below `traffic_percent × 100`.
 - **The call has an id.** A call under an experiment always has a `call_id` (yours from `with_call_id` or a `call_id:`
   declaration, else a UUID), even when its implementation answers, so its exposure can be joined to feedback.
   `Squishling.with_call_id`'s handle also says which `experiment` and `arm` the call got.
+
+### Trust
+
+Assignment is deterministic and unsalted by design: the bucket is the first 32 bits of `SHA256("key\nunit")`, modulo
+10,000, with no secret. So anyone who knows the experiment's key (`"Class#method/name"`, which is in every exposure
+and tag) can compute any unit's bucket and arm. Three things follow:
+
+- **Name a unit the caller can't choose.** If a client controls the `split_by` input (or whatever a Proc reads), it
+  can pick its arm by trying values until one hashes below `traffic_percent × 100` (the challenger) or above it (the
+  champion). Use a server-side id, such as an account or record id you looked up, not a value taken from a request.
+- **A caller-supplied call id picks the arm when there is no `split_by`.** Without `split_by`, the unit is the call's
+  id, and that is yours from `Squishling.with_call_id` or a `call_id:` declaration. Whoever chooses that id chooses the
+  arm. With a `split_by`, the call id has no part in assignment.
+- **`unit_bucket` is a pseudonym, not a hiding place.** It is one of only 10,000 values, so many units share each, but
+  where the possible units are few and guessable (sequential integer ids) anyone who receives an exposure can hash
+  candidates and match them to the bucket; for a large space (emails) a bucket still confirms or narrows a guess.
+  Treat exposures like the unit itself: keep them to the people who may see that id.
+
+The model can influence none of this: assignment runs before any request and reads no output. Nothing salts the hash
+today.
 
 ## Lifecycle
 

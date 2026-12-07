@@ -320,14 +320,17 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `unit_bucket` (0–9999) is the same for every call of one unit. Cluster by it, not by call, when the experiment splits
   by an input or a rule: one unit's calls are correlated. Each bucket holds whole units, so this is sound, and
   slightly conservative when units share a bucket.
+  The bucket is an unsalted hash, so for a small, guessable unit space (integer ids) anyone who can read exposures
+  can recover the id by hashing candidates, and for a larger one it still confirms or narrows a guess: see
+  [Trust](experiments.md#trust).
 - `traffic_percent` is the challenger's share when the call was assigned. The challenger has exactly the buckets below
   `traffic_percent × 100`, which checks the observed split against the intended one. It is on every exposure because
   a ramp doesn't change the fingerprint: analyze each share apart after one.
 - `squished` is true when the model's answer was accepted, false when an implementation or `squish_fallback`
   answered.
 - `reverted: true` means the challenger failed and the champion answered. **Count it as one loss for the challenger.**
-  `error` is the error's class, and `error_message` (set only then, cut to 1,000 characters) can quote a model-chosen
-  key name or a message the developer wrote.
+  `error` is the error's class, and `error_message` (set only then, cut to 1,000 characters) is a Squishling error's message
+  (which can quote a model-chosen key name), or only the class name of an error of your own that `revert_on:` named.
 - Coolhand computes these signals itself:
   - `cost`, priced through `request_ids`: each request's log has its model and token counts, so a cheap model and an
     expensive one compare in money, not tokens (`tokens` is the call's unpriced total)
@@ -356,8 +359,8 @@ gets no traffic never sends this.
 
 When a challenger that reverted had made requests, the agent also sends a `dislike` feedback on the challenger's last
 request before it reverted (the last of the challenger's `request_ids`: the one just before the champion's first, when
-the champion makes requests; found by `client_unique_id`), with the error's message as the explanation, from
-the background worker. This puts the loss on that request's log, and it is the only loss signal from an app whose gem
+the champion makes requests; found by `client_unique_id`), with the error's message as the explanation (just its class name for an error of your own), from the
+background worker. This puts the loss on that request's log, and it is the only loss signal from an app whose gem
 doesn't have `experiment_service` yet. Like every feedback Squishling sends (apprentice and validation feedback included), it
 is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling-experiment"`, the others with
 `"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts.

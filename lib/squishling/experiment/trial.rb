@@ -270,8 +270,16 @@ module Squishling
           squished: !@accepted_request_id.nil?, tokens: @tokens.dup.freeze,
           latency_ms: ((Apprentice.clock - @started) * 1000).round, attempts: @request_ids.size,
           fallback: @fallback ? true : false, reverted: reverted?, error: error&.class&.name,
-          error_message: @loss && truncated(@loss.message)
+          error_message: loss_message
         )
+      end
+
+      # Squishling's own error messages are governed by the output rules (never the response); an error of the
+      # developer's own (a revert_on: one) can carry anything, so only its class leaves.
+      def loss_message
+        return unless @loss
+
+        @loss.is_a?(Error) ? truncated(@loss.message) : @loss.class.to_s
       end
 
       def truncated(message)
