@@ -58,7 +58,7 @@ module Squishling
       def method_messages(definition, experiment)
         challenger = experiment.challenger
         [*apprentice_messages(definition), *split_messages(definition, experiment.split),
-         *squish_messages(definition, challenger.squish),
+         *squish_messages(definition, challenger),
          *implementation_messages(definition, challenger.implementation),
          *override_messages(definition, experiment)]
       end
@@ -82,18 +82,38 @@ module Squishling
         end
       end
 
-      def squish_messages(definition, squish)
-        if squish == false && !definition.implemented?
-          return ["challenger squish: false needs an implementation to run"]
-        end
+      def squish_messages(definition, challenger)
+        squish = challenger.squish
+        # With squish: false the challenger arm runs its implementation: in place of the method's own body, so that
+        # is the method that needs Ruby to run.
+        runs_ruby = challenger.implementation ? ruby_body?(challenger.implementation) : definition.implemented?
+        return ["challenger squish: false needs an implementation to run"] if squish == false && !runs_ruby
         return [] unless squish.is_a?(Proc)
 
         KeywordCheck.messages(squish, *definition.input_names).map { |message| "challenger squish: #{message}" }
       end
 
+      def implementation_defined?(name)
+        name && (@klass.method_defined?(name) || @klass.private_method_defined?(name))
+      end
+
+      # A named method with Ruby to run. A pure LLM method's wrapper has none, so it squishes; an alias of a wrapper is
+      # resolved to the squished method it dispatches.
+      def ruby_body?(name)
+        return false unless implementation_defined?(name)
+
+        method = @klass.instance_method(name)
+        if Wrapper.wrapper_body?(method)
+          return false unless implementation_defined?(method.original_name)
+
+          method = @klass.instance_method(method.original_name)
+        end
+        !Wrapper.implementation(method).nil?
+      end
+
       def implementation_messages(definition, name)
         return [] if name.nil?
-        unless @klass.method_defined?(name) || @klass.private_method_defined?(name)
+        unless implementation_defined?(name)
           return ["challenger implementation: names #{name.inspect}, which the class doesn't define"]
         end
 

@@ -452,7 +452,7 @@ The hypothesis, the experiment's name, and the arm never go to the provider.
 - `on:` names a squished method, and is given when the class has more than one
 - the method has no other experiment and no `apprentice_mode:`
 - `split_by` names an input, or its Proc takes the inputs
-- a `squish:` rule takes the inputs, and `squish: false` has an implementation to run
+- a `squish:` rule takes the inputs, and `squish: false` has Ruby to run (the challenger's `implementation:`, else the method's own)
 - an `implementation:` method exists and can be called with what the method is called with
 - each `output_schema_override` field exists and keeps its type
 - the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them

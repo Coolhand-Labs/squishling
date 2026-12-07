@@ -50,7 +50,7 @@ For each squished method (inherited ones too, with the subclass's settings) it c
 - **`call_id:`:** that an input named there is an input of the method, and that a Proc can take them.
 - **`squish_experiment`:** that `on:` names a squished method (and is given when the class has more than one), that
   the method has no other experiment and no `apprentice_mode:`, that `split_by`, a `squish:` rule, and an
-  `implementation:` method take the method's inputs, that `squish: false` has an implementation to run, that each
+  `implementation:` method take the method's inputs, that `squish: false` has Ruby to run (the challenger's `implementation:`, else the method's own), that each
   `output_schema_override` field exists and keeps its type, and the escalation, params, adapters, and harness the challenger resolves to,
   reported under `Class#method/name challenger`. See [Experiments](experiments.md#verifying).
 - **`squish_sanitize`:** that each sanitizer, at every level, is a callable that takes keywords only.
