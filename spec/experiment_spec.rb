@@ -334,6 +334,28 @@ RSpec.describe "Squishling experiments" do
       expect(agent.exposures.map(&:unit).uniq).to eq([{ kind: "input", name: "account_id" }])
     end
 
+    it "assigns by the call id, as the caller supplied it, when there is no split_by (so the caller picks the arm)" do
+      klass = triage_class do
+        hypothesis "Haiku is enough", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, model: "haiku"
+      end
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+      key = "Triage#call/haiku"
+      ids = (1..200).map { |n| "id-#{n}" }
+      arm_of = ->(id) { assignment.arm(assignment.bucket(key, id), 50) }
+      on_challenger = ids.find { |id| arm_of.call(id) == :challenger }
+      on_champion = ids.find { |id| arm_of.call(id) == :champion }
+
+      2.times do
+        expect(Squishling.with_call_id(on_challenger) { klass.call(text: "x") }.priority).to eq("low")
+        expect(Squishling.with_call_id(on_champion) { klass.call(text: "x") }.priority).to eq("high")
+      end
+
+      expect(agent.exposures.map(&:unit_bucket).uniq)
+        .to contain_exactly(assignment.bucket(key, on_challenger), assignment.bucket(key, on_champion))
+    end
+
     it "groups by a Proc's unit, and says where the Proc is" do
       klass = triage_class do
         hypothesis "x", lowers: :cost

@@ -199,6 +199,8 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
   `{ kind: "rule", name: "file:line" }`. Never a unit's value.
 - `unit_bucket`: which of the 10,000 assignment buckets the call's unit fell in. Calls of one unit share it, so an
   agent can group them.
+  It is a pseudonym, not a secret: the hash is unsalted, so where units are few and guessable (small integer ids) a
+  receiver can match candidates to it. Treat it like the id (see [Trust](experiments.md#trust)).
 - `challenger`: what it changes, `{ changed: [...], settings: {...} }` (prompt text in full, a Proc by where it is
   defined).
 - `squawk_on_end`: whether the experiment sends a squawk report when its window closes.
