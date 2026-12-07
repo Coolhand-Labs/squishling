@@ -389,8 +389,13 @@ exactly the buckets below `traffic_percent × 100`.
 
 - **Deterministic.** The arm comes from hashing the experiment and the unit's value into 10,000 buckets. No `rand`
   and no stored state are involved, so every process, retry, and deploy agrees, and the same account always gets the
-  same arm. A `split_by` value must be a String, Symbol, or Integer, so it reads the same in every process. A nil
-  value sends the call to the champion, unreported, with a warning logged once per process.
+  same arm. A `split_by` value must be a String, Symbol, or Integer, so it reads the same in every process (a String of
+  another encoding, such as UTF-16, is converted to UTF-8 first, so it hashes as the same text). A value that is nil,
+  of another type (a Float, an Array, an object), or a String that isn't valid text sends the call to the champion,
+  untagged and unreported, with a warning logged once per experiment that names the value's class, never the value.
+  The value comes from your caller's input, so a bad one never fails the call. A mistake in the declaration itself
+  (`split_by 3`) still raises when the class loads, `Squishling.verify` still reports a name or Proc that doesn't fit
+  the method's inputs, and an error your own `split_by` Proc raises propagates, like any of your code.
 - **Stable under ramping.** Raising `traffic_percent:` from 10 to 20 only moves units from the champion to the
   challenger. No challenger unit moves back.
 - **An exposure is a call the arms would answer differently.** A call that would run the same way on both arms is
@@ -414,10 +419,10 @@ exactly the buckets below `traffic_percent × 100`.
 |---|---|
 | Before `starts_at:` | Everyone gets the champion. Nothing is tagged |
 | During the window | Calls are assigned, tagged, and reported to the outer-loop agent |
-| After `ends_at:` | Everyone gets the champion. Once per process: a warning is logged, and the agent's `experiment_ended` is told |
-| After `ends_at:`, with `squawk_on_end: true` | The squawk hook (and an outer-loop agent's `report`) also gets one report per process: no output, and metadata with `experiment:`, `fingerprint:`, `experiment_ended:` (the end time), and `final: true`. A fleet sends one per process, so dedupe on the experiment and fingerprint |
+| After `ends_at:` | Everyone gets the champion. Once per process: a warning is logged, and the agent's `experiment_ended` is told. These run on the first call after the window closed, so an exception the agent raises is logged by class and never raised: the notice can't end a call, and isn't sent again |
+| After `ends_at:`, with `squawk_on_end: true` | The squawk hook (and an outer-loop agent's `report`) also gets one report per process: no output, and metadata with `experiment:`, `fingerprint:`, `experiment_ended:` (the end time), and `final: true`. A fleet sends one per process, so dedupe on the experiment and fingerprint. A hook that raises (say, one that assumes `output` is a Hash: it is `nil` here) is logged by class and never fails the call |
 | Any time | `config.experiments_enabled = false` sends everyone to the champion |
-| Any time | The outer-loop agent says the experiment should stop (its optional [`experiment_running?`](outer-loop-agents.md#stopping-an-experiment-early) returns `false`): everyone gets the champion, untagged and unreported, and a warning is logged once. With the [Coolhand agent](coolhand.md#stopping-an-experiment-early), concluding or cancelling the experiment in Coolhand ends it early |
+| Any time | The outer-loop agent says the experiment should stop (its optional [`experiment_running?`](outer-loop-agents.md#stopping-an-experiment-early) returns `false`): everyone gets the champion, untagged and unreported, and a warning is logged once. With the [Coolhand agent](coolhand.md#stopping-an-experiment-early), concluding or cancelling the experiment in Coolhand ends it early. `experiment_running?` is asked on every call's thread, so unlike the end notice, an exception it raises propagates, like any outer-loop agent's |
 
 To crown the challenger, make its change part of the method's declaration and delete the experiment.
 `Squishling.verify` warns about an experiment that has ended but is still in the code.

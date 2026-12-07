@@ -176,8 +176,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
   sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
-  randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger; a nil unit
-  gets the champion, unreported. Outside the window, with `config.experiments_enabled` false, or under `Testing`
+  randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger; a nil unit, or one that
+  can't be hashed the same way everywhere (anything but a String, Symbol, or Integer, or a String that isn't valid
+  text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
+  experiment that names its class, never the value (the unit comes from the caller's input, so it never fails a call;
+  an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with `config.experiments_enabled` false, or under `Testing`
   (unless `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
   `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
@@ -190,7 +193,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `fingerprint:`/`rescued:`) and tells an outer-loop agent that defines `experiment(exposure)` about every exposed
   call (one the arms would answer differently; a nested call is part of the outermost one), and one that defines
   `experiment_ended(ending)` once per process after the window (`Experiment::Notices`, which also sends the optional
-  `squawk_on_end:` report). An agent's optional `experiment_running?(key, fingerprint)` can stop an experiment early:
+  `squawk_on_end:` report; both run inline on the first call after the window closed, so an exception either raises
+  is logged by class, never raised, and the notice is not sent again: the notice never ends a call). An agent's optional `experiment_running?(key, fingerprint)` can stop an experiment early:
   `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a `false` sends every
   call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
   The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
@@ -311,7 +315,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `config.squawk`) silences it too, so no output reaches an agent for a call that opted out, and an agent without
   `report` (the Coolhand one among them) is never sent output however squawk is set. It is called whether or not a
   squawk hook is set, since defining `report` is the deliberate opt-in. `Testing::OuterLoopAgent` forwards it.
-  An outer-loop agent's own exceptions propagate unwrapped. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
+  An outer-loop agent's own exceptions propagate unwrapped (`experiment_running?` included), except for an `experiment`
+  raised while the call is failing and an `experiment_ended` (or the squawk sinks of its end report): those are logged
+  by class and never raised. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
   the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
   Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `invalid_output`, `report`,
   `experiment`, `experiment_ended`, `experiment_running?`) only when it defines them, and holds no rule of any one agent's backend (an
