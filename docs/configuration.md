@@ -253,11 +253,22 @@ end
   ```
 
 - Keys that Squishling or the adapter control (`model`, `messages`, `input`, `instructions`, `system`, `stream`,
-  `response_format`, `text`, `output_config`, `tools`, `tool_choice`, `functions`, `function_call`, `schema`, `preset`
-  (Perplexity's, which swaps the model and its instructions), and the camelCase and plural spellings
-  other providers use, such as `systemInstruction`, `cachedContent`/`cached_content`, `toolConfig`/`tool_config`,
-  `outputConfig`, `inputs`, …) raise `ConfigurationError`, because they would override the model, the conversation, or
-  the strict output format.
+  `response_format`, `text`, `output_config`, `output_format`, `tools`, `tool_choice`, `functions`, `function_call`,
+  `schema`, `preset` (Perplexity's, which swaps the model and its instructions), `conversation`,
+  `previous_response_id`, `prompt`, and the camelCase and plural spellings other providers use, such as
+  `systemInstruction`, `cachedContent`/`cached_content`, `toolConfig`/`tool_config`, `outputConfig`,
+  `inputs`, …) raise `ConfigurationError`, because they would override the model, the conversation, or the strict
+  output format.
+- Reserved names are matched without regard to ASCII letter case, at the top level and inside the recognized
+  containers below (`Tools` and `Response_Format` raise like `tools` and `response_format`). Other spellings, such as
+  one that differs by a separator or by a non-ASCII letter, are different keys. Other provider options keep their
+  spelling.
+- The OpenAI Responses keys `conversation`, `previous_response_id`, and `prompt` are reserved because they pull
+  server-held conversation state or a stored prompt template into the request, replacing what Squishling builds
+  (use `purpose` for instructions). Anthropic Claude's legacy `output_format` is reserved alongside `output_config`
+  (use `output_schema` for the response format).
+- Amazon Bedrock Converse's `additionalModelRequestFields` remains available for model-specific options. RubyLLM
+  renders the strict schema in the separate top-level `outputConfig` field.
 - **Nested containers** such as Gemini's `generationConfig` (and `generation_config` for Gemini Interactions) and
   Mistral Conversations' `completion_args` accept ordinary settings, but reject the keys inside them that carry the
   output format or tools (`responseMimeType`, `responseSchema`, `responseJsonSchema`, `response_format`, `tools`,

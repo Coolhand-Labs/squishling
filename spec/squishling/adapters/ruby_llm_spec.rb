@@ -350,6 +350,14 @@ RSpec.describe Squishling::Adapters::RubyLLM do
         expect(chats.first.asked).to be_empty
       end
 
+      it "refuses cache_control in any ASCII letter case" do
+        stub_chat("{}")
+
+        expect { adapter.complete(adapter_request(params: { Cache_Control: { type: "ephemeral" } })) }
+          .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
+        expect(chats.first.asked).to be_empty
+      end
+
       it "lets prompt_cache_key through, which only routes requests and doesn't move the cache point" do
         stub_chat("{}")
 

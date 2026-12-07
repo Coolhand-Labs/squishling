@@ -836,6 +836,10 @@ RSpec.describe "Squishling harnesses" do
       it "rejects judge params that RubyLLM's judgment protocols reserve" do
         expect { klass.squishling(harness: { type: :judged_squishsum, judge: jev.merge(params: { state: "x" }) }) }
           .to raise_error(Squishling::ConfigurationError, /state can't be set through params/)
+        expect { klass.squishling(harness: { type: :judged_squishsum, judge: jev.merge(params: { Questions: [] }) }) }
+          .to raise_error(Squishling::ConfigurationError, /Questions can't be set through params/)
+        expect { klass.squishling(harness: { type: :judged_squishsum, judge: jev.merge(params: { "STATE" => "x" }) }) }
+          .to raise_error(Squishling::ConfigurationError, /STATE can't be set through params/)
       end
     end
   end

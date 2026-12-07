@@ -116,6 +116,67 @@ RSpec.describe Squishling::Params do
       end
     end
 
+    it "checks reserved provider keys without regard to letter case" do
+      %i[Tools Response_Format OUTPUTCONFIG].each do |key|
+        expect { base.squishling(params: { key => nil }) }
+          .to raise_error(Squishling::ConfigurationError, /#{key} can't be set through params/)
+      end
+    end
+
+    it "reserves Responses conversation and prompt controls and Anthropic's legacy output format" do
+      %w[conversation previous_response_id prompt output_format].each do |key|
+        expect { base.squishling(params: { key => nil }) }
+          .to raise_error(Squishling::ConfigurationError, /#{key} can't be set through params/)
+      end
+    end
+
+    it "checks the spelling of both the container and each nested key" do
+      { GenerationConfig: "ResponseMimeType", GENERATION_CONFIG: "RESPONSE_SCHEMA", Completion_Args: "Tools" }
+        .each do |container, key|
+        expect { base.squishling(params: { container => { key => nil } }) }
+          .to raise_error(Squishling::ConfigurationError, /#{container}\.#{key} can't be set through params/)
+      end
+    end
+
+    it "checks string keys, including nested ones, without regard to letter case" do
+      expect { base.squishling(params: { "Tools" => nil }) }
+        .to raise_error(Squishling::ConfigurationError, /Tools can't be set through params/)
+      expect { base.squishling(params: { "GenerationConfig" => { "ResponseMimeType" => "application/json" } }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig\.ResponseMimeType can't be set/)
+    end
+
+    it "requires a differently spelled container to be a Hash" do
+      expect { base.squishling(params: { GenerationConfig: "x" }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig must be a Hash, got String/)
+    end
+
+    it "checks and snapshots each spelling of a container separately" do
+      first = { topK: 5 }
+      second = { "topP" => 0.5 }
+      base.squishling(params: { generationConfig: first, GenerationConfig: second })
+      first.clear
+      second.clear
+
+      expect(generation_for(base)).to eq(generationConfig: { topK: 5 }, GenerationConfig: { "topP" => 0.5 })
+      expect { base.squishling(params: { generationConfig: { topK: 5 }, GenerationConfig: { Tools: [] } }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig\.Tools can't be set/)
+    end
+
+    it "preserves the spelling of allowed provider options and snapshots recognized containers" do
+      options = { "topK" => 5 }
+      base.squishling(params: { GenerationConfig: options, prompt_cache_key: "triage" })
+      options.clear
+
+      expect(generation_for(base)).to eq(GenerationConfig: { "topK" => 5 }, prompt_cache_key: "triage")
+    end
+
+    it "passes Bedrock's additional model settings through" do
+      fields = { top_k: 5 }
+      base.squishling(params: { additionalModelRequestFields: fields })
+
+      expect(generation_for(base)).to eq(additionalModelRequestFields: fields)
+    end
+
     it "rejects Perplexity's preset, which would swap the preset (its model and instructions) the method runs with" do
       expect { base.squishling(params: { preset: "pro-search" }) }
         .to raise_error(Squishling::ConfigurationError, /preset can't be set through params/)
