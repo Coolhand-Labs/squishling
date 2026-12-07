@@ -36,7 +36,7 @@ module Squishling
       def self.assign(experiment, frame, raw, forced)
         definition = frame.definition
         key = experiment.key(definition.label)
-        unit = experiment.unit_for(frame.receiver, frame.inputs, definition.label) if experiment.split
+        unit = experiment.unit_for(frame.receiver, frame.inputs, definition.label, warn: !forced) if experiment.split
         return if experiment.split && unit.nil? && !forced
 
         call_id = definition.call_id_for(frame.receiver, frame.inputs, frame.supplied&.call_id) || SecureRandom.uuid

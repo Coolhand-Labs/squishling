@@ -471,6 +471,16 @@ RSpec.describe "Squishling experiments" do
         expect(log.string).not_to include("split_by gave")
       end
 
+      it "doesn't warn on a forced arm, which doesn't need a unit" do
+        answer_by_model("haiku" => { "priority" => "low" })
+
+        Squishling::Experiment.forcing(by_input, :haiku, :challenger) do
+          expect(by_input.call(text: "x", account: 1.5).priority).to eq("low")
+        end
+
+        expect(log.string).not_to include("split_by gave")
+      end
+
       it "still takes a Symbol and an Integer" do
         answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
 

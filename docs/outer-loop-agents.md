@@ -312,7 +312,12 @@ Coolhand can't take, and feature-detects every coolhand gem version, logging wha
 
 ## Errors
 
-An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method, except `experiment_ended`, which is logged by class and never raised) propagates unchanged, and is never retried, escalated, or handed to
+An outer-loop agent is your code: an exception it raises (from `around`, `report`, or any optional method) propagates
+unchanged, and is never retried, escalated, or handed to
 `squish_fallback`. Squishling maps a failed request onto `LLMError` or `ConfigurationError` inside the block, so `around` sees those and
 can rescue them or let them pass. If `around` rescues one and returns normally, Squishling raises it again: an
 outer-loop agent can watch a failure, not swallow it.
+
+The one exception is `experiment_ended`: it runs on the first call that finds an experiment's window closed, so an
+exception it raises is logged by class and never raised, and the notice isn't retried (see
+[Experiments](#experiments)).

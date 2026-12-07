@@ -180,8 +180,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   can't be hashed the same way everywhere (anything but a String, Symbol, or Integer, or a String that isn't valid
   text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
   experiment that names its class, never the value (the unit comes from the caller's input, so it never fails a call;
-  an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with `config.experiments_enabled` false, or under `Testing`
-  (unless `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
+  an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with
+  `config.experiments_enabled` false, or under `Testing` (unless `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
   `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
@@ -194,8 +194,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   call (one the arms would answer differently; a nested call is part of the outermost one), and one that defines
   `experiment_ended(ending)` once per process after the window (`Experiment::Notices`, which also sends the optional
   `squawk_on_end:` report; both run inline on the first call after the window closed, so an exception either raises
-  is logged by class, never raised, and the notice is not sent again: the notice never ends a call). An agent's optional `experiment_running?(key, fingerprint)` can stop an experiment early:
-  `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a `false` sends every
+  is logged by class, never raised, and the notice is not sent again: the notice never ends a call, even under the
+  Coolhand agent's `raise_errors: true`). An agent's optional `experiment_running?(key, fingerprint)` can stop an
+  experiment early: `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a `false` sends every
   call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
   The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
   answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment

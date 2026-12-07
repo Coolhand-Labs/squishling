@@ -210,6 +210,8 @@ With `raise_errors: true`:
 - **During a call,** most of what the table above logs is raised instead: `with_context` raising (the gem's own error)
   or not running the request, `create_feedback` or `experiment_service` raising on the call's thread, an experiment key
   Coolhand can't take. The request's own error still wins over the gem's.
+- **The end-of-experiment notice never raises.** It runs inline on the first call after the window closed, so even with
+  `raise_errors: true` a failure sending `experiment.ended` is logged (by class), not raised.
 - **What can't reach the caller** is still logged: a failure on the background feedback worker (as an error instead of
   a warning), and feedback dropped because the worker's queue is full. An apprentice's review feedback raises to the
   caller on the default `:inline` runner, and is logged as an error on a background runner.

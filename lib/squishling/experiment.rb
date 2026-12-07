@@ -201,10 +201,10 @@ module Squishling
     # that isn't valid text): the call goes to the champion, and one warning per experiment names the value's class,
     # never the value. The unit comes from the caller's input, so a bad one never fails the call. Without split_by,
     # each call is its own unit (see Trial). An error the split_by Proc raises is your own code's and propagates.
-    def unit_for(receiver, inputs, label)
+    def unit_for(receiver, inputs, label, warn: true)
       value = split.is_a?(Symbol) ? inputs[split] : receiver.instance_exec(**inputs, &split)
       unit = unit_string(value)
-      return unit if unit
+      return unit if unit || !warn
 
       what = value.nil? ? "nil" : "a #{value.class}, which can't be a unit (it must be a String, Symbol, or Integer)"
       Notices.warn_once(value.nil? ? :unit : :unit_type, key(label),
