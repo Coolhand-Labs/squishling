@@ -112,7 +112,7 @@ RSpec.describe "Squishling experiments" do
       end.squishling_experiment(:call).ends_at
     end
 
-    it "reads dates in UTC, keeps an offset, and takes a Date, a DateTime, or a Time" do
+    it "reads dates in UTC, keeps an offset, and takes a Date or a Time" do
       expect(ends_at_for("2999-01-01 10:30")).to eq(Time.utc(2999, 1, 1, 10, 30))
       expect(ends_at_for("2999-01-01T10:30:00+02:00")).to eq(Time.utc(2999, 1, 1, 8, 30))
       expect(ends_at_for(Date.new(2999, 1, 1))).to eq(Time.utc(2999, 1, 1))
@@ -788,40 +788,48 @@ RSpec.describe "Squishling experiments" do
       end
 
       {
-        "params: only some of the challenger's keys" => [
-          { params: { temperature: 0.5 } }, { params: { temperature: 0.2, top_p: 0.9 } }, :exposure
-        ],
-        "params: all of the challenger's keys" => [
-          { params: { temperature: 0.5, top_p: 0.4 } }, { params: { temperature: 0.2, top_p: 0.9 } }, :same
-        ],
-        "params: other keys than the challenger's" => [
-          { params: { top_p: 0.4 } }, { params: { temperature: 0.2 } }, :exposure
-        ],
-        "no params: at all" => [{}, { params: { temperature: 0.2 } }, :exposure],
-        "purpose:, which replaces the challenger's" => [{ purpose: "Mine." }, { purpose: "Theirs." }, :same],
-        "a model:, when the challenger changes only the purpose" => [
-          { model: "opus" }, { purpose: "Theirs." }, :exposure
-        ],
-        "an escalation:, when the challenger changes the model" => [
-          { escalation: [{ model: "opus" }] }, { model: "haiku" }, :same
-        ],
-        "a model:, when the challenger changes the model and its adapter" => [
-          { model: "opus" }, { model: "haiku", adapter: :fast }, :same
-        ],
-        "a model:, when the challenger changes the model and its params" => [
-          { model: "opus" }, { model: "haiku", params: { temperature: 0.2 } }, :exposure
-        ],
-        "a model: and every param the challenger changes" => [
-          { model: "opus", params: { temperature: 0.5 } }, { model: "haiku", params: { temperature: 0.2 } }, :same
-        ]
-      }.each do |what, (overrides, challenger, outcome)|
-        it "#{outcome == :same ? 'is not' : 'is'} an exposure with #{what}" do
-          Squishling.config.adapters = { fast: fake_adapter }
+        same: {
+          "params: all of the challenger's keys" => [
+            { params: { temperature: 0.5, top_p: 0.4 } }, { params: { temperature: 0.2, top_p: 0.9 } }
+          ],
+          "purpose:, which replaces the challenger's" => [{ purpose: "Mine." }, { purpose: "Theirs." }],
+          "an escalation:, when the challenger changes the model" => [
+            { escalation: [{ model: "opus" }] }, { model: "haiku" }
+          ],
+          "a model:, when the challenger changes the model and its adapter" => [
+            { model: "opus" }, { model: "haiku", adapter: :fast }
+          ],
+          "a model: and every param the challenger changes" => [
+            { model: "opus", params: { temperature: 0.5 } }, { model: "haiku", params: { temperature: 0.2 } }
+          ]
+        },
+        exposure: {
+          "params: only some of the challenger's keys" => [
+            { params: { temperature: 0.5 } }, { params: { temperature: 0.2, top_p: 0.9 } }
+          ],
+          "params: other keys than the challenger's" => [{ params: { top_p: 0.4 } }, { params: { temperature: 0.2 } }],
+          "no params: at all" => [{}, { params: { temperature: 0.2 } }],
+          "a model:, when the challenger changes only the purpose" => [{ model: "opus" }, { purpose: "Theirs." }],
+          "a model:, when the challenger changes the model and its params" => [
+            { model: "opus" }, { model: "haiku", params: { temperature: 0.2 } }
+          ]
+        }
+      }.each do |outcome, cases|
+        cases.each do |what, (overrides, challenger)|
+          it "#{outcome == :same ? 'is not' : 'is'} an exposure with #{what}" do
+            Squishling.config.adapters = { fast: fake_adapter }
 
-          _chats, exposures = hand_off(overrides, **challenger)
+            chats, exposures = hand_off(overrides, **challenger)
 
-          expect(exposures.size).to eq(outcome == :same ? 0 : 1)
-          expect(log.string.include?(covered_notice)).to be(outcome == :same)
+            expect(chats.size).to eq(1) # the call went to the model either way
+            if outcome == :same
+              expect(exposures).to be_empty
+              expect(log.string).to include(covered_notice)
+            else
+              expect(sole(exposures).facts.squished).to be(true)
+              expect(log.string).not_to include(covered_notice)
+            end
+          end
         end
       end
 

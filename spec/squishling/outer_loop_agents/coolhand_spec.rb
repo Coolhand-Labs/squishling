@@ -521,8 +521,10 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         described_class.reset_feedback_runner!
 
         fresh = described_class.feedback_runner
+        ran = Queue.new
         expect(fresh).not_to equal(stuck)
-        expect(fresh.drain(timeout: 5)).to be(true)
+        expect(fresh.call(-> { ran << :ok })).to be(true)
+        expect(ran.pop).to eq(:ok) # runs while the stuck worker is still blocked
         expect(described_class.feedback_runner).to equal(fresh)
       ensure
         gate << :go # the stuck worker must not stay blocked on it
