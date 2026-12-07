@@ -153,7 +153,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   also runs the LLM path (`Invoker` directly, never `invoke_llm`, so `squish_fallback` is not used). It doesn't run after
   `squish_when` routed the call, after `squish!`, when the Ruby path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
   shadow run, the developer's own `when:`/`compare:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
-  `error:` and a log warning, never to the caller. This is the one deliberate exception to "never swallow the user's
+  `error:` and a log warning, never to the caller. This is a deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
   `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
@@ -181,7 +181,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
   experiment that names its class, never the value (the unit comes from the caller's input, so it never fails a call;
   an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with
-  `config.experiments_enabled` false, or under `Testing` (unless `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
+  `config.experiments_enabled` false, or under `Testing` (unless `with_challenger`/`with_champion` forces an arm),
+  nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
   `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
@@ -193,11 +194,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `fingerprint:`/`rescued:`) and tells an outer-loop agent that defines `experiment(exposure)` about every exposed
   call (one the arms would answer differently; a nested call is part of the outermost one), and one that defines
   `experiment_ended(ending)` once per process after the window (`Experiment::Notices`, which also sends the optional
-  `squawk_on_end:` report; both run inline on the first call after the window closed, so an exception either raises
-  is logged by class, never raised, and the notice is not sent again: the notice never ends a call, even under the
-  Coolhand agent's `raise_errors: true`). An agent's optional `experiment_running?(key, fingerprint)` can stop an
-  experiment early: `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a `false` sends every
-  call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
+  `squawk_on_end:` report; both run inline on the first call after the window closed, so an exception either one
+  raises is logged by class, never raised, and the notice is not sent again: the notice never ends a call, even under
+  the Coolhand agent's `raise_errors: true`). An agent's optional `experiment_running?(key, fingerprint)` can stop an
+  experiment early: `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a
+  `false` sends every call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
   The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
   answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment
   Coolhand hasn't registered yet still starts). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its

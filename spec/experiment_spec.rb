@@ -667,6 +667,18 @@ RSpec.describe "Squishling experiments" do
       expect(reports.count { |report| report[:metadata][:experiment_ended] }).to eq(1)
     end
 
+    it "still sends the end report to the agent's report when the squawk hook before it raises" do
+      Squishling.config.squawk = ->(metadata:, **) { raise "hook broke" if metadata[:experiment_ended] }
+      reported = []
+      agent.define_singleton_method(:report) { |output:, metadata:, error:| reported << [output, metadata, error] }
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      expect(ended.call(text: "x").priority).to eq("high")
+
+      expect(log.string.scan("the end-of-experiment notice raised (RuntimeError)").size).to be >= 1
+      expect(reported.count { |(_, metadata, _)| metadata[:experiment_ended] }).to eq(1)
+    end
+
     it "doesn't swallow an agent's own exception from experiment_running?" do
       agent.define_singleton_method(:experiment_running?) { |*| raise ArgumentError, "agent broke" }
       klass = triage_class(&haiku_only)
