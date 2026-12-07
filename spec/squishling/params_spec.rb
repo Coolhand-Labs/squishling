@@ -107,6 +107,12 @@ RSpec.describe Squishling::Params do
         .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
     end
 
+    it "leaves a nested key that can't be read as UTF-8 unmatched, since JSON can't send it either" do
+      params = described_class.normalize({ generationConfig: { "\xFF".b => 1, topK: 5 } }, "params")
+
+      expect(params[:generationConfig][:topK]).to eq(5)
+    end
+
     it "refuses a key that is not a String or Symbol, or can't be read as UTF-8" do
       expect { described_class.normalize({ 1 => "x" }, "params") }
         .to raise_error(Squishling::ConfigurationError, /params: a param key must be a String or Symbol, got Integer/)
