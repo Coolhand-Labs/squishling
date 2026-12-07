@@ -44,7 +44,7 @@ module Squishling
     def normalize(params, label)
       raise ConfigurationError, "#{label} must be a Hash, got #{params.class}" unless params.is_a?(Hash)
 
-      params = params.transform_keys(&:to_sym)
+      params = params.transform_keys { |key| symbolize(key, label) }
       reject_reserved!(params, RESERVED_KEYS, label, "; use model:/provider:/output_schema")
       reject_nested_reserved!(params, label)
       params[:thinking] = normalize_thinking(params[:thinking], label) unless params[:thinking].nil?
@@ -61,11 +61,29 @@ module Squishling
                                 "(controlled by Squishling and the adapter#{hint})"
     end
 
-    # Match protocol names case-insensitively, preserving the caller's spelling for diagnostics and delivery.
+    # A key as a UTF-8 Symbol. A String in another encoding (UTF-16, say) would otherwise make a Symbol that no reserved
+    # name equals, though the JSON sent to the provider spells it the same.
+    def symbolize(key, label)
+      raise ConfigurationError, "#{label}: a param key must be a String or Symbol, got #{key.class}" unless
+        key.is_a?(String) || key.is_a?(Symbol)
+
+      key.to_s.encode(Encoding::UTF_8).to_sym
+    rescue EncodingError
+      raise ConfigurationError, "#{label}: a param key must be valid in an encoding that converts to UTF-8"
+    end
+
+    # Match protocol names case-insensitively, preserving the caller's spelling for diagnostics and delivery. A key that
+    # can't be read as UTF-8 matches nothing here: normalize refuses it at the top level, and JSON can't send it.
     def reserved_keys(params, keys)
-      params.each_key.select do |key|
-        key.respond_to?(:to_sym) && keys.include?(key.to_sym.downcase(:ascii))
-      end
+      params.each_key.select { |key| keys.include?(match_name(key)) }
+    end
+
+    def match_name(key)
+      return unless key.is_a?(String) || key.is_a?(Symbol)
+
+      key.to_s.encode(Encoding::UTF_8).downcase(:ascii).to_sym
+    rescue EncodingError
+      nil
     end
 
     # A non-Hash container would replace (not merge into) the one the adapter builds, wiping the strict format.
@@ -77,7 +95,7 @@ module Squishling
         raise ConfigurationError, "#{label}: #{container} must be a Hash, got #{value.class}" unless value.is_a?(Hash)
 
         snapshot = params[container] = value.dup.freeze
-        reserved_keys(snapshot, keys).map { |key| "#{container}.#{key}" }
+        reserved_keys(snapshot, keys).map { |key| "#{container}.#{key.to_s.encode(Encoding::UTF_8)}" }
       end
       return if nested.empty?
 

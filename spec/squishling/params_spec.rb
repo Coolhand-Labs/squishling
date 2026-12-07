@@ -95,6 +95,25 @@ RSpec.describe Squishling::Params do
         .to raise_error(Squishling::ConfigurationError, /default_params must be a Hash/)
     end
 
+    it "reads a key in another encoding as UTF-8, so a UTF-16 spelling of a reserved name is still refused" do
+      %w[model response_format].each do |name|
+        expect { described_class.normalize({ name.encode("UTF-16LE") => "x" }, "params") }
+          .to raise_error(Squishling::ConfigurationError, /#{name} can't be set through params/)
+      end
+      nested = { "generationConfig".encode("UTF-16LE") => { "tools".encode("UTF-16LE") => [] } }
+      expect { described_class.normalize(nested, "params") }
+        .to raise_error(Squishling::ConfigurationError, /generationConfig\.tools/)
+      expect { Squishling::Cache.check_params!({ "cache_control".encode("UTF-16LE") => {} }, "params") }
+        .to raise_error(Squishling::ConfigurationError, /cache_control can't be set through params/)
+    end
+
+    it "refuses a key that is not a String or Symbol, or can't be read as UTF-8" do
+      expect { described_class.normalize({ 1 => "x" }, "params") }
+        .to raise_error(Squishling::ConfigurationError, /params: a param key must be a String or Symbol, got Integer/)
+      expect { described_class.normalize({ "\xFF".dup.force_encoding("UTF-16LE") => "x" }, "params") }
+        .to raise_error(Squishling::ConfigurationError, /params: a param key must be valid in an encoding/)
+    end
+
     it "rejects keys that would override the model, conversation, or strict output format" do
       { model: "x", "response_format" => { type: "text" }, output_config: {}, messages: [], stream: true }
         .each do |key, value|
