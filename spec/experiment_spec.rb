@@ -773,12 +773,13 @@ RSpec.describe "Squishling experiments" do
     describe "a hand-off with squish!'s own arguments" do
       let(:covered_notice) { "squish!'s own arguments replace everything the challenger changes" }
 
-      # Hands a call to the model on the challenger arm with the overrides. Returns the chats and the exposures.
-      def hand_off(overrides, **challenger)
+      # Hands a call to the model on the challenger arm with squish!'s overrides, expecting the model's answer back.
+      # Returns the chats and the exposures.
+      def hand_off(overrides, **changes)
         klass = triage_class do
           hypothesis "x", lowers: :cost
           window ends_at: "2999-01-01"
-          challenger(traffic_percent: 50, **challenger)
+          challenger(traffic_percent: 50, **changes)
         end
         klass.define_method(:call) { |**| squish!(**overrides) }
         chats = stub_llm({ "priority" => "low" })
