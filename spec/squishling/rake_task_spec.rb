@@ -15,11 +15,14 @@ RSpec.describe Squishling, ".rake_task" do
 
   after { Rake.application = Rake::Application.new }
 
+  # ClassRegistry holds classes weakly, so a class under test is kept in a local until the expectation that reads the
+  # registry has run; unreferenced, a GC could collect it first and the task would find nothing to report.
   it "prints the report and succeeds when the classes are sound" do
     schema = { type: "object", properties: {}, required: [], additionalProperties: false }
-    Class.new { include Squishling }.squishling(purpose: "p", output_schema: schema)
+    sound = Class.new { include Squishling }.tap { |klass| klass.squishling(purpose: "p", output_schema: schema) }
 
     expect { rake["squishling:verify"].invoke }.to output("Squishling: no problems found\n").to_stdout
+    expect(sound).to be_a(Class)
   end
 
   it "invokes :environment, defined after the task file loads as Rails does, before verifying" do
@@ -40,9 +43,10 @@ RSpec.describe Squishling, ".rake_task" do
   end
 
   it "prints the problems and exits non-zero" do
-    Class.new { include Squishling }.squish(:one)
+    broken = Class.new { include Squishling }.tap { |klass| klass.squish(:one) }
 
     expect { rake["squishling:verify"].invoke }
       .to output(/Squishling found 2 problems/).to_stdout.and raise_error(SystemExit)
+    expect(broken).to be_a(Class)
   end
 end
