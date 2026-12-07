@@ -103,7 +103,7 @@ RSpec.describe "Squishling experiments" do
       expect(Class.new(klass).squishling_experiment(:call).name).to eq(:haiku)
     end
 
-    # The experiment's window bound for a value, as ends_at.
+    # The window's ends_at: as the experiment resolved it, for a value given as ends_at:.
     def ends_at_for(value)
       triage_class do
         hypothesis "x", lowers: :cost
@@ -775,11 +775,11 @@ RSpec.describe "Squishling experiments" do
 
       # Hands a call to the model on the challenger arm with squish!'s overrides, expecting the model's answer back.
       # Returns the chats and the exposures.
-      def hand_off(overrides, **changes)
+      def hand_off(overrides, **changes, &override)
         klass = triage_class do
           hypothesis "x", lowers: :cost
           window ends_at: "2999-01-01"
-          challenger(traffic_percent: 50, **changes)
+          challenger(traffic_percent: 50, **changes, &override)
         end
         klass.define_method(:call) { |**| squish!(**overrides) }
         chats = stub_llm({ "priority" => "low" })
@@ -810,6 +810,7 @@ RSpec.describe "Squishling experiments" do
           ],
           "params: other keys than the challenger's" => [{ params: { top_p: 0.4 } }, { params: { temperature: 0.2 } }],
           "no params: at all" => [{}, { params: { temperature: 0.2 } }],
+          "a nil model:, which replaces nothing" => [{ model: nil }, { model: "haiku" }],
           "a model:, when the challenger changes only the purpose" => [{ model: "opus" }, { purpose: "Theirs." }],
           "a model:, when the challenger changes the model and its params" => [
             { model: "opus" }, { model: "haiku", params: { temperature: 0.2 } }
@@ -818,7 +819,7 @@ RSpec.describe "Squishling experiments" do
       }.each do |outcome, cases|
         cases.each do |what, (overrides, challenger)|
           it "#{outcome == :same ? 'is not' : 'is'} an exposure with #{what}" do
-            Squishling.config.adapters = { fast: fake_adapter }
+            Squishling.config.adapters = { fast: fake_adapter } # for the rows whose challenger names adapter: :fast
 
             chats, exposures = hand_off(overrides, **challenger)
 
@@ -839,6 +840,16 @@ RSpec.describe "Squishling experiments" do
 
         expect(sole(exposures).facts.squished).to be(true)
         expect(sole(chats).instructions).to include("From the challenger.").and include("From squish!.")
+        expect(log.string).not_to include(covered_notice)
+      end
+
+      it "is still an exposure when the challenger also redeclares the output schema's fields" do
+        chats, exposures = hand_off({ model: "opus" }, model: "haiku") do
+          output_schema_override { string :priority, description: "low, medium, high" }
+        end
+
+        expect(sole(exposures).facts.squished).to be(true)
+        expect(sole(chats).schema.to_s).to include("low, medium, high")
         expect(log.string).not_to include(covered_notice)
       end
 
