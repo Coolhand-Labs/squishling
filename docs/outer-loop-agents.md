@@ -207,8 +207,8 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
 - `loss_request_id`: the challenger's last request before it reverted, else `nil`.
 - `facts`: an `OuterLoopAgent::ExposureFacts`: `squished`, `tokens` (`{ input:, output:, cache_read:, cache_write: }`),
   `latency_ms`, `attempts` (requests made), `fallback` (`squish_fallback` answered), `reverted` (the champion answered
-  because the challenger failed), `error` (a class name), and `error_message` (only when `reverted`; see
-  [A revert is a loss](experiments.md#a-revert-is-a-loss-for-the-challenger)).
+  because the challenger failed), `error` (a class name), and `error_message` (only when `reverted`: a Squishling error's message, or the class name of one of your own;
+  see [A revert is a loss](experiments.md#a-revert-is-a-loss-for-the-challenger)).
 - `occurred_at`: when the call finished, in UTC.
 
 It never carries the call's inputs or output. Every exposure is reported, the calls nothing went wrong with included,

@@ -134,7 +134,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `config.apprentice_listener`, set only by `Testing.with_apprentice`, gets the same report), plus the failure messages an
   outer-loop agent's `invalid_output(rejection)` is given (see the outer-loop agents bullet: they can quote a model-chosen
   key name, and the Coolhand outer-loop agent sends them to Coolhand by default), and the same kind of message as an
-  experiment exposure's `error_message`, set only when a challenger reverted. An outer-loop agent's
+  experiment exposure's `error_message`, set only when a challenger reverted (a Squishling error's message;
+  for an error of the developer's own that `revert_on:` names, only its class name, never its message). An outer-loop agent's
   `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
   that method on purpose (see the outer-loop agent bullet). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
@@ -196,8 +197,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
   answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment
   Coolhand hasn't registered yet still starts). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its
-  bucket); its `error_message` is set only when the challenger reverted, under the rejection-feedback rules. A method uses an
-  experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
+  bucket); its `error_message` is set only when the challenger reverted: a Squishling error's message under the
+  rejection-feedback rules, and for an error of the developer's own (`revert_on:`) just its class, never its message.
+  A method uses an experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
   `"<call_id>.<n>"` (`OuterLoopAgent::Call#call_id`/`request_id`, mutex-counted since samples run concurrently). `Run#origin`
   maps a produced result to the request that answered it, so a later report (an apprentice's) can name it. The id is

@@ -949,8 +949,20 @@ RSpec.describe "Squishling experiments" do
 
           expect(forced(klass) { klass.call(text: "x") }.priority).to eq("old x")
         end
-        expect(agent.exposures.map { |exposure| exposure.facts.error_message }).to eq(["can't read x"] * 2)
+        expect(agent.exposures.map { |exposure| exposure.facts.error_message }).to eq([parse_error.to_s] * 2)
         expect(agent.exposures.map(&:loss_request_id)).to eq([nil, nil])
+      end
+
+      it "sends only the class of an error revert_on: names, never its message" do
+        stub_const("ReadTimeout", parse_error)
+        klass = streaming_class(->(error) { [error] })
+        klass.define_method(:call_streaming) { |text:| raise ReadTimeout, "GET /accounts/#{text}?token=sk-secret-123" }
+
+        expect(forced(klass) { klass.call(text: "acct-77") }.priority).to eq("old acct-77")
+
+        facts = sole(agent.exposures).facts
+        expect(facts.to_h).to include(reverted: true, error: "ReadTimeout", error_message: "ReadTimeout")
+        expect(facts.to_h.values.join).not_to match(/sk-secret|acct-77/)
       end
     end
 
@@ -965,18 +977,28 @@ RSpec.describe "Squishling experiments" do
       expect(sole(agent.exposures).facts.reverted).to be(false)
     end
 
-    it "cuts a long error message" do
+    it "cuts a long Squishling error message" do
       klass = triage_class do
         hypothesis "x", lowers: :latency
         window ends_at: "2999-01-01"
-        challenger traffic_percent: 50, implementation: :other, revert_on: [ArgumentError]
+        challenger traffic_percent: 50, implementation: :other
       end
       klass.define_method(:call) { |text:| { priority: text } }
-      klass.define_method(:other) { |**| raise ArgumentError, "x" * 2_000 }
+      klass.define_method(:other) { |**| raise Squishling::LLMError, "x" * 2_000 }
 
       forced(klass) { klass.call(text: "ok") }
 
-      expect(sole(agent.exposures).facts.error_message.length).to eq(1_000)
+      expect(sole(agent.exposures).facts.error_message).to eq("#{'x' * 999}…")
+    end
+
+    it "keeps a Squishling error's message, an LLMError's included" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => Squishling::LLMError.new("provider unavailable (HTTP 503)"),
+        "sonnet" => { "priority" => "high" })
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("high")
+      expect(sole(agent.exposures).facts.to_h).to include(error: "Squishling::LLMError",
+        error_message: "provider unavailable (HTTP 503)")
     end
   end
 
