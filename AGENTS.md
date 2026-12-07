@@ -178,7 +178,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
   randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger (and the hash
   is unsalted, so a caller who controls the `split_by` input, or the call id when there is no `split_by`, picks its
-  arm, and `unit_bucket` is a reversible pseudonym for a small unit space: docs/experiments.md#trust); a nil unit
+  arm, and `unit_bucket` is a weak pseudonym, reversible for a small unit space: docs/experiments.md#trust); a nil unit
   gets the champion, unreported. Outside the window, with `config.experiments_enabled` false, or under `Testing`
   (unless `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
