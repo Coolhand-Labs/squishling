@@ -232,8 +232,8 @@ stops sends no exposures, so a backend that learns of revisions from exposures d
 agent answers `false` for it.
 
 The [Coolhand outer-loop agent](coolhand.md#experiments) defines all three. Exceptions they raise propagate, like any
-outer-loop agent's, with two exceptions: one `experiment` raises while the call is already failing is logged (by class)
-so the call's own error is the one raised, and `experiment_ended` is always logged by class and never raised (see
+outer-loop agent's, with two exceptions: an exception `experiment` raises while the call is already failing is logged (by
+class) so the call's own error is the one raised, and `experiment_ended` is always logged by class and never raised (see
 above). `experiment_running?` propagates: it is asked on every call, so a broken one is loud, not silent.
 
 ## Invalid output

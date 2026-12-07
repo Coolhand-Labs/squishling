@@ -180,8 +180,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   or one that can't be hashed the same way everywhere (anything but a String, Symbol, or Integer, or a String that isn't
   valid text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
   experiment and kind (nil, unusable) that names its class, never the value (the unit comes from the caller's input,
-  so it never fails a call;
-  an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with
+  so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates). Outside the window, with
   `config.experiments_enabled` false, or under `Testing` (unless `with_challenger`/`with_champion` forces an arm),
   nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a

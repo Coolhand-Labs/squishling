@@ -683,7 +683,7 @@ RSpec.describe "Squishling experiments" do
 
       expect(ended.call(text: "x").priority).to eq("high")
 
-      expect(log.string.scan("the end-of-experiment notice raised (RuntimeError)").size).to be >= 1
+      expect(log.string.scan("the end-of-experiment notice raised (RuntimeError)").size).to eq(1)
       expect(reported.count { |(_, metadata, _)| metadata[:experiment_ended] }).to eq(1)
     end
 
