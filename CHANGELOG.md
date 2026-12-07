@@ -7,6 +7,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
+Experiments: `squish_experiment` tests one change to a squished method (a model, a prompt, a harness, or which code
+runs) against the method as declared, on a share of live traffic for a set window, and tags every request with its arm
+so your outer-loop agent can judge it. The Coolhand agent can stop one early, and reserved provider params are now
+matched without regard to letter case. Read **Changed** before upgrading: trailing required positional arguments are
+bound as Ruby binds them, more provider param names are reserved, and an OpenAI-compatible timeout over 24 hours is
+refused.
+
+### Added
+
+- `squish_experiment name, on: method do ... end`, a champion/challenger test of one change to a squished method on live
+  traffic. A block declares a `hypothesis` (with `lowers:`, `raises:`, `holds:`), a `window` (`starts_at:`, `ends_at:`,
+  `squawk_on_end:`), `split_by` (an input, or a Proc given the inputs), and one `challenger` (`traffic_percent:`, the
+  `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, and an `output_schema_override` that redeclares
+  top-level fields with new rules). Calls are assigned to an arm by hashing the experiment's key and the unit into
+  10,000 buckets, so there is no randomness and no stored state, and a ramp only moves units onto the challenger. Both
+  arms return the method's one result type, validated the same way. A failing challenger reverts to the champion, and
+  `config.experiments_enabled = false` is a kill switch. Squishling judges nothing and counts nothing: `squawk` metadata
+  and an outer-loop agent's optional `experiment(exposure)` and `experiment_ended(ending)` hooks carry `experiment:`,
+  `arm:`, `fingerprint:` and `rescued:`. A method uses an experiment or apprentice mode, never both. `Squishling.verify`
+  checks every declaration. See [Experiments](docs/experiments.md). (#181)
+- The Coolhand outer-loop agent tags an experiment's requests with its arm, sends a reverted challenger's loss as
+  feedback, and reports each exposure, taking what it can from the installed `coolhand` gem. See
+  [Coolhand](docs/coolhand.md#experiments). (#181)
+- An outer-loop agent can define an optional `experiment_running?(key, fingerprint)` to stop an experiment before its
+  window closes. Only an explicit `false` stops it: every call then gets the champion, untagged and unreported, and a
+  warning is logged once per revision. An agent without the hook, or one that answers `true` or `nil`, changes nothing.
+  The Coolhand agent answers it from coolhand 0.14's experiment status: an experiment (or the revision at this
+  fingerprint) that is `concluded` or `cancelled` stops, a verdict reaching a process within about 90 seconds. It never
+  makes a call wait (the answer is kept in memory and refreshed on a background worker), and a failed refresh never
+  brings a stopped challenger back. See [Outer-loop agents](docs/outer-loop-agents.md#stopping-an-experiment-early).
+  (#188)
+- `Squishling::Testing` supports experiments: they are off under the fake adapter, `with_challenger` and `with_champion`
+  force an arm, `script.step(arm:)` answers one arm's requests, and `Testing::Request#arm` and `requests_for(arm:)` read
+  them. See [Testing](docs/testing.md#experiments). (#181)
+- `examples/experiments_example.rb`, a live run of six experiment scenarios against OpenAI or Anthropic Claude, and
+  three new scenarios in `examples/coolhand_example.rb`. (#186)
+
+### Changed
+
+- **Behavior change:** trailing required positional arguments are bound as Ruby binds them. In a method such as
+  `def call(first, second = nil, *rest, last)`, the required `last` is reserved before the optional and the splat get
+  their share, so the hooks, the provider input, and a hand-off to Ruby all agree on which value is which. Before, an
+  optional or a splat took the surplus first, and the trailing required parameter could receive the wrong value, or
+  none. A method with no required parameter after an optional or a splat is unaffected. (#190, thanks @yorzi)
+- **Behavior change:** provider param names that Squishling owns are matched without regard to ASCII letter case, at the
+  top level and inside the recognized containers (`Tools` and `Response_Format` now raise like `tools` and
+  `response_format`, and `Cache_Control` like `cache_control`), a `ConfigurationError` naming the key as you spelled it.
+  Other spellings, such as one that differs by a separator or by a non-ASCII letter, are still different keys. The
+  reserved set also gains the OpenAI Responses keys `conversation`, `previous_response_id` and `prompt` (they pull
+  server-held state or a stored prompt template into the request) and Anthropic Claude's legacy `output_format`. A
+  param that used one of these spellings now raises, so move the setting to `purpose` or `output_schema`. See [Configuration](docs/configuration.md). (#187, thanks @yorzi)
+- **Behavior change:** the OpenAI-compatible adapter's `open_timeout`, `read_timeout` and `total_timeout` must be positive
+  and at most 86,400 seconds (24 hours), so a huge or infinite value fails when the adapter is built instead of as a bare
+  `RangeError` on the first request. See [Adapters](docs/adapters.md). (#177, thanks @yorzi)
+
+### Fixed
+
+- `Squishling.verify` accepts a Ruby challenger for a pure LLM method. With `squish: false` it checks the method the
+  challenger arm actually runs (its `implementation:`, else the method's own body), counting a named method that has a
+  Ruby body whether public, protected, private, inherited or from a module. It also now flags an implemented method
+  whose challenger names a pure LLM method as its `implementation:`, since that call would still be squished. (#192,
+  thanks @yorzi)
+- The OpenAI-compatible adapter recognizes the OpenAI PDF endpoint whatever the case of the host in `base_url`, so
+  `https://API.OPENAI.COM` takes documents as `https://api.openai.com` does. (#176, thanks @yorzi)
+- The Coolhand outer-loop agent leaves a key Coolhand would reject undeclared (control or invisible characters,
+  whitespace outside ASCII at an end, text that isn't valid UTF-8) instead of letting `Coolhand.with_context` raise and
+  end the call, and still sends the request ID when it skips a declaration. (#179, #180, thanks @yorzi)
+- The Coolhand outer-loop agent requires the `coolhand` gem unless `Coolhand.with_context` is already defined, as when the
+  gem is installed from a path or git. (#188)
+
+### Internal
+
+- Dependency bumps: webmock 3.42 (#172), rubocop-rspec 3.11 (#169), `ruby/setup-ruby` 1.345.0 (#170) and
+  `rubygems/release-gem` 1.5.0 (#168). The `coolhand` development dependency is now `~> 0.14` (#186).
+
+### Thanks
+
+- Thank you to @yorzi for #176 (the OpenAI PDF endpoint's host case), #177 (a cap on OpenAI-compatible timeouts), #179 and
+  #180 (the Coolhand agent's request ID and key checks), #187 (case variants of reserved provider params), #190
+  (trailing required positional arguments) and #192 (Ruby challengers in verification).
+
 ## [0.8.1] - 2026-11-30
 
 A typed error for rate limits that moves on to the next model instead of retrying the same one, an adapter chosen from a
