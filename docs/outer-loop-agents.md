@@ -224,9 +224,10 @@ An agent that responds to `experiment_running?(key, fingerprint)` can end an exp
 it returns `false`, every call of that experiment gets the champion, untagged and unreported, and a warning is logged
 once per revision. Any other answer (`true`, `nil`), or no such method, leaves the experiment running, so Squishling
 itself still decides nothing about the hypothesis. It is asked on the call's thread before each call is assigned, so
-answer from memory and refresh from your backend in the background: a call must never wait on a network. A stopped
-experiment sends no exposures, so if your backend learns of a new revision from them, a stopped key stays stopped for
-every revision.
+answer from memory and refresh from your backend in the background: a call must never wait on a network. The
+fingerprint is passed too, so an agent can stop one revision and let a changed challenger run. A revision the agent
+stops sends no exposures, so a backend that learns of revisions from exposures doesn't hear of a new one while the
+agent answers `false` for it.
 
 The [Coolhand outer-loop agent](coolhand.md#experiments) defines all three. Exceptions they raise propagate, like any
 outer-loop agent's, except one `experiment` raises while the call is already failing: that is logged (by class) so the

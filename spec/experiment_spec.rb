@@ -456,7 +456,7 @@ RSpec.describe "Squishling experiments" do
       expect(agent.exposures).to be_empty
       expect(agent.calls.map(&:arm)).to eq([nil, nil])
       expect(asked.first).to eq(["Triage#call/haiku", klass.squishling_experiment(:call).fingerprint])
-      expect(log.string.scan("concluded or cancelled").size).to eq(1)
+      expect(log.string.scan("no longer running").size).to eq(1)
     end
 
     it "keeps the experiment running when the agent answers true or nil, or has no such hook" do

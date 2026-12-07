@@ -417,7 +417,7 @@ exactly the buckets below `traffic_percent × 100`.
 | After `ends_at:` | Everyone gets the champion. Once per process: a warning is logged, and the agent's `experiment_ended` is told |
 | After `ends_at:`, with `squawk_on_end: true` | The squawk hook (and an outer-loop agent's `report`) also gets one report per process: no output, and metadata with `experiment:`, `fingerprint:`, `experiment_ended:` (the end time), and `final: true`. A fleet sends one per process, so dedupe on the experiment and fingerprint |
 | Any time | `config.experiments_enabled = false` sends everyone to the champion |
-| Any time | The outer-loop agent says the experiment was concluded or cancelled (an optional [`experiment_running?`](outer-loop-agents.md#stopping-an-experiment-early)): everyone gets the champion, untagged and unreported, and a warning is logged once. With [Coolhand](coolhand.md#stopping-an-experiment-early), concluding or cancelling the experiment there ends it early |
+| Any time | The outer-loop agent says the experiment should stop (its optional [`experiment_running?`](outer-loop-agents.md#stopping-an-experiment-early) returns `false`): everyone gets the champion, untagged and unreported, and a warning is logged once. With the [Coolhand agent](coolhand.md#stopping-an-experiment-early), concluding or cancelling the experiment in Coolhand ends it early |
 
 To crown the challenger, make its change part of the method's declaration and delete the experiment.
 `Squishling.verify` warns about an experiment that has ended but is still in the code.

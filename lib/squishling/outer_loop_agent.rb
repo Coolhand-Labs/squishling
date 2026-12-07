@@ -209,8 +209,8 @@ module Squishling
     end
 
     # Whether the resolved outer-loop agent lets the experiment (by key, at this fingerprint) keep assigning calls:
-    # false only when it responds to experiment_running? and that returns false (a backend that has concluded or
-    # cancelled it), so an agent without the hook changes nothing. Asked on the call's thread before each call is
+    # false only when it responds to experiment_running? and that returns false (why it stopped the test is the
+    # agent's business), so an agent without the hook changes nothing. Asked on the call's thread before each call is
     # assigned, so the agent must answer without waiting on a network. Its exceptions are its own and propagate.
     def experiment_running?(key, fingerprint)
       agent = resolve(Squishling.config.outer_loop_agent)

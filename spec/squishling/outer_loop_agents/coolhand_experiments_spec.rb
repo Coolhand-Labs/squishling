@@ -655,7 +655,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         expect(service_calls.count { |name, _| name == :expose }).to eq(exposed)
       end
       # Logged once per revision per process.
-      expect(log.string.scan("the outer-loop agent says the experiment was concluded or cancelled").size).to eq(1)
+      expect(log.string.scan("the outer-loop agent says the experiment is no longer running").size).to eq(1)
     end
 
     it "stops only the revision Coolhand ended" do

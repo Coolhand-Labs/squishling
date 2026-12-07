@@ -28,15 +28,15 @@ module Squishling
         squawk(definition, ending) if experiment.squawk_on_end
       end
 
-      # Logs, once per process per revision, that the outer-loop agent says the experiment no longer runs (its backend
-      # concluded or cancelled it): every call gets the champion until the window ends.
+      # Logs, once per process per revision, that the outer-loop agent says the experiment no longer runs (its
+      # experiment_running? returned false): every call gets the champion until the window ends.
       def stopped(experiment, definition)
         key = experiment.key(definition.label)
         return unless first?(:stopped, key, experiment.fingerprint)
 
         Squishling.config.logger&.warn(
-          "[Squishling] #{key}: the outer-loop agent says the experiment was concluded or cancelled, so every call " \
-          "gets the champion; make the winner the method's declaration and delete the experiment"
+          "[Squishling] #{key}: the outer-loop agent says the experiment is no longer running, so every call gets " \
+          "the champion; make the winner the method's declaration and delete the experiment"
         )
       end
 
