@@ -404,9 +404,30 @@ exactly the buckets below `traffic_percent × 100`.
 - **Once per call.** `squish!`, `squish_rescue`, `super`, and recursion are part of the call the outermost one
   started: they keep its arm, its id, and its exposure.
 - **The value isn't shared.** A `split_by` value is hashed and never added to a report, a request, or metadata.
+- **Nothing salts the hash.** The bucket is `SHA256("key\nunit") % 10000` of the experiment's key and the unit, with
+  no secret. That is what lets every process agree, and it has consequences (see [Trust](#trust)).
 - **The call has an id.** A call under an experiment always has a `call_id` (yours from `with_call_id` or a `call_id:`
   declaration, else a UUID), even when its implementation answers, so its exposure can be joined to feedback.
   `Squishling.with_call_id`'s handle also says which `experiment` and `arm` the call got.
+
+### Trust
+
+Assignment is deterministic and unsalted by design, so anyone who knows the experiment's key (`"Class#method/name"`,
+which is in every exposure and tag) can compute any unit's bucket and arm. Three things follow:
+
+- **Name a unit the caller can't choose.** If a client controls the `split_by` input (or what a Proc reads from it), it
+  can pick its arm by trying values until one hashes below `traffic_percent × 100` (the challenger) or above it (the
+  champion). Use a server-side id, such as an account or record id you looked up, not a value taken from a request.
+- **A caller-supplied call id picks the arm when there is no `split_by`.** Without `split_by`, the unit is the call's
+  id, and that is yours from `Squishling.with_call_id` or a `call_id:` declaration. Whoever chooses that id chooses the
+  arm. With a `split_by`, the call id has no part in assignment.
+- **`unit_bucket` is a pseudonym, not a hiding place.** It is one of only 10,000 values, so many units share each, but
+  where the possible units are few and guessable (sequential integer ids, emails) anyone who receives an exposure can
+  hash candidates and match them to the bucket. Treat exposures like the unit itself: keep them to the people who may
+  see that id.
+
+The model can influence none of this: assignment runs before any request and reads no output. Nothing salts the hash
+today.
 
 ## Lifecycle
 

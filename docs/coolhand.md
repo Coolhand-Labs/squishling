@@ -318,6 +318,8 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `unit_bucket` (0–9999) is the same for every call of one unit. Cluster by it, not by call, when the experiment splits
   by an input or a rule: one unit's calls are correlated. Each bucket holds whole units, so this is sound, and
   slightly conservative when units share a bucket.
+  The bucket is an unsalted hash, so for a small, guessable unit space (integer ids) anyone who can read exposures
+  can recover the id by hashing candidates: see [Trust](experiments.md#trust).
 - `traffic_percent` is the challenger's share when the call was assigned. The challenger has exactly the buckets below
   `traffic_percent × 100`, which checks the observed split against the intended one. It is on every exposure because
   a ramp doesn't change the fingerprint: analyze each share apart after one.
