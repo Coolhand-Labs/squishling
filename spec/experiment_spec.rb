@@ -441,6 +441,36 @@ RSpec.describe "Squishling experiments" do
     end
   end
 
+  describe "when the outer-loop agent says the experiment no longer runs" do
+    it "sends every call to the champion, untagged and unreported, and says so once" do
+      asked = []
+      agent.define_singleton_method(:experiment_running?) do |key, fingerprint|
+        asked << [key, fingerprint]
+        false
+      end
+      klass = triage_class(&haiku_only)
+      answer_by_model("sonnet" => { "priority" => "high" })
+
+      2.times { expect(klass.call(text: "x").priority).to eq("high") }
+
+      expect(agent.exposures).to be_empty
+      expect(agent.calls.map(&:arm)).to eq([nil, nil])
+      expect(asked.first).to eq(["Triage#call/haiku", klass.squishling_experiment(:call).fingerprint])
+      expect(log.string.scan("no longer running").size).to eq(1)
+    end
+
+    it "keeps the experiment running when the agent answers true or nil, or has no such hook" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+      [true, nil].each do |answer|
+        agent.define_singleton_method(:experiment_running?) { |*| answer }
+        klass.call(text: "x")
+      end
+
+      expect(agent.calls.map(&:arm)).to all(be_a(Symbol))
+    end
+  end
+
   describe "when the window has closed" do
     let(:ended) do
       triage_class do

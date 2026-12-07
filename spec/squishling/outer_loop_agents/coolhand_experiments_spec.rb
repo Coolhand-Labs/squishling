@@ -6,6 +6,9 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
   let(:declared) { [] }
   let(:feedback) { [] }
   let(:service_calls) { [] }
+  # experiment_status answers by key (nil: unknown), and the keys it was asked about.
+  let(:statuses) { {} }
+  let(:status_lookups) { [] }
   let(:log) { StringIO.new }
   let(:settings) { Struct.new(:api_key, :enabled).new("key", true) }
   let(:klass) do
@@ -30,13 +33,15 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
   end
   let(:fingerprint) { klass.squishling_experiment(:call).fingerprint }
 
-  # The coolhand gem as it would be with experiment support: with_context takes experiment tags, and
-  # experiment_service records what it is given.
-  def coolhand_gem(tags: true, service: true)
+  # The coolhand gem as it would be with experiment support: with_context takes experiment tags, experiment_service
+  # records what it is given, and (status: true, coolhand 0.14) answers experiment_status from statuses.
+  def coolhand_gem(tags: true, service: true, status: true)
     log_declared = declared
     sent = feedback
     calls = service_calls
     config = settings
+    answers = statuses
+    lookups = status_lookups
     feedback_service = Object.new.tap do |object|
       object.define_singleton_method(:create_feedback) do |hash|
         sent << hash
@@ -45,6 +50,13 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     experiment_service = Object.new.tap do |object|
       %i[register expose ended].each do |name|
         object.define_singleton_method(name) { |payload| calls << [name, payload] }
+      end
+      if status
+        object.define_singleton_method(:experiment_status) do |key|
+          lookups << key
+          answer = answers[key]
+          answer.is_a?(Exception) ? raise(answer) : answer
+        end
       end
     end
     Module.new do
@@ -538,6 +550,166 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(challenger { klass.call(text: "x", account_id: "a").priority }).to eq("high")
       described_class.drain(timeout: 5)
       expect(log.string).to include("ERROR -- : [Squishling] Coolhand feedback was not sent (IOError)")
+    end
+  end
+
+  describe "whether Coolhand still runs the experiment (experiment_status)" do
+    let(:key) { "Triage#call/haiku" }
+
+    before do
+      stub_const("Coolhand", coolhand_gem)
+      answer_by_model("sonnet" => { "priority" => "high" }, "haiku" => { "priority" => "low" })
+    end
+
+    # Calls the method once, then waits for the status fetch it started (the call itself never waits on it).
+    def call_and_settle
+      klass.call(text: "x", account_id: "a")
+      Squishling::OuterLoopAgents::Coolhand::ExperimentStatus.drain(timeout: 5)
+    end
+
+    def tagged? = declared.last.key?(:experiment_key)
+
+    it "keeps running while Coolhand has no answer, and asks once per refresh, never on the call's thread" do
+      threads = []
+      statuses.define_singleton_method(:[]) do |asked|
+        threads << Thread.current
+        super(asked)
+      end
+      call_and_settle
+      3.times { klass.call(text: "x", account_id: "a") }
+
+      expect(tagged?).to be(true)
+      expect(status_lookups).to eq([key])
+      expect(threads).not_to include(Thread.current)
+    end
+
+    it "asks again once its answer is older than REFRESH, and stops when Coolhand has concluded it since" do
+      now = 1_000.0
+      allow(Squishling::Apprentice).to receive(:clock) { now }
+      statuses[key] = { key:, status: "running", revisions: [] }
+      call_and_settle
+      statuses[key] = { key:, status: "concluded", revisions: [] }
+
+      klass.call(text: "x", account_id: "a")
+      expect(tagged?).to be(true) # the answer is still fresh
+
+      now += Squishling::OuterLoopAgents::Coolhand::ExperimentStatus::REFRESH + 1
+      call_and_settle
+      klass.call(text: "x", account_id: "a")
+
+      expect(status_lookups).to eq([key, key])
+      expect(tagged?).to be(false)
+    end
+
+    it "stays stopped when a later fetch fails, so an outage never brings the challenger back" do
+      now = 1_000.0
+      allow(Squishling::Apprentice).to receive(:clock) { now }
+      statuses[key] = { key:, status: "cancelled", revisions: [] }
+      call_and_settle
+      statuses[key] = IOError.new("down")
+
+      now += Squishling::OuterLoopAgents::Coolhand::ExperimentStatus::REFRESH + 1
+      call_and_settle
+      klass.call(text: "x", account_id: "a")
+
+      expect(status_lookups).to eq([key, key])
+      expect(tagged?).to be(false)
+    end
+
+    it "keeps running, and logs, when the gem's experiment_service raises on the call's thread" do
+      Coolhand.define_singleton_method(:experiment_service) { raise IOError, "down" }
+
+      klass.call(text: "x", account_id: "a")
+
+      expect(tagged?).to be(true)
+      expect(log.string).to include("Coolhand experiment status check was not sent (IOError)")
+    end
+
+    it "keeps running, and logs, when the status worker can't start a thread" do
+      Squishling::OuterLoopAgents::Coolhand::ExperimentStatus.reset_runner!
+      allow(Thread).to receive(:new).and_raise(ThreadError, "can't create Thread")
+
+      expect(klass.call(text: "x", account_id: "a").priority).to be_a(String)
+      expect(tagged?).to be(true)
+      expect(log.string).to include("Coolhand experiment status check was not sent (ThreadError)")
+    end
+
+    it "logs a fetch that raises as an error with raise_errors: true, never raising it into a call" do
+      Squishling.config.outer_loop_agent = { type: :coolhand, raise_errors: true }
+      statuses[key] = IOError.new("down")
+
+      expect { call_and_settle }.not_to raise_error
+      expect(log.string).to include("ERROR -- : [Squishling] Coolhand experiment status check was not sent (IOError)")
+    end
+
+    it "sends every call to the champion, untagged and unreported, once Coolhand concludes or cancels it" do
+      %w[concluded cancelled].each do |ended|
+        Squishling::OuterLoopAgents::Coolhand.reset_experiments!
+        statuses[key] = { key:, status: ended, revisions: [] }
+        call_and_settle
+        exposed = service_calls.count { |name, _| name == :expose }
+
+        klass.call(text: "x", account_id: "a")
+
+        expect(tagged?).to be(false)
+        expect(service_calls.count { |name, _| name == :expose }).to eq(exposed)
+      end
+      # Logged once per revision per process.
+      expect(log.string.scan("the outer-loop agent says the experiment is no longer running").size).to eq(1)
+    end
+
+    it "stops only the revision Coolhand ended" do
+      statuses[key] = { key:, status: "running",
+                        revisions: [{ fingerprint: "0ld0ld0ld0ld", status: "cancelled" }] }
+      call_and_settle
+      klass.call(text: "x", account_id: "a")
+      expect(tagged?).to be(true)
+
+      Squishling::OuterLoopAgents::Coolhand.reset_experiments!
+      statuses[key] = { "key" => key, "status" => "running",
+                        "revisions" => [{ "fingerprint" => fingerprint, "status" => "concluded" }] }
+      call_and_settle
+      klass.call(text: "x", account_id: "a")
+      expect(tagged?).to be(false)
+    end
+
+    it "keeps running when experiment_status raises, and logs it" do
+      statuses[key] = IOError.new("down")
+
+      call_and_settle
+      klass.call(text: "x", account_id: "a")
+
+      expect(tagged?).to be(true)
+      expect(log.string).to include("Coolhand experiment status check was not sent (IOError)")
+    end
+
+    it "keeps running with a gem that has no experiment_status, asking nothing" do
+      stub_const("Coolhand", coolhand_gem(status: false))
+
+      call_and_settle
+
+      expect(tagged?).to be(true)
+      expect(status_lookups).to be_empty
+    end
+
+    it "is a feature raise_errors: true requires" do
+      stub_const("Coolhand", coolhand_gem(status: false))
+
+      expect { Squishling.config.outer_loop_agent = { type: :coolhand, raise_errors: true } }
+        .to raise_error(Squishling::ConfigurationError,
+          /experiment status \(experiment_service.experiment_status/)
+    end
+
+    it "reads the verdict of an answer" do
+      verdict = Squishling::OuterLoopAgents::Coolhand::ExperimentStatus.method(:verdict)
+
+      expect(verdict.call(nil, "f")).to be(true)
+      expect(verdict.call("oops", "f")).to be(true)
+      expect(verdict.call({ status: "running", revisions: nil }, "f")).to be(true)
+      expect(verdict.call({ status: "running", revisions: [{ fingerprint: "f", status: "running" }] }, "f")).to be(true)
+      expect(verdict.call({ status: "concluded" }, "f")).to be(false)
+      expect(verdict.call({ status: "running", revisions: [{ fingerprint: "f", status: "cancelled" }] }, "f"))
+        .to be(false)
     end
   end
 end

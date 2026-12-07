@@ -106,6 +106,7 @@ module Squishling
       def self.reset_experiments!
         EXPERIMENTS_LOCK.synchronize { @registered = {} }
         WARNED_LOCK.synchronize { @warned = {} }
+        ExperimentStatus.reset!
       end
 
       # Whether Coolhand can take the experiment key (see EXPERIMENT_KEY).
@@ -159,7 +160,9 @@ module Squishling
       # it is assigned, that the gem can do everything Squishling sends it (see .check_features!).
       def initialize(raise_errors: false)
         @raise_errors = raise_errors
-        self.class.send(:load_library) unless defined?(::Coolhand)
+        # Required unless the gem is already loaded: Coolhand::VERSION alone (what a gem installed from a path or git
+        # loads through its gemspec) isn't the gem.
+        self.class.send(:load_library) unless defined?(::Coolhand) && ::Coolhand.respond_to?(:with_context)
         unless ::Coolhand.respond_to?(:with_context)
           raise ConfigurationError, "outer_loop_agent :coolhand needs a coolhand gem version with " \
                                     "Coolhand.with_context (declared workloads); upgrade the coolhand gem"
@@ -177,7 +180,8 @@ module Squishling
           "request ids on logs (Coolhand.with_context(client_unique_id:), coolhand 0.12+)" => client_ids?,
           "experiment tags on logs (Coolhand.with_context(experiment_key:, arm:, fingerprint:))" => experiment_tags?,
           "feedback (Coolhand.feedback_service)" => ::Coolhand.respond_to?(:feedback_service),
-          "experiment events (Coolhand.experiment_service)" => experiment_service?
+          "experiment events (Coolhand.experiment_service)" => experiment_service?,
+          "experiment status (experiment_service.experiment_status, coolhand 0.14+)" => ExperimentStatus.supported?
         }.reject { |_, supported| supported }.keys
       end
 

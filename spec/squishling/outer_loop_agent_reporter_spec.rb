@@ -259,7 +259,7 @@ RSpec.describe Squishling::OuterLoopAgent, ".reporter" do
 
   describe "the Coolhand agent" do
     it "defines no report, so no output reaches it" do
-      expect(Squishling::OuterLoopAgents::Coolhand.new).not_to respond_to(:report)
+      expect(Squishling::OuterLoopAgents::Coolhand.method_defined?(:report)).to be(false)
     end
   end
 

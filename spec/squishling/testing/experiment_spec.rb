@@ -90,6 +90,17 @@ RSpec.describe "Squishling::Testing with experiments" do
     expect(seen).to eq(%i[challenger haiku])
   end
 
+  it "passes the question of whether an experiment still runs on to the app's outer-loop agent" do
+    app_agent = Object.new
+    app_agent.define_singleton_method(:around) { |_call, &block| block.call }
+    app_agent.define_singleton_method(:experiment_running?) { |key, _fingerprint| key.end_with?("/live") }
+    wrapper = Squishling::Testing::OuterLoopAgent.new(app_agent)
+
+    expect(wrapper.experiment_running?("Triage#call/live", "f")).to be(true)
+    expect(wrapper.experiment_running?("Triage#call/haiku", "f")).to be(false)
+    expect(Squishling::Testing::OuterLoopAgent.new(Object.new).experiment_running?("k", "f")).to be(true)
+  end
+
   it "puts experiments back on with Testing.reset!" do
     fake_squishling
     Squishling::Testing.reset!
