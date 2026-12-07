@@ -79,8 +79,13 @@ refused.
   whose challenger names a pure LLM method as its `implementation:`, since that call would still be squished. (#192,
   thanks @yorzi)
 - A provider param key spelled in another encoding, such as UTF-16 `"response_format"`, is read as UTF-8 before it is
-  matched against the reserved names, so it can no longer slip past the check. A param key that is neither a String nor a
-  Symbol, or can't be converted to UTF-8, is a `ConfigurationError`, where an Integer key was a bare `NoMethodError`.
+  matched against the reserved names, so it can no longer slip past the check. A param key, at the top level or inside a
+  recognized container such as `generationConfig`, that is neither a String nor a Symbol, or can't be converted to
+  UTF-8, is a `ConfigurationError`, where an Integer key was a bare `NoMethodError`.
+- A Ruby return value JSON can't represent (NaN, Infinity, a cycle, a duplicate key) is reported with fixed text. The
+  JSON generator's own message can quote the whole value, which then reached the error, your error tracker and
+  Coolhand.
+- A negative token count from a provider no longer lowers an experiment exposure's `tokens`.
 - The OpenAI-compatible adapter recognizes the OpenAI PDF endpoint whatever the case of the host in `base_url`, so
   `https://API.OPENAI.COM` takes documents as `https://api.openai.com` does. (#176, thanks @yorzi)
 - The Coolhand outer-loop agent leaves a key Coolhand would reject undeclared (control or invisible characters,

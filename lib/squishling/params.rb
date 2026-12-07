@@ -89,18 +89,23 @@ module Squishling
     # A non-Hash container would replace (not merge into) the one the adapter builds, wiping the strict format.
     # Validated containers are copied and frozen so they can't be mutated after the check.
     def reject_nested_reserved!(params, label)
-      nested = params.flat_map do |container, value|
-        keys = NESTED_RESERVED_KEYS[container.downcase(:ascii)]
-        next [] unless keys && !value.nil?
-        raise ConfigurationError, "#{label}: #{container} must be a Hash, got #{value.class}" unless value.is_a?(Hash)
-
-        snapshot = params[container] = value.dup.freeze
-        reserved_keys(snapshot, keys).map { |key| "#{container}.#{key.to_s.encode(Encoding::UTF_8)}" }
-      end
+      nested = params.flat_map { |container, value| nested_reserved(params, container, value, label) }
       return if nested.empty?
 
       raise ConfigurationError, "#{label}: #{nested.join(', ')} can't be set through params " \
                                 "(controls the strict output format or tools; use output_schema)"
+    end
+
+    # The reserved keys inside one recognized container, as "container.key". Every key must be a String or Symbol that
+    # reads as UTF-8, since one that can't would reach the adapter and fail there.
+    def nested_reserved(params, container, value, label)
+      keys = NESTED_RESERVED_KEYS[container.downcase(:ascii)]
+      return [] unless keys && !value.nil?
+      raise ConfigurationError, "#{label}: #{container} must be a Hash, got #{value.class}" unless value.is_a?(Hash)
+
+      snapshot = params[container] = value.dup.freeze
+      snapshot.each_key { |key| symbolize(key, "#{label}: #{container}") }
+      reserved_keys(snapshot, keys).map { |key| "#{container}.#{key.to_s.encode(Encoding::UTF_8)}" }
     end
 
     # Later layers override earlier ones key by key; nil removes the key (back to the provider default).

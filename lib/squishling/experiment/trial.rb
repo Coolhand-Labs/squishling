@@ -125,7 +125,7 @@ module Squishling
         @lock.synchronize do
           { input: usage.input_tokens, output: usage.output_tokens, cache_read: usage.cache_read_tokens,
             cache_write: usage.cache_write_tokens }.each do |kind, count|
-            @tokens[kind] += count if count.is_a?(Integer)
+            @tokens[kind] += count if count.is_a?(Integer) && count.positive?
           end
         end
         response

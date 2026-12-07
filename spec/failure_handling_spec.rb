@@ -302,6 +302,14 @@ RSpec.describe "Squishling failure handling" do
       expect(error.error_details.map(&:source)).to eq([:parse])
     end
 
+    it "doesn't quote the caller's data when a deterministic return can't be generated as JSON" do
+      klass.squish_fallback { |_error, **| { "label" => "a", label: "customer-secret@example.com" } }
+      error = failure_from(nil, nil)
+
+      expect(error.error_details.map(&:message)).to match([a_string_matching(/something JSON cannot represent/)])
+      expect(error.message).not_to include("customer-secret")
+    end
+
     it "keeps errors and error_details stable and frozen" do
       error = failure_from(nil, nil)
 

@@ -809,6 +809,16 @@ RSpec.describe "Squishling experiments" do
       expect(exposure.occurred_at).to be_utc
     end
 
+    it "counts only positive token counts, so a provider's negative one can't skew the exposure" do
+      klass = triage_class(&haiku_only)
+      answer_by_model("haiku" => FakeChat::Response.new({ "priority" => "low" }, "haiku",
+        { input_tokens: -50, output_tokens: 3, cache_read_tokens: 2 }))
+
+      forced(klass) { klass.call(text: "x") }
+
+      expect(sole(agent.exposures).facts.tokens).to eq(input: 0, output: 3, cache_read: 2, cache_write: 0)
+    end
+
     it "sends the challenger's field descriptions, and returns a result of the method's own type" do
       klass = triage_class do
         hypothesis "x", lowers: :corrections
