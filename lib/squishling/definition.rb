@@ -252,27 +252,24 @@ module Squishling
       schema.build(data, squished:)
     end
 
-    # Map positional and keyword arguments onto the original method's parameter names. A positional with no
-    # name (a destructuring parameter, or one beyond the declared parameters) is sent as arg0, arg1, ...
+    # Map positional and keyword arguments onto the original method's parameter names, as Ruby binds them: required
+    # positionals (a trailing one after an optional or a splat included) are reserved first, optionals take the
+    # surplus in order, and a splat gets what remains. A positional with no name (a destructuring parameter, or one
+    # beyond the declared parameters) is sent as arg0, arg1, ...
     def bind_arguments(args, kwargs)
       positional = args.dup
       bound = {}
       unnamed = 0
 
-      parameters.each do |type, param|
+      each_bindable_parameter(args.size) do |type, param, surplus|
         case type
         when :req, :opt
           next if positional.empty?
 
-          value = positional.shift
-          if param
-            bound[param] = value
-          else
-            bound[:"arg#{unnamed}"] = value
-            unnamed += 1
-          end
+          bound[param || :"arg#{unnamed}"] = positional.shift
+          unnamed += 1 unless param
         when :rest
-          bound[input_name(type, param)] = positional.shift(positional.size)
+          bound[input_name(type, param)] = positional.shift(surplus)
         end
       end
       positional.each_with_index { |value, index| bound[:"arg#{unnamed + index}"] = value }
@@ -281,6 +278,20 @@ module Squishling
     end
 
     private
+
+    # Reserve required positionals first. Optionals take the surplus in order, and a rest parameter gets what remains.
+    # Required parameters are always yielded, so too few arguments fill the leading ones; an optional not given is not.
+    # A rest parameter follows every optional (Ruby allows no optional after it), so by then surplus is what remains.
+    def each_bindable_parameter(given)
+      params = parameters
+      surplus = [given - params.count { |type, _| type == :req }, 0].max
+      params.each do |type, param|
+        next if type == :opt && surplus.zero?
+
+        surplus -= 1 if type == :opt
+        yield type, param, surplus
+      end
+    end
 
     # The first level that sets squawk (a hook, or false to silence), nil when none does.
     def squawk_setting = [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? }
