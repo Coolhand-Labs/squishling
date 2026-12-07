@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "squishling/testing"
+
 RSpec.describe Squishling::Definition, "#bind_arguments" do
   def klass_with(&body)
     Class.new do
@@ -85,6 +87,45 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     klass = klass_with { def call((a, b), *rest, (c, d)) = [a, b, rest, c, d] }
 
     expect(sent_arguments(klass, 1, 2, 3, 4)).to eq("arg0" => 1, "rest" => [2, 3], "arg1" => 4)
+  end
+
+  it "decrements the surplus once per supplied optional" do
+    klass = klass_with do
+      def call(first = nil, second = nil, tail) = [first, second, tail] # rubocop:disable Style/OptionalArguments
+    end
+
+    expect(sent_arguments(klass, 1)).to eq("tail" => 1)
+    expect(sent_arguments(klass, 1, 2)).to eq("first" => 1, "tail" => 2)
+    expect(sent_arguments(klass, 1, 2, 3)).to eq("first" => 1, "second" => 2, "tail" => 3)
+  end
+
+  it "keeps the tail a positional when keywords are declared and given" do
+    klass = klass_with { def call(*items, tail, flag: false) = [items, tail, flag] }
+
+    expect(sent_arguments(klass, 1, { a: 2 }, flag: true))
+      .to eq("items" => [1], "tail" => { "a" => 2 }, "flag" => true)
+  end
+
+  it "binds the leading required parameters when given too few arguments" do
+    klass = klass_with { def call(head, *items, tail) = [head, items, tail] }
+    inputs = klass.squishling_definition(:call).bind_arguments([1], {})
+
+    expect(inputs).to eq(head: 1, items: [])
+  end
+
+  it "binds a trailing required positional in the preview, validation and fallback helpers" do
+    klass = klass_with do
+      squish_validate { |result, tail:, **| result.value == tail.to_s ? nil : "bad" }
+      squish_fallback { |_error, tail:, **| { value: tail.to_s } }
+      def call(*items, tail) = [items, tail]
+    end
+
+    preview = Squishling::Testing.preview(klass, args: [1, 2])
+
+    expect(JSON.parse(preview[:user_message]).fetch("arguments")).to eq("items" => [1], "tail" => 2)
+    expect(Squishling::Testing.fallback_for(klass, Squishling::LLMError.new("x"), args: [1, 2]).value).to eq("2")
+    expect(Squishling::Testing.validate(klass, { "value" => "2" }, args: [1, 2])).to eq([])
+    expect(Squishling::Testing.validate(klass, { "value" => "9" }, args: [1, 2])).not_to eq([])
   end
 
   it "sends an empty list for an anonymous splat given no arguments" do

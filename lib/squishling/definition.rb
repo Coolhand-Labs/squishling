@@ -252,8 +252,10 @@ module Squishling
       schema.build(data, squished:)
     end
 
-    # Map positional and keyword arguments onto the original method's parameter names. A positional with no
-    # name (a destructuring parameter, or one beyond the declared parameters) is sent as arg0, arg1, ...
+    # Map positional and keyword arguments onto the original method's parameter names, as Ruby binds them: required
+    # positionals (a trailing one after an optional or a splat included) are reserved first, optionals take the
+    # surplus in order, and a splat gets what remains. A positional with no name (a destructuring parameter, or one
+    # beyond the declared parameters) is sent as arg0, arg1, ...
     def bind_arguments(args, kwargs)
       positional = args.dup
       bound = {}
@@ -279,6 +281,7 @@ module Squishling
 
     # Reserve required positionals first. Optionals take the surplus in order, and a rest parameter gets what remains.
     # Required parameters are always yielded, so too few arguments fill the leading ones; an optional not given is not.
+    # A rest parameter follows every optional (Ruby allows no optional after it), so by then surplus is what remains.
     def each_bindable_parameter(given)
       params = parameters
       surplus = [given - params.count { |type, _| type == :req }, 0].max
