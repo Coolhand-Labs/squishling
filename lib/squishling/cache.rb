@@ -10,6 +10,7 @@ module Squishling
   # docs/configuration.md.
   module Cache
     SCOPES = %i[request system].freeze
+    CACHE_CONTROL_KEYS = %i[cache_control].freeze
 
     module_function
 
@@ -49,10 +50,11 @@ module Squishling
       cache.except(:scope)
     end
 
-    # Raises when a params Hash sets cache_control, a request-wide cache point that would undo `cache:`'s (the system
-    # prompt by default). For an adapter that acts on `cache:`; one that doesn't is free to pass the param on.
+    # Raises when a params Hash sets cache_control (in any ASCII letter case, like Params' reserved keys), a
+    # request-wide cache point that would undo `cache:`'s (the system prompt by default). For an adapter that acts on
+    # `cache:`; one that doesn't is free to pass the param on.
     def check_params!(params, label)
-      return unless params.key?(:cache_control)
+      return if Params.reserved_keys(params, CACHE_CONTROL_KEYS).empty?
 
       raise ConfigurationError, "#{label}: cache_control can't be set through params (it puts a cache point on the " \
                                 "whole request); use cache: true, or cache: { scope: :request } with its options"

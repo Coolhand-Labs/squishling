@@ -138,6 +138,30 @@ RSpec.describe Squishling::Params do
       end
     end
 
+    it "checks string keys, including nested ones, without regard to letter case" do
+      expect { base.squishling(params: { "Tools" => nil }) }
+        .to raise_error(Squishling::ConfigurationError, /Tools can't be set through params/)
+      expect { base.squishling(params: { "GenerationConfig" => { "ResponseMimeType" => "application/json" } }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig\.ResponseMimeType can't be set/)
+    end
+
+    it "requires a differently spelled container to be a Hash" do
+      expect { base.squishling(params: { GenerationConfig: "x" }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig must be a Hash, got String/)
+    end
+
+    it "checks and snapshots each spelling of a container separately" do
+      first = { topK: 5 }
+      second = { "topP" => 0.5 }
+      base.squishling(params: { generationConfig: first, GenerationConfig: second })
+      first.clear
+      second.clear
+
+      expect(generation_for(base)).to eq(generationConfig: { topK: 5 }, GenerationConfig: { "topP" => 0.5 })
+      expect { base.squishling(params: { generationConfig: { topK: 5 }, GenerationConfig: { Tools: [] } }) }
+        .to raise_error(Squishling::ConfigurationError, /GenerationConfig\.Tools can't be set/)
+    end
+
     it "preserves the spelling of allowed provider options and snapshots recognized containers" do
       options = { "topK" => 5 }
       base.squishling(params: { GenerationConfig: options, prompt_cache_key: "triage" })
