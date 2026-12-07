@@ -243,19 +243,19 @@
 </header>
 
 <aside class="release" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.8.1 · <time datetime="2026-11-30">November 30, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.8.1 makes a rate-limited
-  model move on instead of being retried, lets one app pick its adapter from a list or the environment, and tightens
-  what a call can send and what it reports.</p>
+  <p class="kicker">Latest release · v0.9.0 · <time datetime="2026-12-07">December 7, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.9.0 lets you test a
+  change to a squished method on a slice of live traffic, and closes a few gaps in what provider params and arguments
+  can do.</p>
   <ul>
-    <li>🚦 <strong>Rate limits are their own error:</strong> a 429 raises <code>RateLimitError</code> with <code>retry_after</code>, and the escalation moves to the next model instead of retrying the one that is throttled</li>
-    <li>🔌 <strong>Pick the adapter once:</strong> give <code>config.adapter</code> a list of candidates, or set <code>SQUISHLING_ADAPTER</code>, and the first usable one wins</li>
-    <li>📡 <strong>Outer-loop agents can take reports:</strong> define <code>report</code> and get the same reports <code>squawk</code> does, and every sample of a round now reaches <code>squawk</code> (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🧩 <strong>Schemas that reference themselves:</strong> results are typed through chained and recursive <code>$ref</code>s, and a schema that loops back on itself is refused up front (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🛡️ <strong>Tighter inputs:</strong> a new 100 MB cap on the files of one call, and String Hash keys no longer show up in input errors</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> a 429 no longer spends a step's remaining attempts, a call sending over 100 MB of files is refused (<code>config.max_total_file_bytes = nil</code> lifts it), and a self-referencing schema is now a <code>ConfigurationError</code></li>
+    <li>🧪 <strong>Test a change on live traffic:</strong> <code>squish_experiment</code> runs a challenger (another model, prompt, harness, or Ruby code) against your method for a set window, tags every request with its arm, and reverts to the champion if the challenger fails</li>
+    <li>🛑 <strong>Stop an experiment early:</strong> an outer-loop agent can end one before its window closes, and the Coolhand agent does so when Coolhand concludes or cancels it</li>
+    <li>🔒 <strong>Reserved params, any letter case:</strong> <code>Tools</code> or <code>Response_Format</code> can no longer sneak past the check, and more request-owning keys are reserved (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>🎯 <strong>Arguments bound as Ruby binds them:</strong> a required parameter after an optional or a splat now gets its own value in the provider input and hooks (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>✅ <strong>Smarter verification:</strong> <code>Squishling.verify</code> accepts a Ruby challenger for a pure LLM method (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> a param that used a reserved name in another letter case, or <code>conversation</code>, <code>previous_response_id</code>, <code>prompt</code> or <code>output_format</code>, now raises, and an OpenAI-compatible timeout over 24 hours is refused</li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.8.1">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.9.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 

@@ -201,7 +201,9 @@ ExperimentsExample::SCENARIOS = [
       LiveHarness.check(exposure.arm == :challenger && facts.reverted,
         "the exposure was #{exposure.arm} #{facts.to_h}")
       LiveHarness.check(facts.error == ExperimentsExample::LocalParseError.name, "error was #{facts.error}")
-      LiveHarness.check(facts.error_message.start_with?("can't read"), "error_message was #{facts.error_message}")
+      # A developer's own error leaves the process as its class alone, never the message.
+      LiveHarness.check(facts.error_message == ExperimentsExample::LocalParseError.name,
+        "error_message was #{facts.error_message}")
       ExperimentsExample.check_answered(exposure)
       rescued = LiveHarness.sole(ExperimentsExample.squawked, "squawk report")[:metadata]
       LiveHarness.check(rescued[:arm] == :champion && rescued[:rescued],

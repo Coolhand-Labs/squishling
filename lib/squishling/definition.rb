@@ -302,11 +302,13 @@ module Squishling
       raise ConfigurationError, "#{label}: squish! context: must be a Hash with String or Symbol keys"
     end
 
-    # Values JSON can't represent (NaN, Infinity, cycles) are invalid output, not a raw JSON error.
+    # Values JSON can't represent (NaN, Infinity, cycles, duplicate keys) are invalid output, not a raw JSON error. The
+    # message is fixed text: the generator's own can quote the whole value, which is the caller's data.
     def jsonify_return(attrs)
       [Schema.jsonify(attrs), []]
-    rescue JSON::GeneratorError, JSON::NestingError => e
-      [nil, [InvalidOutputError::Detail.new(e.message, :parse)]]
+    rescue JSON::GeneratorError, JSON::NestingError
+      [nil, [InvalidOutputError::Detail.new("the return value has something JSON cannot represent (NaN, Infinity, " \
+                                            "a cycle, a duplicate key, or nesting past the limit)", :parse)]]
     end
 
     def declared_purpose
