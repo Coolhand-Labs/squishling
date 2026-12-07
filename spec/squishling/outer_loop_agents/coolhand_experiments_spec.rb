@@ -206,6 +206,46 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     expect(service_calls.last.last[:facts]).to include(reverted: true, error: "Squishling::InvalidOutputError")
   end
 
+  it "sends only the class of a revert_on: error to Coolhand, in the exposure and the loss feedback" do
+    stub_const("Coolhand", coolhand_gem)
+    stub_const("ReadTimeout", Class.new(StandardError))
+    reverting = Class.new do
+      include Squishling
+
+      squishling model: "sonnet"
+      purpose "Triage the ticket."
+      output_schema do
+        string :priority
+      end
+
+      def self.to_s = "Triage"
+
+      squish_experiment :streaming do
+        hypothesis "Streaming is faster", lowers: :latency
+        window starts_at: "2000-01-01", ends_at: "2999-01-01"
+        challenger traffic_percent: 20, implementation: :slow, revert_on: [ReadTimeout]
+      end
+
+      def call(text:) = { priority: text }
+
+      def slow(**)
+        squish!
+        raise ReadTimeout, "GET /a/1?token=sk-secret-123"
+      end
+    end
+    answer_by_model("sonnet" => { "priority" => "high" })
+    Squishling::Experiment.forcing(reverting, :streaming, :challenger) do
+      Squishling.with_call_id("c7") { reverting.call(text: "x") }
+    end
+    described_class.drain(timeout: 5)
+
+    facts = service_calls.last.last[:facts]
+    expect(facts).to include(reverted: true, error: "ReadTimeout", error_message: "ReadTimeout")
+    loss = feedback.find { |hash| hash[:explanation].include?("the challenger failed") }
+    expect(loss[:explanation]).to end_with("(ReadTimeout), so the champion answered: ReadTimeout")
+    expect(service_calls.to_s + feedback.to_s).not_to include("sk-secret")
+  end
+
   it "sends no loss feedback with coolhand_rejection_feedback off" do
     stub_const("Coolhand", coolhand_gem)
     Squishling.config.coolhand_rejection_feedback = false

@@ -272,18 +272,18 @@ call's `call_id` and its request numbering.
 
 ### A revert is a loss for the challenger
 
-The exposure stays the challenger's, reported with `reverted: true` and the error that caused it (its class and its
-message). The outer-loop agent counts it as a loss for the challenger. The [Coolhand outer-loop agent](coolhand.md)
-also sends it as `dislike` feedback on the challenger's last request, the way it sends rejected output. A challenger
-that keeps reverting shows up as the failure it is. The caller saw the champion's answer, so the call says nothing
+The exposure stays the challenger's, reported with `reverted: true` and the error that caused it (its class, and its
+message when it is a Squishling error). The outer-loop agent counts it as a loss for the challenger. The
+[Coolhand outer-loop agent](coolhand.md) also sends it as `dislike` feedback on the challenger's last request, the
+way it sends rejected output. A challenger that keeps reverting shows up as the failure it is. The caller saw the champion's answer, so the call says nothing
 good or bad about the champion.
 
 The message is sent under the same rules as rejection feedback:
 
 - A Squishling error's message never carries the model's output. The one documented exception is a model-chosen key
   name.
-- One of your own exceptions reaches the agent only when `revert_on:` names it. Its message is whatever your code
-  put in it, so keep inputs out of the messages of the errors you name.
+- One of your own exceptions reaches the agent only when `revert_on:` names it, and only as its class name (for
+  example `Net::ReadTimeout`): its message can carry anything your code or a library put in it, so it never leaves.
 - `config.coolhand_rejection_feedback = false` stops the Coolhand agent sending these messages, both as feedback and
   in the exposure it sends Coolhand. Other outer-loop agents get the message whatever it says.
 
@@ -373,7 +373,8 @@ end
 - `fallback`: whether `squish_fallback` answered
 - `reverted`: whether the champion answered because the challenger failed
 - `error` and `error_message`: the class of the error that made the challenger revert (else of the error the call
-  raised), and that error's message only when `reverted` is true
+  raised), and, only when `reverted` is true, `error_message`: a Squishling error's message, or just the class name for
+  an error of your own that `revert_on:` named
 
 Squishling reports every exposure, including the ones where nothing went wrong, so the agent always has the total to
 divide by. Feedback (a user's correction, a reassigned ticket) reaches the agent through its own channels, joined by
