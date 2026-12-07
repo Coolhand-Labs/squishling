@@ -278,6 +278,24 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     end
   end
 
+  describe "what the installed gem can tag" do
+    it "reports no client ids and no experiment tags for a gem whose with_context can't be inspected" do
+      stub_const("Coolhand", Module.new)
+
+      expect(described_class.client_ids?).to be(false)
+      expect(described_class.experiment_tags?).to be(false)
+    end
+
+    it "reports the keywords its with_context takes" do
+      stub_const("Coolhand", Module.new do
+        def self.with_context(client_unique_id: nil, experiment_key: nil, **, &) = [client_unique_id, experiment_key]
+      end)
+
+      expect(described_class.client_ids?).to be(true)
+      expect(described_class.experiment_tags?).to be(false) # no arm: or fingerprint: of its own, only **
+    end
+  end
+
   describe "apprentice mode" do
     before do
       klass.class_eval { def call(text:) = { priority: text.include?("down") ? "high" : "low", team: "api" } }
@@ -492,6 +510,24 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         gate << :go # whatever failed above, the worker must not stay blocked on it
       end
       expect(described_class.drain(timeout: 5)).to be(true)
+    end
+
+    it "starts a fresh feedback worker after a reset, leaving the stuck one's jobs behind" do
+      stuck = described_class.feedback_runner
+      gate = Queue.new
+      stuck.call(-> { gate.pop })
+
+      begin
+        described_class.reset_feedback_runner!
+
+        fresh = described_class.feedback_runner
+        expect(fresh).not_to equal(stuck)
+        expect(fresh.drain(timeout: 5)).to be(true)
+        expect(described_class.feedback_runner).to equal(fresh)
+      ensure
+        gate << :go # the stuck worker must not stay blocked on it
+      end
+      expect(stuck.drain(timeout: 5)).to be(true)
     end
 
     it "queues a bounded number of rejections and drops the rest, logged, instead of starting a thread for each" do
