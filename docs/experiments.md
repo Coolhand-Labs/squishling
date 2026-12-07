@@ -392,8 +392,9 @@ exactly the buckets below `traffic_percent × 100`.
   same arm. A `split_by` value must be a String, Symbol, or Integer, so it reads the same in every process (a String of
   another encoding, such as UTF-16, is converted to UTF-8 first, so it hashes as the same text). A value that is nil,
   of another type (a Float, an Array, an object), or a String that isn't valid text sends the call to the champion,
-  untagged and unreported, with a warning logged once per experiment that names the value's class, never the value.
-  The value comes from your caller's input, so a bad one never fails the call. A mistake in the declaration itself
+  untagged and unreported, with a warning logged once per experiment (once for nil, once for a value that can't be
+  used) that names the value's class, never the value. The value comes from your caller's input, so a bad one never
+  fails the call. A mistake in the declaration itself
   (`split_by 3`) still raises when the class loads, `Squishling.verify` still reports a name or Proc that doesn't fit
   the method's inputs, and an error your own `split_by` Proc raises propagates, like any of your code.
 - **Stable under ramping.** Raising `traffic_percent:` from 10 to 20 only moves units from the champion to the

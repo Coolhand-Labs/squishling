@@ -446,6 +446,14 @@ RSpec.describe "Squishling experiments" do
         expect(log.string).not_to include("hunter2")
       end
 
+      it "says a String that isn't valid text is that, without its bytes" do
+        answer_by_model("sonnet" => { "priority" => "high" })
+
+        call_with(:by_rule, bad_strings.first)
+
+        expect(log.string).to include("split_by gave a String that isn't valid text, so those calls get the champion")
+      end
+
       it "warns about each kind of bad unit separately, each once" do
         answer_by_model("sonnet" => { "priority" => "high" })
 

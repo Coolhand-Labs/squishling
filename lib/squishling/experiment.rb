@@ -198,17 +198,17 @@ module Squishling
 
     # The value a call is assigned by under split_by, as a UTF-8 String, or nil when the input or rule gives nil or a
     # value that can't be read the same way in every process (anything but a String, Symbol, or Integer, or a String
-    # that isn't valid text): the call goes to the champion, and one warning per experiment names the value's class,
-    # never the value. The unit comes from the caller's input, so a bad one never fails the call. Without split_by,
-    # each call is its own unit (see Trial). An error the split_by Proc raises is your own code's and propagates.
+    # that isn't valid text): the call goes to the champion, and one warning per experiment and kind (nil, or not
+    # usable) names the value's class, never the value. The unit comes from the caller's input, so a bad one never fails
+    # the call. Without split_by, each call is its own unit (see Trial). An error the split_by Proc raises is your own
+    # code's and propagates. warn: false (a forced arm, which needs no unit) skips the warning.
     def unit_for(receiver, inputs, label, warn: true)
       value = split.is_a?(Symbol) ? inputs[split] : receiver.instance_exec(**inputs, &split)
       unit = unit_string(value)
       return unit if unit || !warn
 
-      what = value.nil? ? "nil" : "a #{value.class}, which can't be a unit (it must be a String, Symbol, or Integer)"
       Notices.warn_once(value.nil? ? :unit : :unit_type, key(label),
-        "split_by gave #{what}, so those calls get the champion and aren't reported")
+        "split_by gave #{unit_problem(value)}, so those calls get the champion and aren't reported")
     end
 
     # How calls are grouped (never a unit's value): each call, an input, or a rule.
@@ -236,6 +236,14 @@ module Squishling
     alias_method :to_s, :inspect
 
     private
+
+    # What is wrong with a unit, by its class only (never its value).
+    def unit_problem(value)
+      return "nil" if value.nil?
+      return "a #{value.class} that isn't valid text" if value.is_a?(String) || value.is_a?(Symbol)
+
+      "a #{value.class}, which can't be a unit (it must be a String, Symbol, or Integer)"
+    end
 
     # A unit's text as UTF-8 (a String of another encoding is converted, so it hashes as the same text), or nil when it
     # isn't a String, Symbol, or Integer, or is text that doesn't convert.
