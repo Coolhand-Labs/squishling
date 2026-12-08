@@ -33,6 +33,52 @@ module Squishling
         }
       end
 
+      # The most of an apprentice's Ruby result an exposure carries, serialized; a larger one is left out (and the
+      # exposure says so with baseline_output_truncated: true), since a partial result would mislead.
+      MAX_BASELINE_OUTPUT_BYTES = 64 * 1024
+
+      # A shadow test's registration (see Apprentice::Review): the apprentice on its own key, beside a code baseline
+      # (the method's Ruby implementation, which serves every call). It has no hypothesis, window end, or traffic share.
+      def shadow_registration(review)
+        {
+          type: "experiment.registered", traffic_mode: "shadow", experiment_key: review.experiment,
+          name: Apprentice::ARM.to_s, workload: review.label, fingerprint: review.fingerprint,
+          baseline: { type: "code", label: review.label },
+          challenger: { changed: review.settings.keys, settings: review.settings },
+          window: { starts_at: iso(review.occurred_at) }, squishling_version: VERSION, sent_at: iso(Time.now)
+        }
+      end
+
+      # One shadow run as a paired exposure: both arms ran, the baseline served. outcome is left out without a key:,
+      # and tokens when the run made no request. A run that ended before it had a call id (when: or building the
+      # request raised) gets a fresh one, since Coolhand dedupes on it. baseline_output is the Ruby result (unless
+      # report_baseline_output: false withheld it), top-level, as Coolhand caps facts.
+      def shadow_exposure(review)
+        {
+          type: "experiment.exposure", experiment_key: review.experiment, fingerprint: review.fingerprint,
+          arm: Apprentice::ARM.to_s, unit_bucket: nil, traffic_percent: nil,
+          call_id: review.call_id || SecureRandom.uuid, request_ids: review.request_ids,
+          accepted_request_id: review.request_id,
+          occurred_at: iso(review.occurred_at), facts: shadow_facts(review), **baseline_output(review)
+        }
+      end
+
+      def shadow_facts(review)
+        facts = { match: review.match, outcome: review.outcome&.to_s, latency_ms: review.latency_ms,
+                  baseline_latency_ms: review.baseline_latency_ms, error: review.error&.name, tokens: review.tokens,
+                  attempts: review.request_ids.size }
+        facts.delete(:outcome) unless review.outcome
+        facts.delete(:tokens) unless review.tokens
+        facts
+      end
+
+      def baseline_output(review)
+        return {} unless review.report_baseline_output
+        return { baseline_output_truncated: true } if JSON.generate(review.ruby).bytesize > MAX_BASELINE_OUTPUT_BYTES
+
+        { baseline_output: review.ruby }
+      end
+
       def ending(ending)
         { type: "experiment.ended", experiment_key: ending.experiment, fingerprint: ending.fingerprint,
           ended_at: iso(ending.ends_at), noticed_at: iso(ending.noticed_at) }

@@ -174,6 +174,94 @@ A served request of the same method carries no tag. A key Coolhand can't take (a
 left untagged, with a warning logged once, as an experiment's is; under [`raise_errors: true`](#raise_errors-for-development)
 it raises instead, which ends that shadow run (reported to the hook's `error:`, never to the caller).
 
+### Shadow tests: paired exposures
+
+Feedback gives an agreement rate, but not a comparison: it says nothing on a match about what both paths returned,
+nothing about latency, and nothing at all for a failed shadow run. With a coolhand gem that has
+`Coolhand.experiment_service`, the agent also reports each shadow run as a **paired exposure** of a shadow test: one
+call, both arms ran, the Ruby baseline served. It uses the same `register` and `expose` as an
+[experiment](#registration-exposures-and-endings), from the shadow run's job, and the feedback above is still sent, so
+an older server keeps working.
+
+**`experiment.registered`** is sent by each process the first time it reports a shadow run of an apprentice at a
+fingerprint; a new [fingerprint](apprentice.md#tags) (you changed the model or the prompt) registers again. There is
+no hypothesis, window end, unit, or `traffic_percent`: `when:` is a predicate, not a share, and an apprentice has no
+end date.
+
+```json
+{
+  "type": "experiment.registered",
+  "traffic_mode": "shadow",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "name": "apprentice",
+  "workload": "TicketTriage#call",
+  "fingerprint": "8c41d07a9e2b",
+  "baseline": { "type": "code", "label": "TicketTriage#call" },
+  "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
+  "window": { "starts_at": "2026-12-08T09:14:02.000Z" },
+  "squishling_version": "0.9.0",
+  "sent_at": "2026-12-08T09:14:02.000Z"
+}
+```
+
+- `challenger.settings` is what the apprentice sends its requests with: `model` (or `escalation`, when there is more
+  to it than one attempt on one model), and `provider`, `harness` (unless it is the default) and `params` when set.
+  `changed` lists its keys.
+- `window.starts_at` is when this process first reported a shadow run at the fingerprint.
+
+**`experiment.exposure`** is sent once per shadow run, after the report hook, whether the run matched, differed, or
+failed. A call `when:` skips sends nothing.
+
+```json
+{
+  "type": "experiment.exposure",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "fingerprint": "8c41d07a9e2b",
+  "arm": "apprentice",
+  "unit_bucket": null,
+  "traffic_percent": null,
+  "call_id": "0b6f…",
+  "request_ids": ["0b6f….1"],
+  "accepted_request_id": "0b6f….1",
+  "occurred_at": "2026-12-08T09:14:04.000Z",
+  "facts": {
+    "match": false,
+    "outcome": "different",
+    "latency_ms": 2810,
+    "baseline_latency_ms": 4,
+    "error": null,
+    "tokens": { "input": 812, "output": 64, "cache_read": 0, "cache_write": 0 },
+    "attempts": 1
+  },
+  "baseline_output": { "priority": "high", "team": "api" }
+}
+```
+
+- `match` is the report's `match:`: `true`, `false`, or `null` when the shadow run failed (or `compare:` or `key:`
+  raised).
+- `outcome` is the [classification](apprentice.md#classifying-disagreements) by `key:`, as a String, and is left out
+  when the class declares no `key:`.
+- `latency_ms` is the shadow run (`null` when it ended before it started) and `baseline_latency_ms` the Ruby
+  implementation, in whole milliseconds.
+- `error` is the class of the error that ended the shadow run, or `null`; never its message.
+- `tokens` (by kind, as an experiment's exposure has them) and `attempts` (one per request) count the shadow run's
+  requests; `tokens` is left out when it made none. `request_ids` are their logs' `client_unique_id`s, and
+  `accepted_request_id` the one whose output was accepted (`null` when none was).
+- A shadow run that ended before it had a call id (`when:` or building the request raised) gets a fresh UUID as its
+  `call_id`, since Coolhand dedupes on it.
+- **`baseline_output` is the Ruby result**, as plain JSON data, on a match too, so Coolhand can show what both paths
+  returned. It is top-level, not in `facts`, which Coolhand caps at 8KB. A result over 64KB serialized is left out,
+  and the exposure has `"baseline_output_truncated": true` instead.
+
+The Ruby result is your method's output, which can be your users' data. To keep it in the process, declare
+`apprentice_mode: { report_baseline_output: false }`: the exposure then has no `baseline_output`, a mismatch's
+feedback has no `revised_output`, and no outer-loop agent's [review](outer-loop-agents.md#apprentice-reviews) carries
+it. Everything else is still sent.
+
+A key Coolhand can't take, or a fingerprint that couldn't be built (the error that stopped it is the shadow run's
+own), sends no registration or exposure. A service that raises is logged, never raised into the call (unless
+[`raise_errors: true`](#raise_errors-for-development)).
+
 ## Never breaking a call
 
 Coolhand is telemetry, so the Coolhand outer-loop agent never breaks a call or changes its result. Each coolhand gem
@@ -186,7 +274,7 @@ never raised:
 | A gem without `Coolhand.with_context` | No outer-loop agent runs. With `outer_loop_agent = :coolhand`, assigning it raises `ConfigurationError` at boot, since the app asked for Coolhand by name |
 | A gem whose `with_context` lacks `client_unique_id:` (before 0.12) | Logs carry no request id, and no feedback is sent |
 | A gem whose `with_context` lacks `experiment_key:`, `arm:`, `fingerprint:` | Logs aren't tagged with the experiment |
-| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent |
+| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent, an apprentice's [shadow test](#shadow-tests-paired-exposures) included |
 | A gem without `feedback_service` | No feedback is sent |
 | `Coolhand.with_context` raises before the request | The request is made without the declaration, and a warning is logged once |
 | `Coolhand.with_context` raises after the request | The response is kept, and a warning is logged once |

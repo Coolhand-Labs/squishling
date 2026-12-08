@@ -59,6 +59,11 @@ module Squishling
     # The LLMClient::Origin of a result this run produced, or nil. Internal (an apprentice's review names the request).
     def origin(value) = @produced[value]
 
+    # The ids of the requests this run made, and the tokens of their responses by kind (see TokenCount). Internal (an
+    # apprentice's review reports them).
+    def request_ids = @client.request_ids
+    def tokens = @client.tokens
+
     # The squished method, as "Class#method".
     def label = @definition.label
 

@@ -209,16 +209,18 @@ module Squishling
         with_declaration(declared, &)
       end
 
-      # Sends an apprentice's review (see Apprentice::Review) as feedback on the request that produced the LLM's
-      # result, found by its client id: liked when it matched the Ruby result, otherwise disliked with the Ruby result
-      # as the revised output. Nothing is sent without such a request (the LLM failed), without a verdict (compare:
-      # raised), or with a coolhand gem that can't tag logs with client ids. It is sent right away, from the shadow
-      # run's job, with no Coolhand.flush (which waits on every queued log and can't confirm delivery). Coolhand 0.13+
-      # makes feedback that names a client_unique_id wait for that request's own log when it was queued in this
-      # process, and skips it if that log failed; on 0.12 the feedback can arrive before its log, and attaching it then
-      # is up to the Coolhand server, which matches the two by client_unique_id. Coolhand's feedback call returns nil
-      # on a failure instead of raising, and nothing here retries it.
+      # Sends an apprentice's review (see Apprentice::Review) as a shadow test's paired exposure (see
+      # CoolhandExperiments#shadow_exposure), and as feedback on the request that produced the LLM's result, found by
+      # its client id: liked when it matched the Ruby result, otherwise disliked with the Ruby result as the revised
+      # output (unless report_baseline_output: false withheld it). No feedback is sent without such a request (the LLM
+      # failed), without a verdict (compare: raised), or with a coolhand gem that can't tag logs with client ids. It is
+      # sent right away, from the shadow run's job, with no Coolhand.flush (which waits on every queued log and can't
+      # confirm delivery). Coolhand 0.13+ makes feedback that names a client_unique_id wait for that request's own log
+      # when it was queued in this process, and skips it if that log failed; on 0.12 the feedback can arrive before its
+      # log, and attaching it then is up to the Coolhand server, which matches the two by client_unique_id. Coolhand's
+      # feedback call returns nil on a failure instead of raising, and nothing here retries it.
       def apprentice(review)
+        shadow_exposure(review)
         failsafe("feedback") { send_review(review) }
       end
 
@@ -226,17 +228,17 @@ module Squishling
         return if review.request_id.nil? || review.match.nil?
         return unless self.class.client_ids? && ::Coolhand.respond_to?(:feedback_service)
 
-        feedback = {
+        revised = !review.match && review.report_baseline_output
+        ::Coolhand.feedback_service.create_feedback({
           client_unique_id: review.request_id,
           sentiment: review.match ? "like" : "dislike",
           explanation: "#{review.label}'s Ruby implementation " \
                        "#{review.match ? 'returned the same result' : 'returned the revised output'} " \
                        "(Squishling apprentice)",
           creator_unique_id: REPORTER,
-          creator_type: CREATOR_TYPE
-        }
-        feedback[:revised_output] = JSON.generate(review.ruby) unless review.match
-        ::Coolhand.feedback_service.create_feedback(feedback)
+          creator_type: CREATOR_TYPE,
+          revised_output: (JSON.generate(review.ruby) if revised)
+        }.compact)
       end
       private :send_review
 

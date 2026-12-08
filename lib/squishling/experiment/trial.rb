@@ -63,7 +63,7 @@ module Squishling
         @challenger = frame.definition.for_challenger(self, experiment)
         @lock = Mutex.new
         @request_ids = []
-        @tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+        @tokens = TokenCount.new
       end
 
       def fingerprint = experiment.fingerprint
@@ -121,14 +121,7 @@ module Squishling
       def add_usage(response)
         return @outer.add_usage(response) if @outer
 
-        usage = OuterLoopAgent.usage(response)
-        @lock.synchronize do
-          { input: usage.input_tokens, output: usage.output_tokens, cache_read: usage.cache_read_tokens,
-            cache_write: usage.cache_write_tokens }.each do |kind, count|
-            @tokens[kind] += count if count.is_a?(Integer) && count.positive?
-          end
-        end
-        response
+        @tokens.add(response)
       end
 
       # The request whose output the call accepted. A nested call's answer isn't the outer call's.
@@ -267,7 +260,7 @@ module Squishling
       def facts
         error = @loss || @error
         OuterLoopAgent::ExposureFacts.new(
-          squished: !@accepted_request_id.nil?, tokens: @tokens.dup.freeze,
+          squished: !@accepted_request_id.nil?, tokens: @tokens.to_h,
           latency_ms: ((Apprentice.clock - @started) * 1000).round, attempts: @request_ids.size,
           fallback: @fallback ? true : false, reverted: reverted?, error: error&.class&.name,
           error_message: loss_message

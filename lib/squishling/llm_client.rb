@@ -29,14 +29,21 @@ module Squishling
       @handed_off = handed_off
       @call_id = call_id
       @apprentice = apprentice
-      @requests = 0
+      @issued = []
       @request_ids = {}.compare_by_identity
       @requests_lock = Mutex.new
       @config = Squishling.config
       @adapters = {}
       @adapters_lock = Mutex.new
       @tally = Budget::Tally.new(budget, cache_reads: @config.budget_counts_cache_reads)
+      @tokens = TokenCount.new
     end
+
+    # The ids of the requests this client made, in the order they started.
+    def request_ids = @requests_lock.synchronize { @issued.dup.freeze }
+
+    # The tokens of every response this client received, by kind (see TokenCount).
+    def tokens = @tokens.to_h
 
     # Raises ConfigurationError if any of the steps names an adapter that isn't configured, or (given images) names one
     # that doesn't take them, so a mistake ends the call before it has made a request.
@@ -185,9 +192,10 @@ module Squishling
       counted(response)
     end
 
-    # Counts the response's tokens against the budget, and in the experiment's trial.
+    # Counts the response's tokens against the budget, in the experiment's trial, and in this client's own totals.
     def counted(response)
       @trial&.add_usage(response)
+      @tokens.add(response)
       @tally.add(response)
     end
 
@@ -232,9 +240,9 @@ module Squishling
       return unless @call_id
 
       trial_id = @trial&.next_request_id
-      return trial_id if trial_id
-
-      "#{@call_id}.#{@requests_lock.synchronize { @requests += 1 }}"
+      @requests_lock.synchronize do
+        (trial_id || "#{@call_id}.#{@issued.size + 1}").tap { |id| @issued << id }
+      end
     end
   end
 end

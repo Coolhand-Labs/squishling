@@ -22,7 +22,27 @@ module Squishling
         build_apprentice_tags
       end
 
+      # What the apprentice sends its requests with, as plain data (see Experiment.plain), for an outer-loop agent to
+      # describe it: the model, or the escalation when there is more to it than one attempt on one model (nothing for
+      # the adapter's default model), and the provider, the harness (when it isn't the default), and the generation
+      # params (when there are any).
+      def apprentice_settings
+        path, provider = declared_path
+        settings = { provider:, harness: (harness.type unless harness.equal?(Harness::DEFAULT)),
+                     params: (params unless params.empty?) }
+        Experiment.plain({ **path_settings(path), **settings }.compact)
+      end
+
       private
+
+      # An escalation path as #apprentice_settings shows it.
+      def path_settings(path)
+        return {} if path.equal?(DEFAULT_PATH)
+
+        step = path.first
+        bare = path.one? && step == ModelPath.normalize_step(step[:model], label)
+        bare ? { model: step[:model] } : { escalation: path.map(&:compact) }
+      end
 
       def build_apprentice_tags
         { experiment: Apprentice.experiment_key(label), arm: Apprentice::ARM, fingerprint: apprentice_fingerprint,

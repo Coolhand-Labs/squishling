@@ -22,6 +22,20 @@ module Squishling
         end
       end
 
+      # Sends an apprentice's shadow run (see Apprentice::Review) to Coolhand.experiment_service as a paired exposure on
+      # the "apprentice" arm, after the shadow test's registration (traffic_mode "shadow", a code baseline) the first
+      # time this process sees the apprentice at this fingerprint. Every shadow run is sent, a failed one too; a call
+      # when: skipped has no review. Nothing is sent without a fingerprint (it couldn't be built) or for a key Coolhand
+      # can't take (logged once). Failures are logged, never raised (unless raise_errors:).
+      def shadow_exposure(review)
+        return unless review.fingerprint && service_for?(review.experiment)
+
+        failsafe("experiment data") do
+          register_and_expose([review.experiment, review.fingerprint, nil],
+            -> { ExperimentPayloads.shadow_registration(review) }, ExperimentPayloads.shadow_exposure(review))
+        end
+      end
+
       # Tells Coolhand.experiment_service, once per process, that the experiment's window has closed.
       def experiment_ended(ending)
         return unless service_for?(ending.experiment)
@@ -47,13 +61,19 @@ module Squishling
       private
 
       def send_exposure(exposure)
+        register_and_expose([exposure.experiment, exposure.fingerprint, exposure.traffic_percent],
+          -> { ExperimentPayloads.registration(exposure) },
+          ExperimentPayloads.exposure(exposure, messages: Squishling.config.coolhand_rejection_feedback))
+      end
+
+      # Sends the registration (built when needed) the first time this process sees the revision, then the exposure.
+      def register_and_expose(revision, registration, exposure)
         service = ::Coolhand.experiment_service
-        revision = [exposure.experiment, exposure.fingerprint, exposure.traffic_percent]
         unless self.class.registered?(*revision)
-          service.register(ExperimentPayloads.registration(exposure))
+          service.register(registration.call)
           self.class.registered!(*revision)
         end
-        service.expose(ExperimentPayloads.exposure(exposure, messages: Squishling.config.coolhand_rejection_feedback))
+        service.expose(exposure)
       end
 
       # Whether the experiment goes to Coolhand.experiment_service: the gem has one, and Coolhand can take the key.
