@@ -70,7 +70,7 @@ module Squishling
         raise ConfigurationError, "#{problem} (raise_errors: true)" if @raise_errors
 
         self.class.warn_once([:key, key], "#{problem}, so its logs aren't tagged and its exposures aren't sent; the " \
-                                          "experiment still runs")
+                                          "experiment (or apprentice) still runs")
         false
       end
 

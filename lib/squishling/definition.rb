@@ -13,8 +13,6 @@ module Squishling
 
     # One attempt on RubyLLM's default model, when no level declares a model.
     DEFAULT_STEP = { model: nil, attempts: 1, forward_rejected: true }.freeze
-    DEFAULT_STEP_PATH = [DEFAULT_STEP].freeze
-    private_constant :DEFAULT_STEP_PATH
 
     # apprentice_run is true for the definition an apprentice's shadow run uses (see #for_apprentice).
     attr_reader :klass, :name, :call_context, :handed_off, :apprentice_run
@@ -113,7 +111,7 @@ module Squishling
       config = Squishling.config
       entries, provider = [[@model, @provider], [klass.squishling_model_path, klass.squishling_provider],
                            [config.default_model_path, config.default_provider]].find(&:first)
-      [entries || DEFAULT_STEP_PATH, provider]
+      [entries || [DEFAULT_STEP], provider]
     end
 
     # Whether a purpose is declared for this method or its class (a Proc one can't be evaluated without a receiver).

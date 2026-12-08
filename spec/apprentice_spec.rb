@@ -717,17 +717,81 @@ RSpec.describe "Squishling apprentice mode" do
       expect(llm.requests_for(arm: :apprentice).size).to eq(1)
     end
 
-    it "keeps the fingerprint while the configuration holds, and changes it with the model or the purpose" do
-      fingerprint = -> { klass.squishling_definition(:call).apprentice_tags[:fingerprint] }
-      before = fingerprint.call
+    it "gives the same configuration the same fingerprint, whatever the class" do
+      twin = Class.new do
+        include Squishling
 
-      expect(fingerprint.call).to eq(before)
-      klass.squishling(model: "other-model")
-      expect(fingerprint.call).not_to eq(before)
-      klass.squishling(model: "test-model")
-      expect(fingerprint.call).to eq(before)
-      klass.purpose "Classify the ticket, carefully."
-      expect(fingerprint.call).not_to eq(before)
+        squishling model: "test-model", apprentice_mode: true
+        purpose "Classify the ticket."
+        output_schema do
+          string :priority
+        end
+
+        def self.to_s = "OtherTriage"
+
+        def call(text:) = { priority: text }
+      end
+      fingerprint = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+      expect(twin.squishling_definition(:call).apprentice_tags[:fingerprint]).to eq(fingerprint)
+      expect(klass.squishling_definition(:call).for_apprentice.experiment_tags).to eq(
+        experiment: "Triage#call:apprentice", arm: :apprentice, fingerprint:, rescued: false
+      )
+      expect(klass.squishling_definition(:call).experiment_tags).to eq({})
+    end
+
+    it "builds the fingerprint only for a call when: picks, and keeps an error building it from the caller" do
+      klass.squishling(params: { temperature: Float::NAN }) # JSON can't digest it
+      klass.squishling(apprentice_mode: { when: ->(text:) { text.include?("shadow") }, report: recorder })
+      forbid_provider_calls!
+
+      expect(klass.call(text: "site down").priority).to eq("high")
+      expect(reports).to be_empty
+      expect(klass.call(text: "shadow: site down").priority).to eq("high")
+      expect(sole(reports)[:error]).to be_a(JSON::GeneratorError)
+    end
+
+    it "changes the fingerprint with which method's source append_to_purpose sends" do
+      rules = Class.new do
+        def self.first_rule = "first"
+        def self.second_rule = "second"
+      end
+      klass.append_to_purpose rules.method(:first_rule)
+      before = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+      klass.append_to_purpose false, rules.method(:second_rule)
+
+      expect(klass.squishling_definition(:call).apprentice_tags[:fingerprint]).not_to eq(before)
+    end
+
+    {
+      "the model" => ->(klass) { klass.squishling(model: "other-model") },
+      "the escalation" => ->(klass) { klass.squishling(escalation: ["test-model", "other-model"]) },
+      "the provider" => ->(klass) { klass.squishling(model: "test-model", provider: :anthropic) },
+      "the harness" => ->(klass) { klass.squishling(harness: :squishsum) },
+      "the harness's options" => lambda { |klass|
+        klass.squishling(harness: { type: :squishsum, compare: ->(first, second, **) { first == second } })
+      },
+      "the params" => ->(klass) { klass.squishling(params: { temperature: 0 }) },
+      "the prompt caching" => ->(klass) { klass.squishling(cache: false) },
+      "the token budget" => ->(klass) { klass.squishling(max_total_output_tokens: 500) },
+      "the purpose" => ->(klass) { klass.purpose "Classify the ticket, carefully." },
+      "append_to_purpose" => ->(klass) { klass.append_to_purpose "Answer in English." },
+      "the output schema" => ->(klass) { klass.output_schema { string :priority, description: "low or high" } },
+      "a field's validate: rule" => lambda { |klass|
+        klass.output_schema { string :priority, validate: ->(value) { "unknown" unless %w[low high].include?(value) } }
+      },
+      "squish_validate" => ->(klass) { klass.squish_validate { |_result| nil } },
+      "the squish_context names" => ->(klass) { klass.squish_context :tier },
+      "a sanitizer" => ->(klass) { klass.squish_sanitize { |value:, **| value } }
+    }.each do |what, change|
+      it "changes the fingerprint with #{what}" do
+        before = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+        change.call(klass)
+
+        expect(klass.squishling_definition(:call).apprentice_tags[:fingerprint]).not_to eq(before)
+      end
     end
   end
 

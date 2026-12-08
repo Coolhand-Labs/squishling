@@ -83,5 +83,18 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(declared.map(&:keys).flatten).not_to include(:experiment_key)
       expect(log.string.scan("Coolhand can't take the experiment key").size).to eq(1)
     end
+
+    it "ends only that shadow run, never the call, when raise_errors: refuses the key" do
+      reports = []
+      Squishling.config.outer_loop_agent = described_class.new(raise_errors: true)
+      odd = Class.new(klass) { def self.to_s = "Ticket Triage" }
+      odd.squishling(apprentice_mode: { report: ->(error:, **) { reports << error } })
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      expect(odd.call(text: "site down").priority).to eq("high")
+      expect(reports.size).to eq(1)
+      expect(reports.first).to be_a(Squishling::ConfigurationError)
+      expect(reports.first.message).to include("Coolhand can't take the experiment key")
+    end
   end
 end

@@ -168,7 +168,8 @@ shadow traffic from served traffic. With a coolhand gem whose `with_context` tak
 - `fingerprint`: the [apprentice's fingerprint](apprentice.md#tags)
 
 A served request of the same method carries no tag. A key Coolhand can't take (a label with characters it refuses) is
-left untagged, with a warning logged once, as an experiment's is.
+left untagged, with a warning logged once, as an experiment's is; under [`raise_errors: true`](#raise_errors-for-development)
+it raises instead, which ends that shadow run (reported to the hook's `error:`, never to the caller).
 
 ## Never breaking a call
 

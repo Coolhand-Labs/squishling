@@ -95,7 +95,7 @@ apart from the method's served calls (and from any [experiment](experiments.md))
 |---|---|
 | `experiment` | `"Class#method:apprentice"` (an experiment's is `"Class#method/name"`) |
 | `arm` | `:apprentice` |
-| `fingerprint` | A short hash of what the shadow run sends: the model or escalation, provider, harness and its options, params, and the declared `purpose` and `append_to_purpose` (a Proc by where it is defined, as an [experiment's](experiments.md) fingerprint counts one). It changes when you change any of them |
+| `fingerprint` | A short hash of what the shadow run sends and how its output is checked: the model or escalation, provider, harness and its options, params, prompt caching, token budget, the declared `purpose` and `append_to_purpose`, the `squish_context` names and sanitizers, the output schema with its fields' `validate:` rules, and `squish_validate`. A Proc counts by where it is defined and any other callable by its class, as in an [experiment's](experiments.md) fingerprint, so editing a rule's body in place, or changing a rule object's arguments, doesn't change it. Otherwise it changes when you change any of them |
 
 They are in `squawk` metadata (with `rescued: false`) and on an outer-loop agent's `call` (`call.experiment`,
 `call.arm`, `call.fingerprint`), where an experiment's arm would be. The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback)
