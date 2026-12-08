@@ -26,9 +26,13 @@ module Squishling
       # the "apprentice" arm, after the shadow test's registration (traffic_mode "shadow", a code baseline) the first
       # time this process sees the apprentice at this fingerprint. Every shadow run is sent, a failed one too; a call
       # when: skipped has no review. Nothing is sent without a fingerprint (it couldn't be built) or for a key Coolhand
-      # can't take (logged once). Failures are logged, never raised (unless raise_errors:).
+      # can't take: logged once, or under raise_errors: checked silently, since raising here would reach the caller.
+      # A run that reached a request has already raised for that key (its tags), and one that ended earlier raises it
+      # on its next request. Failures are logged, never raised (unless raise_errors:).
       def shadow_exposure(review)
-        return unless review.fingerprint && service_for?(review.experiment)
+        key = review.experiment
+        return unless review.fingerprint && self.class.experiment_service?
+        return unless @raise_errors ? self.class.experiment_key?(key) : sendable?(key)
 
         failsafe("experiment data") do
           register_and_expose([review.experiment, review.fingerprint, nil],

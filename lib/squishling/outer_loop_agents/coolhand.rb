@@ -8,15 +8,17 @@ module Squishling
     # "Class#method/squish:L2" (an escalation attempt), "/sample:a", or "/judge". The model isn't in the key: it's on
     # the log, and the place is the stable identity. With coolhand 0.12.0+ (Coolhand.with_context(client_unique_id:)),
     # each log also carries the request's id (OuterLoopAgent::Call#request_id), and an apprentice's review (see
-    # Apprentice) is sent as feedback on the request that produced the LLM's result: the Ruby result as the revised
-    # output when they differ. Each message of a rejected response (see #invalid_output) is sent as disliking feedback
-    # on its request too. Under an experiment (see Experiment), each log is tagged with the experiment, arm, and
-    # fingerprint (with a coolhand gem whose with_context takes experiment:), each exposure and the experiment's
-    # registration go to Coolhand.experiment_service (when the gem has one), and a challenger that reverted is sent
-    # as disliking feedback on its last request. An apprentice's shadow requests are tagged the same way, as
-    # "Class#method:apprentice" on the "apprentice" arm (see Definition#apprentice_tags). Every feedback Squishling
-    # sends is marked creator_type: "agent", so Coolhand doesn't count it as a person's verdict. Used automatically
-    # when the coolhand gem is loaded and configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
+    # Apprentice) is sent as feedback on the request that produced the LLM's result (the Ruby result as the revised
+    # output when they differ) and, with Coolhand.experiment_service, as a shadow test's exposure (see
+    # CoolhandExperiments#shadow_exposure); report_baseline_output: false keeps the Ruby result out of both. Each
+    # message of a rejected response (see #invalid_output) is sent as disliking feedback on its request too. Under an
+    # experiment (see Experiment), each log is tagged with the experiment, arm, and fingerprint (with a coolhand gem
+    # whose with_context takes experiment:), each exposure and the experiment's registration go to
+    # Coolhand.experiment_service (when the gem has one), and a challenger that reverted is sent as disliking feedback
+    # on its last request. An apprentice's shadow requests are tagged the same way, as "Class#method:apprentice" on the
+    # "apprentice" arm (see Definition#apprentice_tags). Every feedback Squishling sends is marked creator_type:
+    # "agent", so Coolhand doesn't count it as a person's verdict. Used automatically when the coolhand gem is loaded
+    # and configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
     class Coolhand
       include CoolhandExperiments
 

@@ -29,7 +29,7 @@ module Squishling
       @handed_off = handed_off
       @call_id = call_id
       @apprentice = apprentice
-      @issued = []
+      @issued_ids = []
       @request_ids = {}.compare_by_identity
       @requests_lock = Mutex.new
       @config = Squishling.config
@@ -40,7 +40,7 @@ module Squishling
     end
 
     # The ids of the requests this client made, in the order they started.
-    def request_ids = @requests_lock.synchronize { @issued.dup.freeze }
+    def request_ids = @requests_lock.synchronize { @issued_ids.dup.freeze }
 
     # The tokens of every response this client received, by kind (see TokenCount).
     def tokens = @tokens.to_h
@@ -241,7 +241,7 @@ module Squishling
 
       trial_id = @trial&.next_request_id
       @requests_lock.synchronize do
-        (trial_id || "#{@call_id}.#{@issued.size + 1}").tap { |id| @issued << id }
+        (trial_id || "#{@call_id}.#{@issued_ids.size + 1}").tap { |id| @issued_ids << id }
       end
     end
   end

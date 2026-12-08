@@ -180,7 +180,7 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `request_ids`: every request the run made (`[]` when it made none).
 - `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the Ruby implementation).
 - `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
-- `occurred_at`: when the run ended (UTC).
+- `occurred_at`: when the run ended, before the report hook ran (UTC).
 - `report_baseline_output`: `false` when the apprentice withholds the Ruby result.
 
 It never carries the model's output. Because it does carry the Ruby result (unless withheld), a reviewing outer-loop

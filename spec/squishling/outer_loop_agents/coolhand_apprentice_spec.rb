@@ -94,6 +94,9 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     end
 
     it "ends only that shadow run, never the call, when raise_errors: refuses the key" do
+      stub_const("Coolhand", coolhand_gem(service: true))
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
       reports = []
       Squishling.config.outer_loop_agent = described_class.new(raise_errors: true)
       odd = Class.new(klass) { def self.to_s = "Ticket Triage" }
@@ -104,6 +107,8 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(reports.size).to eq(1)
       expect(reports.first).to be_a(Squishling::ConfigurationError)
       expect(reports.first.message).to include("Coolhand can't take the experiment key")
+      expect(service_calls).to be_empty
+      expect(log.string).not_to include("still runs")
     end
   end
 
@@ -270,6 +275,43 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(klass.call(text: "site down").priority).to eq("high")
       expect(log.string).to include("Coolhand experiment data was not sent (IOError)")
       expect(feedback.first).to include(sentiment: "like")
+    end
+
+    it "sends nothing for a key Coolhand can't take, and warns once" do
+      log = StringIO.new
+      Squishling.config.logger = Logger.new(log)
+      odd = Class.new(klass) { def self.to_s = "Ticket Triage" }
+      fake_squishling { |script| script.apprentice.reply(priority: "high") }
+
+      2.times { odd.call(text: "site down") }
+
+      expect(service_calls).to be_empty
+      expect(feedback.size).to eq(2)
+      expect(log.string.scan("Coolhand can't take the experiment key").size).to eq(1)
+    end
+
+    it "sends nothing when the apprentice's fingerprint couldn't be built" do
+      klass.squishling(params: { temperature: Float::NAN }) # JSON can't digest it
+      forbid_provider_calls!
+
+      expect(klass.call(text: "site down").priority).to eq("high")
+      expect(service_calls).to be_empty
+      expect(feedback).to be_empty
+    end
+
+    it "counts every request of a shadow run that escalated, and names the accepted one" do
+      klass.squishling(escalation: ["claude-haiku-4-5", "claude-sonnet-4-5"])
+      fake_squishling do |script|
+        script.apprentice("claude-haiku-4-5").fail(:server_error)
+        script.apprentice("claude-sonnet-4-5").reply(reply(priority: "high"))
+      end
+
+      Squishling.with_call_id("escalated") { klass.call(text: "site down") }
+
+      exposure = exposures.first
+      expect(exposure).to include(request_ids: ["escalated.1", "escalated.2"], accepted_request_id: "escalated.2")
+      expect(exposure[:facts]).to include(match: true, attempts: 2, error: nil)
+      expect(registrations.first[:challenger][:changed]).to eq(["escalation"])
     end
   end
 end

@@ -138,7 +138,7 @@ accepted:
 | Shadow run | Feedback |
 |---|---|
 | The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` |
+| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures)) |
 | The shadow run failed, or `compare:` or `key:` raised | none |
 
 "Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
@@ -207,7 +207,8 @@ end date.
 - `challenger.settings` is what the apprentice sends its requests with: `model` (or `escalation`, when there is more
   to it than one attempt on one model), and `provider`, `harness` (unless it is the default) and `params` when set.
   `changed` lists its keys.
-- `window.starts_at` is when this process first reported a shadow run at the fingerprint.
+- `window.starts_at` is when this process first reported a shadow run at the fingerprint. Every process registers on
+  its own, so a restart or another worker sends the same fingerprint again with a later `starts_at`.
 
 **`experiment.exposure`** is sent once per shadow run, after the report hook, whether the run matched, differed, or
 failed. A call `when:` skips sends nothing.

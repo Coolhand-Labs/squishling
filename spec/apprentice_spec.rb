@@ -440,6 +440,9 @@ RSpec.describe "Squishling apprentice mode" do
         .to raise_error(Squishling::ConfigurationError, /report is called with keywords \(ruby:, llm:/)
       expect { klass.squishling(apprentice_mode: { report: ->(verdict:) {} }) }
         .to raise_error(Squishling::ConfigurationError, /report requires unknown keyword\(s\) verdict/)
+      expect { klass.squishling(apprentice_mode: { report_baseline_output: "no" }) }
+        .to raise_error(Squishling::ConfigurationError,
+          /report_baseline_output: must be true or false, got an instance of String/)
       expect { klass.squishling(apprentice_mode: "yes") }
         .to raise_error(Squishling::ConfigurationError, /apprentice_mode must be true, false, or a Hash/)
       expect { klass.squish(:other, apprentice_mode: :on) }
@@ -792,6 +795,71 @@ RSpec.describe "Squishling apprentice mode" do
 
         expect(klass.squishling_definition(:call).apprentice_tags[:fingerprint]).not_to eq(before)
       end
+    end
+  end
+
+  describe "the review" do
+    include Squishling::Testing::RSpec
+
+    let(:reviews) { [] }
+
+    before do
+      log = reviews
+      Squishling.configure do |c|
+        c.outer_loop_agent = Object.new.tap do |agent|
+          agent.define_singleton_method(:around) { |_call, &block| block.call }
+          agent.define_singleton_method(:apprentice) { |review| log << review }
+        end
+      end
+    end
+
+    it "carries the Ruby result, unless a method's report_baseline_output: false keeps it in" do
+      klass.class_eval do
+        squish :quiet, apprentice_mode: { report_baseline_output: false }
+        def quiet(text:) = { priority: text.include?("down") ? "high" : "low" }
+      end
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+      klass.new.quiet(text: "site down")
+
+      shared, withheld = reviews
+      expect(shared).to have_attributes(ruby: high, match: false, report_baseline_output: true)
+      expect(withheld).to have_attributes(ruby: nil, match: false, report_baseline_output: false)
+      expect(sole(reports.select { |report| report[:metadata][:label] == "Triage#quiet" })[:ruby].priority)
+        .to eq("high")
+    end
+
+    {
+      "a model" => [{ model: "other-model" }, { "model" => "other-model" }],
+      "an escalation" => [{ escalation: ["test-model", "other-model"] },
+                          { "escalation" => [{ "model" => "test-model", "attempts" => 1, "forward_rejected" => true },
+                                             { "model" => "other-model", "attempts" => 1,
+                                               "forward_rejected" => true }] }],
+      "a provider" => [{ model: "test-model", provider: :anthropic },
+                       { "model" => "test-model", "provider" => "anthropic" }],
+      "a harness" => [{ model: "test-model", harness: :squishsum },
+                      { "model" => "test-model", "harness" => "squishsum" }],
+      "params" => [{ model: "test-model", params: { temperature: 0 } },
+                   { "model" => "test-model", "params" => { "temperature" => 0 } }]
+    }.each do |what, (configuration, settings)|
+      it "summarizes #{what} in its settings" do
+        klass.squishling(**configuration)
+
+        expect(klass.squishling_definition(:call).apprentice_settings).to eq(settings)
+      end
+    end
+
+    it "leaves the default path out of its settings" do
+      bare = Class.new do
+        include Squishling
+
+        squishling apprentice_mode: true
+        output_schema { string :priority }
+        def call(text:) = { priority: text }
+      end
+
+      expect(bare.squishling_definition(:call).apprentice_settings).to eq({})
     end
   end
 

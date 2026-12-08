@@ -4,7 +4,8 @@ module Squishling
   module OuterLoopAgents
     # What the Coolhand outer-loop agent sends Coolhand.experiment_service about an experiment (see Experiment and
     # docs/coolhand.md#experiments): its registration, each exposure, and the end of its window. Plain JSON data, times
-    # in ISO 8601 UTC; never a call's inputs or output, or a unit's value.
+    # in ISO 8601 UTC; never a call's inputs, the model's output, or a unit's value. An apprentice's shadow exposure
+    # carries the Ruby result, unless withheld (see shadow_exposure).
     module ExperimentPayloads
       module_function
 
