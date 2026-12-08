@@ -52,7 +52,7 @@ A method's Hash is merged over the class's key by key, so a class can set the `r
 | `compare:` | the Ruby result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | with `key:`, the two answers [agree](#classifying-disagreements); otherwise the two results hold exactly the same data |
 | `key:` | one result, evaluated against the instance; returns the result's answer (see [Classifying disagreements](#classifying-disagreements)) | none: no `outcome` |
 | `report:` | keywords (below); it gets only those it declares, or all with `**`. `false` silences an inherited one. | `config.apprentice_report` |
-| `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent (see [Coolhand Labs](#coolhand-labs)) | `true` |
+| `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
 
 ```ruby
 squish :categorize,
@@ -227,15 +227,20 @@ registration once per [fingerprint](#tags), then a paired exposure per run, with
 [`outcome`](#classifying-disagreements), both paths' latency, its tokens and error class, and the Ruby result as
 `baseline_output` (see [Shadow tests](coolhand.md#shadow-tests-paired-exposures)). A failed shadow run is reported too.
 
-The Ruby result leaves your process this way (and in a mismatch's feedback). To keep it in, declare
-`report_baseline_output: false`:
+The Ruby result leaves your process this way (and in a mismatch's feedback). To keep it in, set
+`report_baseline_output: false`, for every apprentice or for one class or method:
 
 ```ruby
-squishling apprentice_mode: { key: ->(result) { result.ticket_id }, report_baseline_output: false }
+Squishling.configure { |config| config.apprentice_report_baseline_output = false } # every apprentice
+
+squishling apprentice_mode: { key: ->(result) { result.ticket_id }, report_baseline_output: false } # this class
+squish :summarize, apprentice_mode: { report_baseline_output: true } # this method shares it again
 ```
 
-Then no outer-loop agent is given it: the exposure has no `baseline_output`, and a mismatch's feedback no
-`revised_output`.
+The method's setting wins over the class's, and the class's over the config's, so a method can share its result when
+the rest are kept in, or the reverse. A subclass that declares its own `apprentice_mode:` replaces its parent's whole
+Hash rather than merging with it, so it must repeat `report_baseline_output: false` to keep the parent's opt-out. Where it is `false`, no outer-loop agent is given the result: the exposure has no
+`baseline_output`, and a mismatch's feedback no `revised_output`.
 
 ## Turning it off
 

@@ -211,9 +211,10 @@ module Squishling
           tokens: (invoker.tokens if request_ids.any?), occurred_at: finished_at }
       end
 
-      # The Ruby result as plain data, unless report_baseline_output: false keeps it in the process.
+      # The Ruby result as plain data, unless report_baseline_output: false (the method's, else the class's, else
+      # config.apprentice_report_baseline_output) keeps it in the process.
       def baseline
-        shared = @settings.fetch(:report_baseline_output, true)
+        shared = @settings.fetch(:report_baseline_output) { Squishling.config.apprentice_report_baseline_output }
         { ruby: (Schema.plain(@ruby) if shared), report_baseline_output: shared }
       end
 

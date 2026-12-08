@@ -830,6 +830,44 @@ RSpec.describe "Squishling apprentice mode" do
         .to eq("high")
     end
 
+    # [config.apprentice_report_baseline_output, the class's, the method's] => whether the review carries the result
+    {
+      [true, nil, nil] => true,
+      [false, nil, nil] => false,
+      [true, false, nil] => false,
+      [false, true, nil] => true,
+      [true, nil, false] => false,
+      [false, nil, true] => true,
+      [true, false, true] => true,
+      [false, true, false] => false
+    }.each do |(global, class_level, method_level), shared|
+      it "#{shared ? 'shares' : 'keeps'} the Ruby result with config #{global}, class #{class_level.inspect}, " \
+         "method #{method_level.inspect}" do
+        Squishling.configure { |c| c.apprentice_report_baseline_output = global }
+        klass.squishling(apprentice_mode: { report_baseline_output: class_level })
+        klass.class_eval do
+          squish :ranked, apprentice_mode: { report_baseline_output: method_level }
+          def ranked(text:) = { priority: text.include?("down") ? "high" : "low" }
+        end
+        fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+        klass.call(text: "site down")
+        klass.new.ranked(text: "site down")
+
+        on_class, on_method = reviews
+        expect(on_class).to have_attributes(label: "Triage#call", ruby: (high if [class_level, global].compact.first),
+          report_baseline_output: [class_level, global].compact.first)
+        expect(on_method).to have_attributes(label: "Triage#ranked", ruby: (high if shared),
+          report_baseline_output: shared)
+      end
+    end
+
+    it "takes only true or false for config.apprentice_report_baseline_output, and defaults to true" do
+      expect(Squishling.config.apprentice_report_baseline_output).to be(true)
+      expect { Squishling.configure { |c| c.apprentice_report_baseline_output = nil } }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_report_baseline_output must be true or false/)
+    end
+
     {
       "a model" => [{ model: "other-model" }, { "model" => "other-model" }],
       "an escalation" => [{ escalation: ["test-model", "other-model"] },

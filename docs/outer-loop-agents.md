@@ -169,7 +169,8 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `call_id`: the shadow run's call, `nil` when it ended before it started (`when:` or building the request raised).
 - `request_id`: the request whose output was accepted, `nil` when none was.
 - `model`.
-- `ruby`: the Ruby result, as plain JSON data, or `nil` when the apprentice declares `report_baseline_output: false`.
+- `ruby`: the Ruby result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
+  (declared on the method or class, or `config.apprentice_report_baseline_output`).
 - `match`: `true`, `false`, or `nil` when there was nothing to compare.
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
   `InvalidOutputError` carries the model's output.

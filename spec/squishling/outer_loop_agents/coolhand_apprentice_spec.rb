@@ -277,6 +277,29 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(feedback.first).to include(sentiment: "like")
     end
 
+    it "keeps the Ruby result in the process with config.apprentice_report_baseline_output = false" do
+      Squishling.configure { |c| c.apprentice_report_baseline_output = false }
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+
+      expect(exposures.first).not_to include(:baseline_output, :baseline_output_truncated)
+      expect(exposures.first[:facts]).to include(match: false)
+      expect(feedback.first).to include(sentiment: "dislike")
+      expect(feedback.first).not_to include(:revised_output)
+    end
+
+    it "shares a class's Ruby result again when it declares report_baseline_output: true over the config" do
+      Squishling.configure { |c| c.apprentice_report_baseline_output = false }
+      klass.squishling(apprentice_mode: { report_baseline_output: true })
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+
+      expect(exposures.first[:baseline_output]).to eq("priority" => "high")
+      expect(feedback.first[:revised_output]).to eq(JSON.generate("priority" => "high"))
+    end
+
     it "sends nothing for a key Coolhand can't take, and warns once" do
       log = StringIO.new
       Squishling.config.logger = Logger.new(log)

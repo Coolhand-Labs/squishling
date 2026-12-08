@@ -65,8 +65,9 @@ module Squishling
     # compare: (a Proc, evaluated against the instance with the Ruby and LLM results and the inputs as keywords;
     # truthy for a match), key: (a Proc, evaluated against the instance with one result, giving its answer, which
     # classifies the run, see .outcome), report: (a callable taking keywords, see REPORT_KEYWORDS; false silences
-    # an inherited one) and report_baseline_output: (true, the default, or false to keep the Ruby result from every
-    # outer-loop agent, see Review#ruby). A nil value is the same as leaving the key out.
+    # an inherited one) and report_baseline_output: (true, or false to keep the Ruby result from every outer-loop
+    # agent, see Review#ruby; config.apprentice_report_baseline_output when left out). A nil value is the same as
+    # leaving the key out.
     def normalize(value, where)
       return value if value.nil? || value == false
       return {}.freeze if value == true

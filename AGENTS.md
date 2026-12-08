@@ -168,7 +168,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   is checked (`Definition#apprentice_fingerprint`, digested by `Experiment.fingerprint` as a challenger's is; built inside
   the shadow run, so a skipped call never pays for it), in `squawk` metadata and an outer-loop agent's `Call`; a
   served call of the method has none. An outer-loop agent that
-  responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data (nil under `report_baseline_output: false`, which keeps the Ruby result from every agent), the
+  responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data (nil under `report_baseline_output: false`, method over class over `config.apprentice_report_baseline_output`, which keeps the Ruby result from every agent), the
   verdict, the `key:` outcome, the run's tags, settings summary, request ids, both latencies, and tokens, and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one,
   and, with `experiment_service`, as a shadow test (`CoolhandExperiments#shadow_exposure`): a `traffic_mode: "shadow"`
@@ -400,7 +400,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`,
 `report_baseline_output:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
-`apprentice_runner`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
+`apprentice_runner`, `apprentice_report_baseline_output`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
 `Squishling::OuterLoopAgents::Coolhand`, `{ type: :coolhand, raise_errors: }`, or your own), `squawk_on`, and `squawk`, whose

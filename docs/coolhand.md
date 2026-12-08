@@ -254,10 +254,13 @@ failed. A call `when:` skips sends nothing.
   returned. It is top-level, not in `facts`, which Coolhand caps at 8KB. A result over 64KB serialized is left out,
   and the exposure has `"baseline_output_truncated": true` instead.
 
-The Ruby result is your method's output, which can be your users' data. To keep it in the process, declare
-`apprentice_mode: { report_baseline_output: false }`: the exposure then has no `baseline_output`, a mismatch's
-feedback has no `revised_output`, and no outer-loop agent's [review](outer-loop-agents.md#apprentice-reviews) carries
-it. Everything else is still sent.
+The Ruby result is your method's output, which can be your users' data. To keep it in the process, set
+`config.apprentice_report_baseline_output = false` for every apprentice, or declare
+`apprentice_mode: { report_baseline_output: false }` on a class or method (a method's setting wins over its class's,
+and either over the config's, so `true` there shares one method's result again; a subclass's own `apprentice_mode:`
+replaces its parent's, so repeat the `false` there). Where it is `false`, the exposure has
+no `baseline_output`, a mismatch's feedback has no `revised_output`, and no outer-loop agent's
+[review](outer-loop-agents.md#apprentice-reviews) carries it. Everything else is still sent.
 
 A key Coolhand can't take, or a fingerprint that couldn't be built (the error that stopped it is the shadow run's
 own), sends no registration or exposure. A service that raises is logged, never raised into the call (unless
