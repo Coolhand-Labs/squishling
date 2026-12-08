@@ -160,7 +160,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
   a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. On a non-inline runner
   the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
-  the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
+  the receiver are shared live), so the job's `compare:`/`key:`/`squish_validate`/`include_when:`/report never see what the
   caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
   it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
   waiting on them and holds no share for them. Its requests are tagged like an experiment arm's (`Definition#apprentice_tags`,

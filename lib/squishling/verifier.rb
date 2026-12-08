@@ -197,7 +197,7 @@ module Squishling
       end
 
       def missing_keywords(parameters, inputs)
-        missing = parameters.filter_map { |type, name| name if type == :keyreq } - inputs
+        missing = required_keywords(parameters) - inputs
         return if missing.empty?
 
         "requires #{keywords(missing)}, which #{missing.one? ? 'is not an input' : 'are not inputs'} of the method"
@@ -230,27 +230,31 @@ module Squishling
 
       # A lambda rule is called with the field's value first, so it needs a positional slot for it.
       def missing_value_slot(callable, parameters)
-        return unless callable.lambda? && !parameters.map(&:first).intersect?(%i[req opt rest])
+        return unless callable.lambda? && !positional_slot?(parameters.map(&:first))
 
         "doesn't take the field's value as a positional argument"
       end
+
+      # Whether parameters of these types can take a value positionally.
+      def positional_slot?(types) = types.intersect?(%i[req opt rest])
+
+      def required_keywords(parameters) = parameters.filter_map { |type, name| name if type == :keyreq }
 
       # For an apprentice's key:, a Proc called as instance_exec(result, &proc): a lambda needs one positional slot for
       # the result and no more required, and nothing may require a keyword.
       def key_messages(callable)
         parameters = callable.parameters
-        keywords = parameters.filter_map { |type, name| name if type == :keyreq }
+        required = required_keywords(parameters)
         messages = callable.lambda? ? key_positionals(parameters.map(&:first)) : []
-        messages << "requires #{keywords(keywords)}, but is called with the result alone" if keywords.any?
+        messages << "requires #{keywords(required)}, but is called with the result alone" if required.any?
         messages.map { |message| "apprentice_mode key: #{message}" }
       end
 
       def key_positionals(types)
         required = types.count(:req)
         return ["takes #{required} positional arguments, but is called with the result alone"] if required > 1
-        return [] if types.intersect?(%i[req opt rest])
 
-        ["doesn't take the result as a positional argument"]
+        positional_slot?(types) ? [] : ["doesn't take the result as a positional argument"]
       end
 
       # For an apprentice's compare:, a Proc called as instance_exec(ruby, llm, **inputs, &proc).

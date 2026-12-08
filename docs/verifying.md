@@ -46,7 +46,8 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   aren't checked.
 - **`apprentice_mode:`:** that the method has a Ruby implementation to run alongside the LLM, and that its `when:` and
   `compare:` callables can be called with the method's inputs (a `compare:` takes the two results, then the inputs as
-  keywords or one Hash), and that a `key:` takes one result as its only positional argument and requires no keyword.
+  keywords or one Hash), that a `key:` lambda can take the result as its one required positional argument, and that
+  no `key:` requires a keyword.
 - **`call_id:`:** that an input named there is an input of the method, and that a Proc can take them.
 - **`squish_experiment`:** that `on:` names a squished method (and is given when the class has more than one), that
   the method has no other experiment and no `apprentice_mode:`, that `split_by`, a `squish:` rule, and an

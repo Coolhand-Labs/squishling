@@ -3,11 +3,10 @@
 module Squishling
   module Testing
     # What a test asked apprentice mode to record: every shadow run's report, with the report hook's keywords (the
-    # Ruby result, the LLM's, whether they matched, the outcome by key:, the error that ended it, the inputs, and
-    # metadata). Use
-    # Testing.with_apprentice, which records the reports whichever report hook the class declares.
+    # Ruby result, the LLM's, whether they matched, the error that ended it, the inputs, metadata, and the outcome by
+    # key:). Use Testing.with_apprentice, which records the reports whichever report hook the class declares.
     class ApprenticeCapture
-      Report = Data.define(:ruby, :llm, :match, :outcome, :error, :inputs, :metadata)
+      Report = Data.define(:ruby, :llm, :match, :error, :inputs, :metadata, :outcome)
 
       def initialize
         @lock = Mutex.new

@@ -135,11 +135,14 @@ Other outer-loop agents that respond to [`invalid_output`](outer-loop-agents.md#
 With [apprentice mode](apprentice.md), every shadow run also becomes feedback in Coolhand on the request whose output was
 accepted:
 
-| Outcome | Feedback |
+| Shadow run | Feedback |
 |---|---|
 | The LLM matched the Ruby result | `sentiment: "like"` |
 | It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` |
-| The shadow run failed, or `compare:` raised | none |
+| The shadow run failed, or `compare:` or `key:` raised | none |
+
+"Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
+the answers, so `:same` and `:both_empty` are liked.
 
 The feedback finds its log by `client_unique_id`, the request's `request_id`. So it needs:
 

@@ -856,6 +856,23 @@ RSpec.describe "Squishling apprentice mode" do
       expect(sole(capture.reports).error).to be_a(NoMethodError)
     end
 
+    it "classifies a shadow run whose when: raised as apprentice_error" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), when: ->(**) { raise KeyError, "no flag" } })
+      forbid_provider_calls!
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil, error: be_a(KeyError))
+    end
+
+    it "classifies a shadow run whose compare: raised as apprentice_error, though its answers were classified" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), compare: ->(*, **) { raise ArgumentError } })
+
+      report = shadow("known line", { item_id: "item-1", note: "llm" })
+
+      expect(report).to have_attributes(outcome: :apprentice_error, match: nil, error: be_a(ArgumentError))
+    end
+
     it "lets compare: decide the match, and key: only the outcome" do
       matcher.squishling(apprentice_mode: { key: lambda(&:item_id), compare: ->(*, **) { true } })
 

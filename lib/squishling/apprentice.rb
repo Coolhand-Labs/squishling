@@ -17,10 +17,11 @@ module Squishling
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
     REPORT_KEYWORDS = %i[ruby llm match outcome error inputs metadata].freeze
     # What a shadow run's answer was next to the Ruby one's, when key: names the answer (see .outcome); a run that
-    # failed (the LLM, or your own key:, compare:, or squish_validate raised) is :apprentice_error.
+    # failed (whatever ended it, so whenever the report's error: is set) is :apprentice_error.
     OUTCOMES = %i[same both_empty baseline_only apprentice_only different apprentice_error].freeze
     # The outcomes that count as a match when key: decides it (no compare:).
     AGREED = %i[same both_empty].freeze
+    private_constant :AGREED
     RUNNERS = %i[inline thread].freeze
     # The arm an apprentice's requests are tagged with (see #experiment_key).
     ARM = :apprentice

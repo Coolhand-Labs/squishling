@@ -5,8 +5,8 @@ module Squishling
     # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
     # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
-    # requests, validation, compare:, the report) runs as a job on the configured runner. The receiver is the
-    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, and
+    # requests, validation, compare:, key:, the report) runs as a job on the configured runner. The receiver is the
+    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, key:, and
     # squish_validate).
     class Shadow
       # What a shadow run absorbs and reports: errors, and a NotImplementedError (a ScriptError) from the developer's
@@ -160,10 +160,13 @@ module Squishling
       # compare: decides, else the outcome (when key: names the answer), else the two results' data.
       def compare(llm, outcome)
         compare = @settings[:compare]
-        return @receiver.instance_exec(@ruby, llm, **@inputs, &compare) ? true : false if compare
-        return Apprentice::AGREED.include?(outcome) if outcome
-
-        Schema.same?(@ruby, llm)
+        if compare
+          !!@receiver.instance_exec(@ruby, llm, **@inputs, &compare)
+        elsif outcome
+          AGREED.include?(outcome)
+        else
+          Schema.same?(@ruby, llm)
+        end
       end
 
       def deliver(llm:, match:, outcome:, error:, invoker:, llm_seconds:)
