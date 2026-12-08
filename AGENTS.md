@@ -153,7 +153,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   and `config.apprentice_runner`), a call that the Ruby implementation answered returns that result, and `Apprentice.shadow`
   also runs the LLM path (`Invoker` directly, never `invoke_llm`, so `squish_fallback` is not used). It doesn't run after
   `squish_when` routed the call, after `squish!`, when the Ruby path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
-  shadow run, the developer's own `when:`/`compare:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
+  shadow run, the developer's own `when:`/`compare:`/`key:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
   `error:` and a log warning, never to the caller. This is a deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
@@ -393,7 +393,7 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
-`squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `report:`) of `squishling` and
+`squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`) of `squishling` and
 `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
 `apprentice_runner`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
@@ -408,7 +408,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `RateLimitError#retry_after`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
 `max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
-report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
+report hook's keywords (`ruby:`, `llm:`, `match:`, `outcome:` with `Apprentice::OUTCOMES`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The experiment surface is public too: `squish_experiment` (`on:`) and its block (`hypothesis` with
 `lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with

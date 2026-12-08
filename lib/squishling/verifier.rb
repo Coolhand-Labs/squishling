@@ -149,6 +149,7 @@ module Squishling
 
         compare = settings[:compare]
         messages = compare ? KeywordCheck.compare_messages(compare, *@definition.input_names) : []
+        messages += KeywordCheck.key_messages(settings[:key]) if settings[:key]
         return messages if @definition.implemented?
 
         ["apprentice_mode: has no Ruby implementation to run alongside the LLM", *messages]
@@ -232,6 +233,24 @@ module Squishling
         return unless callable.lambda? && !parameters.map(&:first).intersect?(%i[req opt rest])
 
         "doesn't take the field's value as a positional argument"
+      end
+
+      # For an apprentice's key:, a Proc called as instance_exec(result, &proc): a lambda needs one positional slot for
+      # the result and no more required, and nothing may require a keyword.
+      def key_messages(callable)
+        parameters = callable.parameters
+        keywords = parameters.filter_map { |type, name| name if type == :keyreq }
+        messages = callable.lambda? ? key_positionals(parameters.map(&:first)) : []
+        messages << "requires #{keywords(keywords)}, but is called with the result alone" if keywords.any?
+        messages.map { |message| "apprentice_mode key: #{message}" }
+      end
+
+      def key_positionals(types)
+        required = types.count(:req)
+        return ["takes #{required} positional arguments, but is called with the result alone"] if required > 1
+        return [] if types.intersect?(%i[req opt rest])
+
+        ["doesn't take the result as a positional argument"]
       end
 
       # For an apprentice's compare:, a Proc called as instance_exec(ruby, llm, **inputs, &proc).

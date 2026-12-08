@@ -10,12 +10,17 @@ module Squishling
   #   squishling apprentice_mode: { when: ->(**) { rand < 0.05 }, report: ->(match:, metadata:, **) { ... } }
   #
   # A shadow run never changes what the caller gets: its failures (the LLM's, a setup mistake, or an exception from
-  # when:, compare: or squish_validate) are reported as the hook's error:, never raised, and squish_fallback is not
-  # used. Only the report hook's (and an outer-loop agent's) own exceptions propagate, on the inline runner.
+  # when:, compare:, key: or squish_validate) are reported as the hook's error:, never raised, and squish_fallback is
+  # not used. Only the report hook's (and an outer-loop agent's) own exceptions propagate, on the inline runner.
   module Apprentice
-    KEYS = %i[when compare report].freeze
+    KEYS = %i[when compare key report].freeze
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
-    REPORT_KEYWORDS = %i[ruby llm match error inputs metadata].freeze
+    REPORT_KEYWORDS = %i[ruby llm match outcome error inputs metadata].freeze
+    # What a shadow run's answer was next to the Ruby one's, when key: names the answer (see .outcome); a run that
+    # failed (the LLM, or your own key:, compare:, or squish_validate raised) is :apprentice_error.
+    OUTCOMES = %i[same both_empty baseline_only apprentice_only different apprentice_error].freeze
+    # The outcomes that count as a match when key: decides it (no compare:).
+    AGREED = %i[same both_empty].freeze
     RUNNERS = %i[inline thread].freeze
     # The arm an apprentice's requests are tagged with (see #experiment_key).
     ARM = :apprentice
@@ -43,8 +48,9 @@ module Squishling
     # An apprentice_mode: setting, or nil to inherit: false (off), true (on, with the defaults), or a Hash of when:
     # (a Proc, evaluated against the instance with the inputs as keywords; truthy runs the LLM alongside),
     # compare: (a Proc, evaluated against the instance with the Ruby and LLM results and the inputs as keywords;
-    # truthy for a match) and report: (a callable taking keywords, see REPORT_KEYWORDS; false silences an inherited
-    # one). A nil value is the same as leaving the key out.
+    # truthy for a match), key: (a Proc, evaluated against the instance with one result, giving its answer, which
+    # classifies the run, see .outcome) and report: (a callable taking keywords, see REPORT_KEYWORDS; false silences
+    # an inherited one). A nil value is the same as leaving the key out.
     def normalize(value, where)
       return value if value.nil? || value == false
       return {}.freeze if value == true
@@ -55,7 +61,7 @@ module Squishling
       end
 
       settings = known_keys(value, where).compact # nil inherits, as at every other level; false turns a hook off
-      %i[when compare].each { |key| check_proc(settings[key], "#{where} apprentice_mode #{key}:") }
+      %i[when compare key].each { |key| check_proc(settings[key], "#{where} apprentice_mode #{key}:") }
       validate_report(settings[:report], "#{where} apprentice_mode")
       settings.freeze
     end
@@ -131,6 +137,26 @@ module Squishling
     # Keeps an error a background run can't absorb or raise (see #unabsorbable?) until the next #drain raises it.
     def hold(error)
       LOCK.synchronize { (@held ||= []) << error }
+    end
+
+    # How the LLM's answer compares with the Ruby one's, each what key: extracted from its result: :both_empty when
+    # neither has one, :baseline_only or :apprentice_only when only one does, else :same or :different (compared as
+    # plain data, like two results). See .empty_answer?.
+    def outcome(ruby_answer, llm_answer)
+      case [empty_answer?(ruby_answer), empty_answer?(llm_answer)]
+      when [true, true] then :both_empty
+      when [false, true] then :baseline_only
+      when [true, false] then :apprentice_only
+      else Schema.same?(ruby_answer, llm_answer) ? :same : :different
+      end
+    end
+
+    # Whether a key: answer is no answer: nil, a String of only whitespace, or an empty collection.
+    def empty_answer?(answer)
+      return true if answer.nil?
+      return answer.strip.empty? if answer.is_a?(String)
+
+      answer.respond_to?(:empty?) && answer.empty?
     end
 
     def clock

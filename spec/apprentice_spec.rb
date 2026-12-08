@@ -795,6 +795,134 @@ RSpec.describe "Squishling apprentice mode" do
     end
   end
 
+  describe "key: and the outcome" do
+    include Squishling::Testing::RSpec
+
+    let(:matcher) do
+      Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: { key: lambda(&:item_id) }
+        purpose "Match the line to a ledger item."
+        output_schema do
+          optional(:item_id) { string }
+          string :note
+        end
+
+        def self.to_s = "LineMatcher"
+
+        def call(line:)
+          { item_id: line.start_with?("known") ? "item-1" : nil, note: "ruby" }
+        end
+      end
+    end
+
+    def shadow(line, reply)
+      fake_squishling { |script| script.apprentice.reply(**reply) }
+      capture = with_apprentice { matcher.call(line:) }
+      sole(capture.reports)
+    end
+
+    {
+      same: ["known line", { item_id: "item-1", note: "llm" }, true],
+      both_empty: ["unknown line", { item_id: nil, note: "llm" }, true],
+      baseline_only: ["known line", { item_id: "  ", note: "llm" }, false],
+      apprentice_only: ["unknown line", { item_id: "item-9", note: "llm" }, false],
+      different: ["known line", { item_id: "item-2", note: "llm" }, false]
+    }.each do |outcome, (line, reply, match)|
+      it "classifies a shadow run as #{outcome}, and compares the answers, not the whole results" do
+        report = shadow(line, reply)
+
+        expect(report).to have_attributes(outcome:, match:, error: nil)
+      end
+    end
+
+    it "classifies a failed shadow run as apprentice_error, with no match" do
+      fake_squishling { |script| script.apprentice.fail(:server_error) }
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil)
+      expect(sole(capture.reports).error).to be_a(Squishling::LLMError)
+    end
+
+    it "reports a key: that raises as apprentice_error, never to the caller" do
+      matcher.squishling(apprentice_mode: { key: ->(result) { result.item_id.fetch(0) } })
+      fake_squishling { |script| script.apprentice.reply(item_id: "item-1", note: "llm") }
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil)
+      expect(sole(capture.reports).error).to be_a(NoMethodError)
+    end
+
+    it "lets compare: decide the match, and key: only the outcome" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), compare: ->(*, **) { true } })
+
+      report = shadow("known line", { item_id: "item-2", note: "llm" })
+
+      expect(report).to have_attributes(outcome: :different, match: true)
+    end
+
+    it "gives the report hook outcome:, and nil without a key:" do
+      seen = []
+      hook = ->(outcome:, match:) { seen << [outcome, match] }
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), report: hook })
+      fake_squishling { |script| script.apprentice.reply(item_id: "item-2", note: "llm") }
+
+      matcher.call(line: "known line")
+      matcher.squishling(apprentice_mode: { report: hook })
+      matcher.call(line: "known line")
+
+      expect(seen).to eq([[:different, false], [nil, false]])
+    end
+
+    it "treats nil, blank Strings, and empty collections as no answer" do
+      expect([nil, "", " \n", [], {}].map { |answer| Squishling::Apprentice.empty_answer?(answer) }).to all(be(true))
+      expect([0, false, "x", [nil]].map { |answer| Squishling::Apprentice.empty_answer?(answer) }).to all(be(false))
+      expect(Squishling::Apprentice.outcome({ "id" => 1 }, { id: 1 })).to eq(:same)
+      expect(Squishling::Apprentice::OUTCOMES).to eq(
+        %i[same both_empty baseline_only apprentice_only different apprentice_error]
+      )
+    end
+
+    it "is checked by verify: key: takes the result alone" do
+      broken = squishling_class do
+        def self.to_s = "BadKey"
+        squishling model: "test-model", purpose: "Match."
+        squish :call, apprentice_mode: { key: ->(ruby, llm) { [ruby, llm] } } do
+          string :item_id
+        end
+        squish :bare, apprentice_mode: { key: -> { :none } } do
+          string :item_id
+        end
+        squish :named, apprentice_mode: { key: proc { |result, scope:| [result, scope] } } do
+          string :item_id
+        end
+        squish :fine, apprentice_mode: { key: ->(result, *) { result.item_id } } do
+          string :item_id
+        end
+        def call(line:) = { item_id: line }
+        def bare(line:) = { item_id: line }
+        def named(line:) = { item_id: line }
+        def fine(line:) = { item_id: line }
+      end
+
+      messages = Squishling.verify(broken).problems.map { |problem| "#{problem.label} #{problem.message}" }
+
+      expect(messages).to contain_exactly(
+        "BadKey#call apprentice_mode key: takes 2 positional arguments, but is called with the result alone",
+        "BadKey#bare apprentice_mode key: doesn't take the result as a positional argument",
+        "BadKey#named apprentice_mode key: requires scope:, but is called with the result alone"
+      )
+    end
+
+    it "must be a Proc" do
+      expect { matcher.squishling(apprentice_mode: { key: :item_id }) }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_mode key: must be a Proc/)
+    end
+  end
+
   describe "the request that produced the result" do
     it "is the accepted attempt's, after a retry" do
       klass.squishling(escalation: [{ model: "test-model", attempts: 2 }])
