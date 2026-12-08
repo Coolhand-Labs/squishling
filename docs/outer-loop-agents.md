@@ -86,7 +86,7 @@ Anything else raises `ConfigurationError` when you assign it.
 | `call_id` | The squished call this request belongs to (a UUID, or your own id from [`with_call_id`](#supplying-your-own-call-id) or a [`call_id:` declaration](#declaring-the-call-id), shared by all its requests) |
 | `request_id` | This request: `"<call_id>.<n>"`, numbered in the order the call's requests start |
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
-| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. `nil` otherwise |
+| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. For an [apprentice's](apprentice.md#tags) shadow run: `"Class#method:apprentice"`, `:apprentice`, and the apprentice's fingerprint. `nil` otherwise |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
 `around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through

@@ -679,6 +679,58 @@ RSpec.describe "Squishling apprentice mode" do
     end
   end
 
+  describe "the experiment tags" do
+    include Squishling::Testing::RSpec
+
+    let(:calls) { [] }
+
+    before do
+      log = calls
+      Squishling.configure do |c|
+        c.outer_loop_agent = Object.new.tap do |agent|
+          agent.define_singleton_method(:around) { |call, &block| block.call.tap { log << call } }
+        end
+      end
+    end
+
+    it "tags an apprentice's requests as its own arm, and leaves a served call untagged" do
+      klass.squish_when { |text:| text.start_with?("?") }
+      llm = fake_squishling do |script|
+        script.apprentice.reply(priority: "high")
+        script.step(:any).reply(priority: "low")
+      end
+      squawked = []
+      Squishling.config.squawk = ->(metadata:, **) { squawked << metadata }
+
+      klass.call(text: "site down")
+      klass.call(text: "? served by the LLM")
+
+      shadow, served = calls
+      fingerprint = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+      expect(fingerprint).to match(/\A\h{12}\z/)
+      expect(shadow).to have_attributes(apprentice: true, experiment: "Triage#call:apprentice", arm: :apprentice,
+        fingerprint:)
+      expect(served).to have_attributes(apprentice: false, experiment: nil, arm: nil, fingerprint: nil)
+      expect(squawked.first).to include(experiment: "Triage#call:apprentice", arm: :apprentice, fingerprint:,
+        rescued: false)
+      expect(squawked.last).not_to include(:experiment, :arm, :fingerprint)
+      expect(llm.requests_for(arm: :apprentice).size).to eq(1)
+    end
+
+    it "keeps the fingerprint while the configuration holds, and changes it with the model or the purpose" do
+      fingerprint = -> { klass.squishling_definition(:call).apprentice_tags[:fingerprint] }
+      before = fingerprint.call
+
+      expect(fingerprint.call).to eq(before)
+      klass.squishling(model: "other-model")
+      expect(fingerprint.call).not_to eq(before)
+      klass.squishling(model: "test-model")
+      expect(fingerprint.call).to eq(before)
+      klass.purpose "Classify the ticket, carefully."
+      expect(fingerprint.call).not_to eq(before)
+    end
+  end
+
   describe "the request that produced the result" do
     it "is the accepted attempt's, after a retry" do
       klass.squishling(escalation: [{ model: "test-model", attempts: 2 }])
