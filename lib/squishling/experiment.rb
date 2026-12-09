@@ -107,6 +107,20 @@ module Squishling
         end
       end
 
+      # Each problem with a challenger's arguments: against the method it tests: a key naming an argument the method
+      # doesn't have, or a transform whose shape doesn't accept the value and the inputs (like a field's validate:
+      # rule). Shared by the eager check (Experiment#check_argument_names, when the method's inputs are already
+      # known) and the deferred one (Verifier::ExperimentCheck#argument_messages, otherwise). [] when the method
+      # takes ** (open): neither can be known.
+      def argument_problems(definition, arguments)
+        return [] if arguments.empty?
+
+        names, open = definition.input_names
+        return [] if open
+
+        unknown_argument_messages(arguments.keys, names) + argument_shape_messages(arguments, names)
+      end
+
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
       # offset.
       def time(value, where)
@@ -132,6 +146,21 @@ module Squishling
         return on.to_sym if on.is_a?(Symbol) || on.is_a?(String)
 
         raise ConfigurationError, "#{where} on: must name a squished method, got #{on.inspect}"
+      end
+
+      def unknown_argument_messages(keys, names)
+        unknown = keys - names
+        return [] if unknown.empty?
+
+        ["challenger arguments: names #{unknown.map(&:inspect).join(', ')}, which " \
+         "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method (inputs: #{names.join(', ')})"]
+      end
+
+      def argument_shape_messages(arguments, names)
+        arguments.flat_map do |name, transform|
+          Verifier::KeywordCheck.value_messages(transform, names, false)
+            .map { |message| "challenger arguments: #{name.inspect} #{message}" }
+        end
       end
 
       def zone
@@ -271,31 +300,19 @@ module Squishling
     end
 
     # Checks the challenger's settings exactly as squish! would, its redeclared fields against the schema of the
-    # method it tests, and its arguments: keys against the method's inputs, all when the method is known and declared
-    # already (verify checks them otherwise), so a mistake fails here, not on a call.
+    # method it tests, and its arguments: keys and transforms against the method's inputs, all when the method is
+    # known and declared already (verify checks them otherwise), so a mistake fails here, not on a call.
     def check_challenger(method)
       declared = method && owner.squished_methods.key?(method)
       base = declared ? owner.squishling_definition(method) : Definition.new(klass: owner, name: method || :call)
       challenger = base.for_challenger(nil, self)
       challenger.call_schema if declared && challenger.schema
-      check_argument_names(base) if declared
+      check_arguments(base) if declared
     end
 
-    # An arguments: key naming an argument the method doesn't have, checked as soon as the method's inputs are known
-    # (not when the method takes **, which could name anything).
-    def check_argument_names(definition)
-      return if @challenger.arguments.empty?
-
-      names, open = definition.input_names
-      return if open
-
-      unknown = @challenger.arguments.keys - names
-      return if unknown.empty?
-
-      raise ConfigurationError, "#{definition.label} challenger arguments: names " \
-                                "#{unknown.map(&:inspect).join(', ')}, which " \
-                                "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method " \
-                                "(inputs: #{names.join(', ')})"
+    def check_arguments(definition)
+      message = Experiment.argument_problems(definition, @challenger.arguments).first
+      raise ConfigurationError, "#{definition.label} #{message}" if message
     end
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent

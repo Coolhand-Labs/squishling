@@ -64,12 +64,7 @@ module Squishling
         return "must respond to call, got #{rule.inspect}" unless rule.respond_to?(:call)
         return unless rule.is_a?(Proc)
 
-        parameters = rule.parameters
-        KeywordCheck.missing_value_slot(rule, parameters) || (rule_keyword_problem(rule, parameters, names) unless open)
-      end
-
-      def rule_keyword_problem(rule, parameters, names)
-        KeywordCheck.missing_keywords(parameters, names) || KeywordCheck.unaccepted_keywords(rule, parameters, names)
+        KeywordCheck.value_messages(rule, names, open).first
       end
 
       # The escalation, generation params, and squawk this method resolves to across method, class, and config.
@@ -232,6 +227,37 @@ module Squishling
         return unless callable.lambda? && !parameters.map(&:first).intersect?(%i[req opt rest])
 
         "doesn't take the field's value as a positional argument"
+      end
+
+      # A lambda with the value's slot filled still needs either a keyword parameter (so the inputs land there) or
+      # a second positional (opt or rest, which catches them as a trailing Hash): with only the value's own required
+      # slot and no keywords declared, any inputs at all raise ArgumentError, not just an unknown one. Moot when the
+      # method truly takes none (open: it might, so still checked then).
+      def missing_keyword_slot(callable, parameters, inputs, open)
+        return unless callable.lambda? && (open || inputs.any?)
+
+        types = parameters.map(&:first)
+        return if types.include?(:keyrest) || types.intersect?(Squawk::KEYWORD_TYPES)
+
+        positional = %i[req opt rest]
+        return if types.count { |type| positional.include?(type) } > 1
+
+        "doesn't accept the method's inputs as keywords (add **)"
+      end
+
+      # Messages for a Proc called as instance_exec(value, **inputs, &callable): a positional slot for the value,
+      # then the inputs as keywords (none, when open). Shared by a field's validate: rule and a challenger's
+      # arguments: transform (see Experiment.argument_problems), both called this way.
+      def value_messages(callable, inputs, open)
+        parameters = callable.parameters
+        message = missing_value_slot(callable, parameters) ||
+                  missing_keyword_slot(callable, parameters, inputs, open) ||
+                  (value_keyword_problem(callable, parameters, inputs) unless open)
+        message ? [message] : []
+      end
+
+      def value_keyword_problem(callable, parameters, inputs)
+        missing_keywords(parameters, inputs) || unaccepted_keywords(callable, parameters, inputs)
       end
 
       # For an apprentice's compare:, a Proc called as instance_exec(ruby, llm, **inputs, &proc).

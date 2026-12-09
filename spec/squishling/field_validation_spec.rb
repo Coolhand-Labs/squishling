@@ -283,6 +283,14 @@ RSpec.describe Squishling::FieldValidation do
         .to include(a_string_matching(/validate: rule of file doesn't take the field's value/))
     end
 
+    it "reports a lambda rule that forgot **, which raises ArgumentError on a real call, not just at verify" do
+      klass.output_schema { string :file, validate: ->(value) { value.length < 5 ? nil : "too long" } }
+      klass.class_eval { def call(files:) = files }
+
+      expect(Squishling.verify(klass).problems.map(&:message))
+        .to include(a_string_matching(/validate: rule of file doesn't accept the method's inputs as keywords/))
+    end
+
     it "passes a sound rule" do
       expect(Squishling.verify(klass)).to be_ok
     end

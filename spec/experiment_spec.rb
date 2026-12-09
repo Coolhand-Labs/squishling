@@ -364,6 +364,42 @@ RSpec.describe "Squishling experiments" do
           "challenger arguments: names :bogus, which is not an input of the method (inputs: text)"
         )
       end
+
+      it "raises at class load for a transform that forgot ** and would crash a real call" do
+        expect do
+          Class.new do
+            include Squishling
+
+            squishling model: "sonnet"
+            purpose "Triage."
+            output_schema { string :priority }
+
+            def self.to_s = "Triage"
+
+            def call(text:) = { priority: text }
+
+            squish_experiment :haiku do
+              hypothesis "x", lowers: :cost
+              window ends_at: "2999-01-01"
+              challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
+            end
+          end
+        end.to raise_error(Squishling::ConfigurationError,
+          "Triage#call challenger arguments: :text doesn't accept the method's inputs as keywords (add **)")
+      end
+
+      it "defers a transform's own shape problem to Squishling.verify when the method isn't declared yet" do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
+        end
+        klass.define_method(:call) { |text:| { priority: text } }
+
+        expect(Squishling.verify(klass).problems.map(&:message)).to include(
+          "challenger arguments: :text doesn't accept the method's inputs as keywords (add **)"
+        )
+      end
     end
 
     it "checks an override against the method it tests, leaving an experiment without a method to verify" do
