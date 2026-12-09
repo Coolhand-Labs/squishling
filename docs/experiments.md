@@ -59,9 +59,9 @@ use one or the other, never both. Together they form a sequence:
 
 ## Declaring it
 
-`squish_experiment name, on: method_name do ... end` goes in the class body. `on:` names the squished method it
-tests. You may leave it out only when the class has exactly one squished method. A subclass inherits its parent's
-experiments.
+`squish_experiment name, on: method_name, goal: "..." do ... end` goes in the class body. `on:` names the squished
+method it tests. You may leave it out only when the class has exactly one squished method. `goal:` is optional (see
+[The goal](#the-goal)). A subclass inherits its parent's experiments.
 
 | Inside the block | Meaning |
 |---|---|
@@ -71,7 +71,8 @@ experiments.
 | `challenger traffic_percent:, **changes` | The challenger, declared exactly once. `traffic_percent:` is the share of units it gets (above 0, below 100), and the champion gets the rest. An optional block holds an [`output_schema_override`](#redeclaring-fields-output_schema_override) |
 
 A mistake in the block raises `ConfigurationError` when the class loads: a missing part, two challengers, a
-`traffic_percent:` out of range, a key the challenger can't change, or a signal named twice.
+`traffic_percent:` out of range, a key the challenger can't change, or a signal named twice. So does a `goal:` that
+isn't a String, is blank, or is over 2,000 characters.
 [`Squishling.verify`](verifying.md) checks the rest before any call (see [Verifying](#verifying)).
 
 The experiment's **key** is `"Class#method/name"` (`"Billing::TicketTriage#call!/haiku_is_enough"`), the name the
@@ -322,6 +323,29 @@ hypothesis "The model handles DHL as well as the DHL parser", holds: [:feedback,
 
 Squishling doesn't judge the hypothesis. It sends it to the outer-loop agent, and runs the test until its end date.
 
+### The goal
+
+The hypothesis is what you believe; `goal:` is why the test is worth running: the decision it informs, and what a
+wrong call would cost. That is what an advisor needs in order to say whether a result is good enough to act on, and it
+is best known by whoever declares the test.
+
+```ruby
+squish_experiment :haiku_is_enough,
+  goal: "Move triage to Haiku to cut cost; a misrouted ticket costs a day, so only switch if it misroutes no more." do
+  hypothesis "Haiku triages as well as Sonnet, for less", lowers: :cost, holds: [:feedback, :failures]
+  window ends_at: "2026-12-21"
+  challenger traffic_percent: 20, model: "claude-haiku-4-5"
+end
+```
+
+It is a String of at most 2,000 characters. Squishling only passes it on: the outer-loop agent gets it as the
+exposure's `goal`, and the [Coolhand agent](coolhand.md#registration-exposures-and-endings) sends it as `goal` in the
+experiment's registration, where Coolhand's experiment advisor judges the test against it. **It is sent to Coolhand,
+and from there to Coolhand's advisor LLM, so keep secrets, credentials, and personal data out of it.** An
+[apprentice](apprentice.md#stating-the-goal) takes a `goal:` too.
+
+The goal isn't part of the [fingerprint](#fingerprints), so rewording it mid-test doesn't start a new treatment.
+
 ### Signals
 
 | Signal | What it is | Who knows it |
@@ -353,6 +377,7 @@ class MyAgent
     exposure.arm             # :challenger, or :champion
     exposure.fingerprint     # "3f9a1c2b4d5e"
     exposure.hypothesis      # text, lowers, raises, holds
+    exposure.goal            # the declared goal:, or nil
     exposure.unit_bucket     # 0-9999: the assignment bucket the call's unit fell in
     exposure.traffic_percent # the challenger's share when the call was assigned
     exposure.call_id         # joins to the call's request_ids, and to feedback the agent collects later
@@ -455,7 +480,8 @@ To crown the challenger, make its change part of the method's declaration and de
 The challenger carries a **fingerprint**, a short hash of what it changes and how calls are split. If someone edits
 the challenger mid-experiment, its fingerprint changes. The metadata shows the change, so the outer-loop agent can
 tell the two treatments apart instead of mixing them. Ramping `traffic_percent:` doesn't change the fingerprint, since
-the treatment is the same.
+the treatment is the same, and neither does editing the hypothesis or the [goal](#the-goal), which describe the test
+rather than change it.
 
 A Proc's behavior can't be hashed, so a `squish:` rule or a `split_by` Proc counts by where it is defined (file and
 line). Editing a rule's body without moving it doesn't change the fingerprint. To mark a change to a rule, rename the
@@ -476,7 +502,7 @@ An [apprentice's](apprentice.md#tags) shadow run fills the same `Call` and `squa
 `"Class#method:apprentice"` on the `:apprentice` arm, so a third `arm` value can appear beside `:champion` and
 `:challenger`.
 
-The hypothesis, the experiment's name, and the arm never go to the provider.
+The hypothesis, the goal, the experiment's name, and the arm never go to the provider.
 
 ## Verifying
 

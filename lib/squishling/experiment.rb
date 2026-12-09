@@ -17,6 +17,8 @@ module Squishling
     CONTRACT = %i[output_schema schema validate fallback sanitize when squish_when squawk squawk_on apprentice_mode
                   call_id].freeze
     NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
+    # The longest goal: an experiment's or an apprentice's (see .goal).
+    MAX_GOAL_LENGTH = 2_000
     # A challenger's squish: when it declares none (the champion's squish_when decides).
     UNSET = Object.new.tap { |unset| def unset.inspect = "UNSET" }.freeze
 
@@ -58,13 +60,30 @@ module Squishling
 
     class << self
       # Builds an experiment from a squish_experiment block. Raises ConfigurationError for any mistake in it.
-      def declare(owner, name, on, &block)
+      def declare(owner, name, on, goal, &block)
         where = "#{owner} squish_experiment #{name.inspect}"
         raise ConfigurationError, "#{where} needs a block" unless block
 
+        goal = self.goal(goal, "#{where} goal:")
         builder = Builder.new(where)
         builder.instance_eval(&block)
-        builder.build(owner:, name: check_name(name, where), target: check_on(on, where))
+        builder.build(owner:, name: check_name(name, where), target: check_on(on, where), goal:)
+      end
+
+      # A goal: what decision the test informs, and what a mistake costs, in prose, for the outer-loop agent (an
+      # experiment's or an apprentice's). nil when none is given; otherwise stripped, as UTF-8, frozen. Raises
+      # ConfigurationError, named by what, for anything but non-blank text of at most MAX_GOAL_LENGTH characters.
+      def goal(value, what)
+        return if value.nil?
+        unless value.is_a?(String)
+          raise ConfigurationError, "#{what} must be a String, got #{Appendices.describe(value)}"
+        end
+
+        text = goal_text(value, what)
+        raise ConfigurationError, "#{what} is blank; leave it out instead" if text.empty?
+        return text.freeze if text.length <= MAX_GOAL_LENGTH
+
+        raise ConfigurationError, "#{what} must be at most #{MAX_GOAL_LENGTH} characters, got #{text.length}"
       end
 
       # Runs the block with every call of the class's (and its subclasses') experiment on the given arm, whatever its
@@ -122,6 +141,15 @@ module Squishling
 
       private
 
+      def goal_text(value, what)
+        text = value.encoding == Encoding::UTF_8 ? value : value.encode(Encoding::UTF_8)
+        raise EncodingError unless text.valid_encoding?
+
+        text.strip
+      rescue EncodingError
+        raise ConfigurationError, "#{what} must be valid text"
+      end
+
       def check_name(name, where)
         return name.to_sym if (name.is_a?(Symbol) || name.is_a?(String)) && name.to_s.match?(NAME)
 
@@ -160,13 +188,15 @@ module Squishling
       end
     end
 
-    attr_reader :owner, :name, :target, :hypothesis, :starts_at, :ends_at, :squawk_on_end, :split, :challenger,
-      :fingerprint
+    attr_reader :owner, :name, :target, :goal, :hypothesis, :starts_at, :ends_at, :squawk_on_end, :split,
+      :challenger, :fingerprint
 
-    def initialize(owner:, name:, target:, hypothesis:, starts_at:, ends_at:, squawk_on_end:, split:, challenger:)
+    def initialize(owner:, name:, target:, hypothesis:, starts_at:, ends_at:, squawk_on_end:, split:, challenger:,
+      goal: nil)
       @owner = owner
       @name = name
       @target = target
+      @goal = goal
       @hypothesis = hypothesis
       @starts_at = starts_at
       @ends_at = ends_at
@@ -232,7 +262,7 @@ module Squishling
 
     # The fields an Exposure takes from the experiment, for the method labelled label.
     def details(label)
-      { experiment: key(label), name:, label:, fingerprint:, hypothesis:, starts_at:, ends_at:,
+      { experiment: key(label), name:, label:, fingerprint:, goal:, hypothesis:, starts_at:, ends_at:,
         traffic_percent: challenger.traffic_percent, unit:, challenger: challenger_summary, squawk_on_end: }
     end
 
@@ -282,7 +312,7 @@ module Squishling
     end
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent
-    # (a ramp is the same treatment on more units) or the hypothesis.
+    # (a ramp is the same treatment on more units), the hypothesis, or the goal (editing either restates the same test).
     def fingerprint_source = { challenger: challenger.changes, split: unit }
 
     # The squish_experiment block (instance_eval'd): hypothesis, runs, split, and one challenger.
@@ -353,13 +383,13 @@ module Squishling
         raise ConfigurationError, "#{@where} challenger changes nothing; give it the one thing it tests"
       end
 
-      def build(owner:, name:, target:)
+      def build(owner:, name:, target:, goal:)
         raise ConfigurationError, "#{@where} needs a hypothesis" unless @hypothesis
         raise ConfigurationError, "#{@where} needs a window with ends_at:" unless @ends_at
         raise ConfigurationError, "#{@where} needs a challenger" unless @challenger
 
-        Experiment.new(owner:, name:, target:, hypothesis: @hypothesis, starts_at: @starts_at, ends_at: @ends_at,
-          squawk_on_end: @squawk_on_end, split: @split, challenger: @challenger)
+        Experiment.new(owner:, name:, target:, goal:, hypothesis: @hypothesis, starts_at: @starts_at,
+          ends_at: @ends_at, squawk_on_end: @squawk_on_end, split: @split, challenger: @challenger)
       end
 
       private

@@ -443,6 +443,13 @@ RSpec.describe "Squishling apprentice mode" do
       expect { klass.squishling(apprentice_mode: { report_baseline_output: "no" }) }
         .to raise_error(Squishling::ConfigurationError,
           /report_baseline_output: must be true or false, got an instance of String/)
+      expect { klass.squishling(apprentice_mode: { goal: :accuracy }) }
+        .to raise_error(Squishling::ConfigurationError, "Triage apprentice_mode goal: must be a String, got :accuracy")
+      expect { klass.squishling(apprentice_mode: { goal: "  " }) }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_mode goal: is blank/)
+      expect { klass.squish(:other, apprentice_mode: { goal: "x" * 2_001 }) }
+        .to raise_error(Squishling::ConfigurationError,
+          "Triage squish apprentice_mode goal: must be at most 2000 characters, got 2001")
       expect { klass.squishling(apprentice_mode: "yes") }
         .to raise_error(Squishling::ConfigurationError, /apprentice_mode must be true, false, or a Hash/)
       expect { klass.squish(:other, apprentice_mode: :on) }
@@ -860,6 +867,39 @@ RSpec.describe "Squishling apprentice mode" do
         expect(on_method).to have_attributes(label: "Triage#ranked", ruby: (high if shared),
           report_baseline_output: shared)
       end
+    end
+
+    it "carries the goal:, the method's over the class's, and none where no level declares one" do
+      klass.squishling(apprentice_mode: { goal: "  Replace Ruby triage if the model agrees on urgent tickets. " })
+      klass.class_eval do
+        squish :ranked, apprentice_mode: { goal: "Rank like the Ruby ranker." }
+        squish :plain, apprentice_mode: { when: ->(**) { true } }
+        def ranked(text:) = { priority: text }
+        def plain(text:) = { priority: text }
+      end
+      # A subclass's own apprentice_mode: replaces its parent's Hash, goal: included.
+      bare = Class.new(klass) { squishling apprentice_mode: true }
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+      klass.new.ranked(text: "site down")
+      klass.new.plain(text: "site down")
+      bare.call(text: "site down")
+
+      expect(reviews.map(&:goal)).to eq([
+        "Replace Ruby triage if the model agrees on urgent tickets.", "Rank like the Ruby ranker.",
+        "Replace Ruby triage if the model agrees on urgent tickets.", nil
+      ])
+    end
+
+    it "leaves the goal: out of the fingerprint, so editing it doesn't start a new shadow test" do
+      fingerprint = -> { klass.squishling_definition(:call).apprentice_tags[:fingerprint] }
+      before = fingerprint.call
+
+      klass.squishling(apprentice_mode: { goal: "Decide whether the model can replace the Ruby triage." })
+      expect(fingerprint.call).to eq(before)
+      klass.squishling(apprentice_mode: { goal: "A reworded goal." })
+      expect(fingerprint.call).to eq(before)
     end
 
     it "takes only true or false for config.apprentice_report_baseline_output, and defaults to true" do

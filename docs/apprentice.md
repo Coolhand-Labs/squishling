@@ -41,7 +41,7 @@ serves a share of real calls, judged on its own feedback. A method uses apprenti
 | Value | Meaning |
 |---|---|
 | `true` | On, with the defaults: every call, exact comparison, the configured `apprentice_report` |
-| a Hash | On, with any of `when:`, `compare:`, `key:`, `report:`, `report_baseline_output:` (below) |
+| a Hash | On, with any of `when:`, `compare:`, `key:`, `report:`, `report_baseline_output:`, `goal:` (below) |
 | `false` | Off, for a method or subclass that would otherwise inherit it |
 
 A method's Hash is merged over the class's key by key, so a class can set the `report:` and one method its own `when:`.
@@ -53,6 +53,7 @@ A method's Hash is merged over the class's key by key, so a class can set the `r
 | `key:` | one result, evaluated against the instance; returns the result's answer (see [Classifying disagreements](#classifying-disagreements)) | none: no `outcome` |
 | `report:` | keywords (below); it gets only those it declares, or all with `**`. `false` silences an inherited one. | `config.apprentice_report` |
 | `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
+| `goal:` | not called: a String of at most 2,000 characters saying what decision the shadow test informs (see [Stating the goal](#stating-the-goal)) | none |
 
 ```ruby
 squish :categorize,
@@ -241,6 +242,29 @@ The method's setting wins over the class's, and the class's over the config's, s
 the rest are kept in, or the reverse. A subclass that declares its own `apprentice_mode:` replaces its parent's whole
 Hash rather than merging with it, so it must repeat `report_baseline_output: false` to keep the parent's opt-out. Where it is `false`, no outer-loop agent is given the result: the exposure has no
 `baseline_output`, and a mismatch's feedback no `revised_output`.
+
+### Stating the goal
+
+`goal:` says, in prose, what the shadow test is for: the decision it informs, and what a wrong call would cost. It is
+not a setting of the shadow run, and changes nothing about how it runs or is compared. It goes on the class or the
+method like the other keys (a method's wins), and is checked when the class loads: a String that isn't blank, of at
+most 2,000 characters.
+
+```ruby
+squishling apprentice_mode: {
+  goal: "Replace Ruby receipt matching; a wrong match costs a refund, so only switch if the model is at least as " \
+        "accurate on receipts over $500."
+}
+```
+
+An outer-loop agent gets it as the review's `goal` (see [Apprentice reviews](outer-loop-agents.md#apprentice-reviews)),
+and the [Coolhand agent](coolhand.md#shadow-tests-paired-exposures) sends it as `goal` in the shadow test's
+registration, where Coolhand's experiment advisor judges the results against it. It is never sent to the model's
+provider. **It is sent to Coolhand, and from there to Coolhand's advisor LLM, so keep secrets, credentials, and
+personal data out of it.**
+
+The goal isn't part of the [fingerprint](#tags), so rewording it doesn't start a new shadow test: each process sends
+the goal it was deployed with when it registers.
 
 ## Turning it off
 

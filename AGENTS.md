@@ -399,7 +399,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`,
-`report_baseline_output:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
+`report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
 `apprentice_runner`, `apprentice_report_baseline_output`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
@@ -415,7 +415,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `outcome:` with `Apprentice::OUTCOMES`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
-and `squish`. The experiment surface is public too: `squish_experiment` (`on:`) and its block (`hypothesis` with
+and `squish`. The experiment surface is public too: `squish_experiment` (`on:`, `goal:`) and its block (`hypothesis` with
 `lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with
 `traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, and
 `output_schema_override` with the schema DSL), `Experiment::Hypothesis`, an outer-loop agent's optional

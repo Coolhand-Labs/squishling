@@ -160,6 +160,17 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(mismatched.to_s).not_to include('"low"')
     end
 
+    it "sends the apprentice's goal: with the shadow registration, never with an exposure" do
+      goal = "Replace Ruby receipt matching only if it is as accurate on receipts over $500."
+      klass.squishling(apprentice_mode: { goal: })
+      fake_squishling { |script| script.apprentice.reply(reply(priority: "high")) }
+
+      klass.call(text: "site down")
+
+      expect(registrations.first).to include(traffic_mode: "shadow", fingerprint:, goal:)
+      expect(exposures.first).not_to have_key(:goal)
+    end
+
     it "keeps sending today's feedback beside the exposure" do
       fake_squishling { |script| script.apprentice.reply(reply(priority: "high"), reply(priority: "low")) }
 
