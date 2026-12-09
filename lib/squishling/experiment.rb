@@ -17,7 +17,7 @@ module Squishling
     CONTRACT = %i[output_schema schema validate fallback sanitize when squish_when squawk squawk_on apprentice_mode
                   call_id].freeze
     NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
-    # The longest goal: an experiment's or an apprentice's (see .goal).
+    # The longest goal: an experiment's or an apprentice's (see .normalize_goal).
     MAX_GOAL_LENGTH = 2_000
     # A challenger's squish: when it declares none (the champion's squish_when decides).
     UNSET = Object.new.tap { |unset| def unset.inspect = "UNSET" }.freeze
@@ -60,11 +60,11 @@ module Squishling
 
     class << self
       # Builds an experiment from a squish_experiment block. Raises ConfigurationError for any mistake in it.
-      def declare(owner, name, on, goal, &block)
+      def declare(owner, name, on, goal: nil, &block)
         where = "#{owner} squish_experiment #{name.inspect}"
         raise ConfigurationError, "#{where} needs a block" unless block
 
-        goal = self.goal(goal, "#{where} goal:")
+        goal = normalize_goal(goal, "#{where} goal:")
         builder = Builder.new(where)
         builder.instance_eval(&block)
         builder.build(owner:, name: check_name(name, where), target: check_on(on, where), goal:)
@@ -73,13 +73,16 @@ module Squishling
       # A goal: what decision the test informs, and what a mistake costs, in prose, for the outer-loop agent (an
       # experiment's or an apprentice's). nil when none is given; otherwise stripped, as UTF-8, frozen. Raises
       # ConfigurationError, named by what, for anything but non-blank text of at most MAX_GOAL_LENGTH characters.
-      def goal(value, what)
+      # Shared with Apprentice.normalize; not public API.
+      def normalize_goal(value, what)
         return if value.nil?
         unless value.is_a?(String)
           raise ConfigurationError, "#{what} must be a String, got #{Appendices.describe(value)}"
         end
 
-        text = goal_text(value, what)
+        text = utf8(value)&.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
+        raise ConfigurationError, "#{what} must be valid text" unless text
+
         raise ConfigurationError, "#{what} is blank; leave it out instead" if text.empty?
         return text.freeze if text.length <= MAX_GOAL_LENGTH
 
@@ -139,16 +142,20 @@ module Squishling
         end
       end
 
-      private
-
-      def goal_text(value, what)
-        text = value.encoding == Encoding::UTF_8 ? value : value.encode(Encoding::UTF_8)
-        raise EncodingError unless text.valid_encoding?
-
-        text.strip
+      # A String as valid UTF-8 text, or nil when it isn't valid text: one of another encoding is converted, and
+      # binary bytes that are valid UTF-8 are read as it. For a unit and a goal; not public API.
+      def utf8(text)
+        converted = case text.encoding
+                    when Encoding::UTF_8 then text
+                    when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
+                    else text.encode(Encoding::UTF_8)
+        end
+        converted if converted.valid_encoding?
       rescue EncodingError
-        raise ConfigurationError, "#{what} must be valid text"
+        nil
       end
+
+      private
 
       def check_name(name, where)
         return name.to_sym if (name.is_a?(Symbol) || name.is_a?(String)) && name.to_s.match?(NAME)
@@ -286,19 +293,7 @@ module Squishling
       return value.to_s if value.is_a?(Integer)
       return unless value.is_a?(String) || value.is_a?(Symbol)
 
-      text = value.to_s
-      text = utf8(text)
-      text.valid_encoding? ? text : nil
-    rescue EncodingError
-      nil
-    end
-
-    def utf8(text)
-      case text.encoding
-      when Encoding::UTF_8 then text
-      when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
-      else text.encode(Encoding::UTF_8)
-      end
+      Experiment.utf8(value.to_s)
     end
 
     # Checks the challenger's settings exactly as squish! would, and its redeclared fields against the schema of the

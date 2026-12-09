@@ -68,8 +68,8 @@ module Squishling
     # classifies the run, see .outcome), report: (a callable taking keywords, see REPORT_KEYWORDS; false silences
     # an inherited one), report_baseline_output: (true, or false to keep the Ruby result from every outer-loop
     # agent, see Review#ruby; config.apprentice_report_baseline_output when left out) and goal: (what decision the
-    # shadow test informs, in prose, see Experiment.goal; sent to the outer-loop agent, never part of the fingerprint).
-    # A nil value is the same as leaving the key out.
+    # shadow test informs, in prose, see Experiment.normalize_goal; sent to the outer-loop agent, never part of the
+    # fingerprint). A nil value is the same as leaving the key out.
     def normalize(value, where)
       return value if value.nil? || value == false
       return {}.freeze if value == true
@@ -83,7 +83,8 @@ module Squishling
       %i[when compare key].each { |key| check_proc(settings[key], "#{where} apprentice_mode #{key}:") }
       validate_report(settings[:report], "#{where} apprentice_mode")
       check_boolean(settings[:report_baseline_output], "#{where} apprentice_mode report_baseline_output:")
-      settings[:goal] = Experiment.goal(settings[:goal], "#{where} apprentice_mode goal:") if settings.key?(:goal)
+      goal = Experiment.normalize_goal(settings[:goal], "#{where} apprentice_mode goal:")
+      settings[:goal] = goal if goal
       settings.freeze
     end
 

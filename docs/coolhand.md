@@ -211,8 +211,9 @@ end date.
 - `window.starts_at` is when this process first reported a shadow run at the fingerprint. Every process registers on
   its own, so a restart or another worker sends the same fingerprint again with a later `starts_at`.
 - `goal` is the apprentice's [`goal:`](apprentice.md#stating-the-goal), left out when none is declared. It isn't part
-  of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint (from a process
-  started after the change).
+  of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint, from a process
+  started after the change (during a rolling deploy, old and new processes can send both versions). Coolhand's
+  experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key ignores it.
 
 **`experiment.exposure`** is sent once per shadow run, after the report hook, whether the run matched, differed, or
 failed. A call `when:` skips sends nothing.
@@ -401,7 +402,8 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `window.starts_at` is `null` when the experiment has no start. Both are sent in UTC, whatever zone the app read a
   date-only String in (see [Declaring it](experiments.md#declaring-it)).
 - `goal` is the experiment's [`goal:`](experiments.md#the-goal), left out when none is declared. Like the hypothesis,
-  it isn't part of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint.
+  it isn't part of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint,
+  from a process started after the change (during a rolling deploy, old and new processes can send both versions).
   Coolhand's experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key
   ignores it.
 

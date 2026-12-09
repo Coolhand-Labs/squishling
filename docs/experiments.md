@@ -72,7 +72,7 @@ method it tests. You may leave it out only when the class has exactly one squish
 
 A mistake in the block raises `ConfigurationError` when the class loads: a missing part, two challengers, a
 `traffic_percent:` out of range, a key the challenger can't change, or a signal named twice. So does a `goal:` that
-isn't a String, is blank, or is over 2,000 characters.
+isn't a String, is blank, isn't valid text, or is over 2,000 characters.
 [`Squishling.verify`](verifying.md) checks the rest before any call (see [Verifying](#verifying)).
 
 The experiment's **key** is `"Class#method/name"` (`"Billing::TicketTriage#call!/haiku_is_enough"`), the name the

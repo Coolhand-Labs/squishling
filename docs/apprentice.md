@@ -243,15 +243,20 @@ the rest are kept in, or the reverse. A subclass that declares its own `apprenti
 Hash rather than merging with it, so it must repeat `report_baseline_output: false` to keep the parent's opt-out. Where it is `false`, no outer-loop agent is given the result: the exposure has no
 `baseline_output`, and a mismatch's feedback no `revised_output`.
 
-### Stating the goal
+## Stating the goal
 
 `goal:` says, in prose, what the shadow test is for: the decision it informs, and what a wrong call would cost. It is
 not a setting of the shadow run, and changes nothing about how it runs or is compared. It goes on the class or the
-method like the other keys (a method's wins), and is checked when the class loads: a String that isn't blank, of at
-most 2,000 characters.
+method like the other keys (a method's wins), and is checked when the class loads: valid text that isn't blank, of at
+most 2,000 characters. Leaving it out (or `nil`) inherits the class's; there is no value that clears an inherited goal
+for one method. A subclass that declares its own `apprentice_mode:` replaces its parent's whole Hash, goal included,
+so a subclass that only rewords the goal must repeat every other key it wants to keep (its `when:`, and
+`report_baseline_output: false` if the parent opts out). Like any Hash, one holding only `goal:`
+turns apprentice mode on (for every call, without a `when:`), even on a method whose class has it off.
 
 ```ruby
 squishling apprentice_mode: {
+  when: ->(**) { rand < 0.05 },
   goal: "Replace Ruby receipt matching; a wrong match costs a refund, so only switch if the model is at least as " \
         "accurate on receipts over $500."
 }
@@ -264,7 +269,8 @@ provider. **It is sent to Coolhand, and from there to Coolhand's advisor LLM, so
 personal data out of it.**
 
 The goal isn't part of the [fingerprint](#tags), so rewording it doesn't start a new shadow test: each process sends
-the goal it was deployed with when it registers.
+the goal it was deployed with when it registers. During a rolling deploy, old and new processes can send both versions
+until the old ones stop.
 
 ## Turning it off
 

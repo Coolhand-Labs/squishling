@@ -169,10 +169,12 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   the shadow run, so a skipped call never pays for it), in `squawk` metadata and an outer-loop agent's `Call`; a
   served call of the method has none. An outer-loop agent that
   responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data (nil under `report_baseline_output: false`, method over class over `config.apprentice_report_baseline_output`, which keeps the Ruby result from every agent), the
-  verdict, the `key:` outcome, the run's tags, settings summary, request ids, both latencies, and tokens, and only the
+  verdict, the `key:` outcome, the run's tags, settings summary, request ids, both latencies, tokens, and the declared
+  `goal:` (never part of the fingerprint), and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one,
   and, with `experiment_service`, as a shadow test (`CoolhandExperiments#shadow_exposure`): a `traffic_mode: "shadow"`
-  registration once per process and fingerprint, then one exposure per shadow run, a failed one included, with the
+  registration once per process and fingerprint (with the `goal` at its top level, as an experiment's registration has
+  its `goal:`; the key is left out when none is declared), then one exposure per shadow run, a failed one included, with the
   Ruby result as a top-level `baseline_output` capped at `ExperimentPayloads::MAX_BASELINE_OUTPUT_BYTES` (dropped, and
   flagged `baseline_output_truncated`, above it).
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared

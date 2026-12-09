@@ -120,6 +120,9 @@ RSpec.describe "Squishling experiments" do
       expect(experiment.details("Triage#call")).to include(goal: experiment.goal)
       expect(with_goal(nil).goal).to be_nil
       expect(with_goal("x" * 2_000).goal.length).to eq(2_000)
+      expect(with_goal("Caf\u00e9 receipts".b).goal).to eq("Café receipts") # binary bytes that are valid UTF-8
+      expect(with_goal("Caf\u00e9".encode(Encoding::ISO_8859_1)).goal).to eq("Café")
+      expect(with_goal("\u00A0Decide.\u3000").goal).to eq("Decide.")
     end
 
     it "leaves the goal out of the fingerprint, so editing it doesn't start a new test" do
@@ -132,6 +135,9 @@ RSpec.describe "Squishling experiments" do
     {
       "a goal: that isn't a String" => [:cheap, "Triage squish_experiment :haiku goal: must be a String, got :cheap"],
       "a blank goal:" => [" \n", "Triage squish_experiment :haiku goal: is blank; leave it out instead"],
+      "a goal: of only Unicode spaces" => [
+        "\u00A0\u3000", "Triage squish_experiment :haiku goal: is blank; leave it out instead"
+      ],
       "a goal: over 2,000 characters" => [
         "x" * 2_001, "Triage squish_experiment :haiku goal: must be at most 2000 characters, got 2001"
       ],

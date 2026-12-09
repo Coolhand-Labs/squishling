@@ -63,8 +63,8 @@ module Squishling
     # champion and the challenger would answer differently, on either arm, once the call is done. experiment is
     # "Class#method/name" and name the experiment's own; arm is :champion or :challenger (the one assigned, also when
     # the champion answered after the challenger failed); fingerprint names the challenger's settings; goal is the
-    # experiment's stated goal (a String, or nil; see Experiment.goal); hypothesis is an Experiment::Hypothesis; unit
-    # says how calls are grouped ({ kind: "call" | "input" | "rule", name: }) and
+    # experiment's stated goal (a String, or nil; see Experiment.normalize_goal); hypothesis is an
+    # Experiment::Hypothesis; unit says how calls are grouped ({ kind: "call" | "input" | "rule", name: }) and
     # unit_bucket which of the 10,000 assignment buckets the call's unit fell in (never the unit's value);
     # traffic_percent the challenger's share when the call was assigned; challenger what it changes ({ changed:,
     # settings: }). call_id and request_ids join it to the call's requests, accepted_request_id is the one whose output
