@@ -31,25 +31,15 @@ module Squishling
       return [nil, self.class.cap(errors)] if errors.any?
 
       result = prompt.schema.build(data, squished: true)
-      [result, prompt.role == :judge ? [] : InvalidOutputError::Detail.from(validator_errors(result), :validator)]
+      return [result, []] if prompt.role == :judge
+
+      [result, self.class.cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator))]
     end
 
-    # Runs the squish_validate check, if any. Exceptions it raises are the user's own and propagate as-is.
-    def validator_errors(result)
-      validator = @definition.validator
-      return [] unless validator
-
-      value = @receiver.instance_exec(result, **@inputs, &validator)
-      case value
-      when nil, true then []
-      when false then ["the output was rejected by squish_validate"]
-      when String, Array then Array(value).flatten.compact.map(&:to_s).reject { |message| message.strip.empty? }
-      else
-        return contract_errors(value) if value.respond_to?(:success?) && value.respond_to?(:errors)
-
-        raise ConfigurationError, "#{@definition.label}: squish_validate must return nil, true, false, a String, " \
-                                  "an Array of Strings, or a validation result, got #{value.class}"
-      end
+    # The field rules' messages (see FieldValidation), then the squish_validate check's, for a typed result of schema.
+    # Public for the Ruby path, which holds its return to the same rules under both_paths (see RubyPath).
+    def rule_errors(result, schema)
+      field_errors(result, schema.field_validators) + validator_errors(result)
     end
 
     private
@@ -91,14 +81,52 @@ module Squishling
       text[/\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\z/m, 1] || text
     end
 
+    # Runs each field's validate: rule on its value, skipping a null one (an optional field left empty). Messages are
+    # prefixed with the field name. A Proc runs against the instance, as squish_validate does.
+    def field_errors(result, rules)
+      rules.flat_map do |name, rule|
+        value = result[name]
+        next [] if value.nil?
+
+        found = rule.is_a?(Proc) ? @receiver.instance_exec(value, **@inputs, &rule) : rule.call(value, **@inputs)
+        normalize(found, "the validate: rule of #{name}", "rejected by its validate: rule").map do |message|
+          "#{name}: #{message}"
+        end
+      end
+    end
+
+    # Runs the squish_validate check, if any. Exceptions it raises are the user's own and propagate as-is.
+    def validator_errors(result)
+      validator = @definition.validator
+      return [] unless validator
+
+      normalize(@receiver.instance_exec(result, **@inputs, &validator), "squish_validate",
+        "the output was rejected by squish_validate")
+    end
+
+    # The messages a check's return value stands for: nil/true pass, false rejects, a String or Array of Strings (or a
+    # validation result) lists them. what names the check in a bad-return error, rejection is the message for false.
+    def normalize(value, what, rejection)
+      case value
+      when nil, true then []
+      when false then [rejection]
+      when String, Array then Array(value).flatten.compact.map(&:to_s).reject { |message| message.strip.empty? }
+      else
+        return contract_errors(value, rejection) if value.respond_to?(:success?) && value.respond_to?(:errors)
+
+        raise ConfigurationError, "#{@definition.label}: #{what} must return nil, true, false, a String, " \
+                                  "an Array of Strings, or a validation result, got #{value.class}"
+      end
+    end
+
     # A dry-validation style result: errors.to_h is { key => ["message", ...] }, nested for nested keys.
-    def contract_errors(value)
+    def contract_errors(value, rejection)
       return [] if value.success?
 
       errors = value.errors
       errors = errors.to_h if !errors.is_a?(Array) && errors.respond_to?(:to_h)
       messages = errors.is_a?(Hash) ? flatten_messages(errors) : Array(errors).map(&:to_s)
-      messages.empty? ? ["the output was rejected by squish_validate"] : messages
+      messages.empty? ? [rejection] : messages
     end
 
     def flatten_messages(errors, prefix = nil)

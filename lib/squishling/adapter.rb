@@ -18,8 +18,9 @@ module Squishling
     # (see Params). label ("Class#method") prefixes the adapter's error messages. model and provider are the step's
     # (nil when it names none). adapter is the name this adapter was configured under (config.adapters), nil for the
     # default adapter. cache is the prompt caching to ask the provider for: false (none), or a Hash of options
-    # ({} for the provider's default, { ttl: "1h" }), see Cache. An adapter whose provider has no prompt caching, or
-    # caches on its own, ignores it.
+    # ({} for the provider's default, { ttl: "1h" }), see Cache. Its scope: key is Squishling's own (:system, the
+    # default, puts the cache point at the end of the system prompt; :request, at the end of the whole request): strip
+    # it before the provider. An adapter whose provider has no prompt caching, or caches on its own, ignores it.
     Request = Data.define(:label, :model, :provider, :instructions, :messages, :schema, :params, :cache,
       :adapter) do
       def initialize(label:, model:, provider:, instructions:, messages:, schema:, params:, cache: false,
@@ -102,12 +103,13 @@ module Squishling
     #   end
     #
     # ConfigurationError is for setup mistakes (bad credentials, an invalid request, an unknown model): it is never
-    # retried or escalated. LLMError is for failures worth another attempt (rate limits, 5xx, timeouts, connection
-    # errors, a prompt too long for the model): the next attempt, or the last one's caller, sees it. Keep the provider's
-    # own message out of both: it can echo request content or part of a key. The same goes for the exception it came
-    # from, which error trackers report as the error's #cause: pass `cause: sanitized_cause(e, status:)` rather than
-    # letting a raise inside a rescue set a provider exception that carries a response body. Any other exception
-    # propagates unwrapped.
+    # retried or escalated. LLMError is for failures worth another attempt (5xx, timeouts, connection errors, a prompt
+    # too long for the model): the next attempt, or the last one's caller, sees it. Its RateLimitError subclass is for
+    # a rate limit (429), which the escalation answers with the next step, not a retry. Keep the provider's own
+    # message out of both: it can echo request content or part of a key. The same goes for the exception it came from,
+    # which error trackers report as the error's #cause: pass `cause: sanitized_cause(e, status:)` rather than letting
+    # a raise inside a rescue set a provider exception that carries a response body. Any other exception propagates
+    # unwrapped.
     # Which of the two a provider failure is, is the adapter's call (#http_failure maps HTTP statuses, and
     # #context_length? is where an adapter recognizes an overlong prompt); what happens next is Squishling's.
     # Adapters are called from worker threads when a harness takes samples, so they must not share unsynchronized state.
@@ -115,6 +117,14 @@ module Squishling
       # One completion. Returns an Adapter::Response.
       def complete(_request)
         raise NotImplementedError, "#{self.class} must implement #complete(request)"
+      end
+
+      # Whether this adapter can run here, which a list of config.adapter candidates asks to pick the first usable one
+      # (see Candidates): an adapter for a device or OS feature returns false where the feature is missing. Local and
+      # cheap: no request, no credentials check, no raise. Asked each time the adapter is resolved, so don't memoize
+      # what can change.
+      def available?
+        true
       end
 
       # Whether #judge is supported (judges with type: :judgment).
@@ -167,6 +177,11 @@ module Squishling
         LLMError.new("#{request.label}: #{message}")
       end
 
+      # retry_after: seconds, already parsed (see RetryAfter.parse), or nil.
+      def rate_limit_error(request, message, retry_after: nil)
+        RateLimitError.new("#{request.label}: #{message}", retry_after:)
+      end
+
       # What to pass as `cause:` when raising a Squishling error for a provider's exception: a ProviderFailure naming
       # the original's class and the HTTP status (when given), with the original's backtrace. A provider exception's
       # message and response usually hold the provider's response body, which can echo request content, and error
@@ -177,16 +192,18 @@ module Squishling
           .tap { |failure| failure.set_backtrace(error.backtrace) }
       end
 
-      # Classifies a provider's HTTP failure, so adapters sort the same status the same way: 408, 413, 429, and 5xx are
-      # LLMErrors; 401, 402, 403, 404, and a redirect are ConfigurationErrors (credentials, billing, model or endpoint:
-      # nothing a retry fixes); every other 4xx is a RequestRejectedError, unless #context_length? says the input
-      # outgrew the model, which is an LLMError too (a bigger model may take it). via names how it failed (the error
-      # class, the HTTP status) and is all of the failure that is repeated, with a rejection's status and code tokens.
-      # body is the provider's error body, as for #rejected_request_error. A nil status (no HTTP response) or a
-      # success status (a reply that was unusable) is an LLMError.
-      def http_failure(request, status:, body:, via:)
+      # Classifies a provider's HTTP failure, so adapters sort the same status the same way: 429 is a RateLimitError
+      # (carrying retry_after, the Retry-After header's value when the adapter read one: seconds or an HTTP date, see
+      # RetryAfter.parse); 408, 413, and 5xx are LLMErrors; 401, 402, 403, 404, and a redirect are ConfigurationErrors
+      # (credentials, billing, model or endpoint: nothing a retry fixes); every other 4xx is a RequestRejectedError,
+      # unless #context_length? says the input outgrew the model, which is an LLMError too (a bigger model may take
+      # it). via names how it failed (the error class, the HTTP status) and is all of the failure that is repeated,
+      # with a rejection's status and code tokens. body is the provider's error body, as for #rejected_request_error.
+      # A nil status (no HTTP response) or a success status (a reply that was unusable) is an LLMError.
+      def http_failure(request, status:, body:, via:, retry_after: nil)
         case status
-        when nil, 100..299, 408, 413, 429, 500.. then llm_error(request, via)
+        when 429 then rate_limit_error(request, via, retry_after: RetryAfter.parse(retry_after))
+        when nil, 100..299, 408, 413, 500.. then llm_error(request, via)
         when 401, 403 then configuration_error(request, "the provider refused the credentials (#{via})")
         when 402 then configuration_error(request, "#{via}: the provider reports a billing or quota problem")
         when 404 then configuration_error(request, "#{via}: check the model name and the endpoint")

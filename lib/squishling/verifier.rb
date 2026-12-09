@@ -7,9 +7,14 @@ module Squishling
   class Verifier
     # Checks one squished method's Definition. Each check returns messages, or raises what the call would.
     class MethodCheck
-      CHECKS = %i[schema declarations adapters harness callables apprentice call_id].freeze
-      # The schema, callables, apprentice and call_id belong to the method; a squish_rescue cannot change them.
-      RESCUE_CHECKS = %i[declarations adapters harness].freeze
+      # What a squish_rescue can override (escalation steps and their include_when: procs, params, adapters, harness):
+      # checked on the method, and again on each rescue's derived definition.
+      OVERRIDABLE = %i[declarations adapters harness step_callables].freeze
+      # What the method owns and Definition#for_call carries over unchanged (the schema, squish_when, apprentice, and
+      # call_id): checked once. A new check goes in whichever list matches who owns what it checks, and a check meant
+      # for rescues too must be in OVERRIDABLE, since a rescue only re-runs that list.
+      OWNED = %i[schema method_callables apprentice call_id].freeze
+      CHECKS = (OVERRIDABLE + OWNED).freeze
 
       def initialize(definition, checks: CHECKS, label: definition.label)
         @definition = definition
@@ -42,7 +47,29 @@ module Squishling
         return messages unless schema
 
         schema.result_class
-        messages + JSONSchemer.schema(schema.json_schema).validate_schema.map { |error| error["error"] }
+        messages + JSONSchemer.schema(schema.json_schema).validate_schema.map { |error| error["error"] } +
+          field_rule_messages(schema)
+      end
+
+      # Each field's validate: rule must be callable, take the value, and take the method's inputs as keywords.
+      def field_rule_messages(schema)
+        names, open = @definition.input_names
+        schema.field_validators.filter_map do |field, rule|
+          problem = rule_problem(rule, names, open)
+          "validate: rule of #{field} #{problem}" if problem
+        end
+      end
+
+      def rule_problem(rule, names, open)
+        return "must respond to call, got #{rule.inspect}" unless rule.respond_to?(:call)
+        return unless rule.is_a?(Proc)
+
+        parameters = rule.parameters
+        KeywordCheck.missing_value_slot(rule, parameters) || (rule_keyword_problem(rule, parameters, names) unless open)
+      end
+
+      def rule_keyword_problem(rule, parameters, names)
+        KeywordCheck.missing_keywords(parameters, names) || KeywordCheck.unaccepted_keywords(rule, parameters, names)
       end
 
       # The escalation, generation params, and squawk this method resolves to across method, class, and config.
@@ -61,7 +88,7 @@ module Squishling
         names = @definition.declared_path.first.map { |step| step[:adapter] }
         judge = @definition.harness.options[:judge]
         names << judge[:adapter] if judge.is_a?(Hash)
-        names = names.compact unless Squishling.config.adapters.any?
+        names = names.compact if Verifier.default_adapter_checked_once?
         names.uniq.filter_map { |name| adapter_problem(name) }
       end
 
@@ -90,14 +117,27 @@ module Squishling
         false # no usable adapter: reported once, as the adapter's own problem
       end
 
-      # Callables the method's inputs are passed to as keywords: include_when: of each step, and squish_when.
-      def callables
-        names, open = @definition.input_names
-        gates = @definition.declared_path.first.filter_map do |step|
-          [step[:include_when], "escalation step #{step[:model].inspect} include_when:"] if step[:include_when]
-        end
+      # The method's own callables that get its inputs as keywords: squish_when and the apprentice's when:.
+      def method_callables
+        gates = []
         gates << [@definition.predicate, "squish_when"] if @definition.predicate
         gates << [shadowed_apprentice[:when], "apprentice_mode when:"] if shadowed_apprentice&.dig(:when)
+        callable_messages(gates)
+      end
+
+      # The include_when: of each escalation step, which a squish_rescue may replace along with the escalation.
+      def step_callables
+        callable_messages(step_gates)
+      end
+
+      def step_gates
+        @definition.declared_path.first.filter_map do |step|
+          [step[:include_when], "escalation step #{step[:model].inspect} include_when:"] if step[:include_when]
+        end
+      end
+
+      def callable_messages(gates)
+        names, open = @definition.input_names
         gates.flat_map { |callable, what| KeywordCheck.messages(callable, names, open).map { "#{what} #{_1}" } }
       end
 
@@ -187,6 +227,13 @@ module Squishling
         "takes #{required} positional argument(s), but is called with keywords only"
       end
 
+      # A lambda rule is called with the field's value first, so it needs a positional slot for it.
+      def missing_value_slot(callable, parameters)
+        return unless callable.lambda? && !parameters.map(&:first).intersect?(%i[req opt rest])
+
+        "doesn't take the field's value as a positional argument"
+      end
+
       # For an apprentice's compare:, a Proc called as instance_exec(ruby, llm, **inputs, &proc).
       def compare_messages(callable, inputs, open)
         parameters = callable.parameters
@@ -230,13 +277,20 @@ module Squishling
       end
     end
 
+    # Whether the default adapter (what a step or judge that names none uses) is checked once for the whole run, not
+    # per method: unless named adapters are configured, and always when SQUISHLING_ADAPTER replaces it for every step.
+    def self.default_adapter_checked_once?
+      Adapter::Override.requested ? true : !Squishling.config.adapters.any?
+    end
+
     def initialize(classes)
       classes.each { |klass| check_squished!(klass) }
       @classes = classes
     end
 
     def call
-      Verification::Report.new(adapter_problems + @classes.flat_map { |klass| class_problems(klass) })
+      Verification::Report.new(adapter_problems + @classes.flat_map { |klass| class_problems(klass) },
+        warnings: @classes.flat_map { |klass| ExperimentCheck.new(klass).warnings })
     end
 
     private
@@ -247,41 +301,35 @@ module Squishling
       raise ConfigurationError, "#{klass.inspect} doesn't include Squishling"
     end
 
-    # The configured adapter, or RubyLLM's, must be usable, unless named adapters are configured: then the default
-    # one is only needed by the steps that use it, which each method's check reports. The named adapters are built
-    # when assigned.
+    # The adapter that resolves, with SQUISHLING_ADAPTER, the candidates of config.adapter (at least one registered,
+    # with its gem, and #available?), or RubyLLM's, must be usable, unless named adapters are configured and no
+    # variable is set: then the default one is only needed by the steps that use it, which each method's check
+    # reports. The named adapters are built when assigned. Resolving builds adapters and asks #available?; it never
+    # makes a request.
     def adapter_problems
-      Squishling.config.resolved_adapter unless Squishling.config.adapters.any?
+      Squishling.config.resolved_adapter if self.class.default_adapter_checked_once?
       []
     rescue ConfigurationError => e
       [Verification::Problem.new(label: "adapter", message: e.message)]
     end
 
     def class_problems(klass)
-      klass.squished_methods.keys.flat_map do |name|
+      methods = klass.squishling_methods_in_use.flat_map do |name|
         definition = klass.squishling_definition(name)
-        next [] if unused_default?(definition)
-
         own = MethodCheck.new(definition).problems
         own + rescue_problems(klass, definition).reject { |found| own.any? { |known| known.message == found.message } }
       end
+      methods + ExperimentCheck.new(klass).problems
     end
 
     def rescue_problems(klass, definition)
       klass.squishling_rescues.flat_map do |declared|
         label = "#{definition.label} squish_rescue"
         derived = definition.for_call(**declared.overrides)
-        MethodCheck.new(derived, checks: MethodCheck::RESCUE_CHECKS, label:).problems
+        MethodCheck.new(derived, checks: MethodCheck::OVERRIDABLE, label:).problems
       rescue ConfigurationError, ArgumentError => e
         [Verification::Problem.new(label:, message: e.message)]
       end
-    end
-
-    # Every class has the default method (call) squished, whether or not it uses it.
-    def unused_default?(definition)
-      definition.name == ClassMethods::DEFAULT_METHOD && !definition.implemented? && definition.schema.nil?
-    rescue ConfigurationError, ArgumentError
-      false
     end
   end
 end

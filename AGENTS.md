@@ -84,25 +84,40 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   classified by its status when its body is compressed or over the cap (the body is dropped unread), so a limit never
   turns a credentials or endpoint mistake into an `LLMError`. Adapters run on worker
   threads for samples, so they hold no unsynchronized state. Built-in and custom adapters share one `Adapter::Registry`; there is no private path for the
-  built-ins. `config.adapter` is the process-wide default; unset, it auto-detects `ruby_llm`. `config.adapters` names
+  built-ins. `config.adapter` is the process-wide default; unset, it auto-detects `ruby_llm`. It may also be a list of
+  candidates (`Adapter::Candidates`: the first entry that is registered, has its gem (`Adapter::MissingGemError`), and
+  is `available?` is used; an entry not yet registered is built when it is, its kept options in a `Secret`; when none is
+  usable, a `ConfigurationError` at resolution naming the skipped ones, never their options, and never a fall back to
+  auto-detection; asked each time, never cached; the `config.adapter` reader returns the `Candidates` for a list).
+  `SQUISHLING_ADAPTER=<name>` (`Adapter::Override`, read at resolution, never at load) replaces the default adapter
+  ahead of `config.adapter`: it names a `config.adapters` entry, else a candidate, else the one adapter already
+  configured (in `config.adapters`, the candidates, or `config.adapter`) of that registered class (a single
+  `config.adapter` of exactly that class, else exactly that class, else a subclass instance; more than one is a
+  `ConfigurationError` naming where they are configured, never options),
+  else a registered adapter built bare; an unknown name is a `ConfigurationError` that never repeats the value; a
+  step's `adapter:` still wins for that step, and `Testing`'s `adapter_override` (`Configuration#adapter_for`, nil name
+  included) wins over everything. `config.adapters` names
   more (built when assigned), and an escalation step picks one with `adapter:` (nil is the default), so one escalation
   can mix adapters: `LLMClient` resolves each step's adapter once per call (`Configuration#adapter_for`), and an
   unknown name is a `ConfigurationError` when a call starts, before its first request. Every adapter keeps this
   contract on its own; a `ConfigurationError` from any of them still ends the call.
 - **Classifying a provider failure is the adapter's job; what happens next is Squishling's.** The line is fixed:
-  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: rate limit, 5xx,
-    timeout, connection, a prompt too long for the model), `ConfigurationError` (credentials, billing, model or
-    endpoint), or `RequestRejectedError` (the provider refused the request). Only it knows its provider's status codes,
-    error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure` is the shared status mapping
-    (408/413/429/5xx, no status, or a success status → `LLMError`; 401/402/403/404/3xx → `ConfigurationError`; every
-    other 4xx → `RequestRejectedError`), and `Adapter::Base#context_length?` is the hook where an adapter decides a
-    rejection is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
+  - *The adapter defines* which error a provider failure is: `LLMError` (worth another attempt: 5xx, timeout,
+    connection, a prompt too long for the model; its `RateLimitError` subclass for a rate limit), `ConfigurationError`
+    (credentials, billing, model or endpoint), or `RequestRejectedError` (the provider refused the request). Only it
+    knows its provider's status codes, error bodies, and wording for an overlong prompt. `Adapter::Base#http_failure`
+    is the shared status mapping (429 → `RateLimitError`, an `LLMError` carrying `retry_after` from the `Retry-After`
+    header the adapter passes in as `retry_after:`, parsed to seconds and capped by the internal `Adapter::RetryAfter`;
+    408/413/5xx, no status, or a success status → `LLMError`; 401/402/403/404/3xx → `ConfigurationError`; every other
+    4xx → `RequestRejectedError`), and `Adapter::Base#context_length?` is the hook where an adapter decides a rejection
+    is an overlong prompt (the default reads only the structured `context_length_exceeded` code or type).
     An adapter may match a provider's documented wording for an overflow (the OpenAI-compatible one does, narrowly; a
     match is never repeated), but
     where it can't tell it raises the general error, which errs toward `RequestRejectedError`: that is never
     absorbed by a fallback, so a misjudged setup mistake can't be hidden.
   - *Squishling manages* what follows from the class it is given: retry and escalation (`LLMError` and invalid
-    output move on; `ConfigurationError` never does), `squish_fallback` (absorbs `LLMError`, never a
+    output move on, except that a `RateLimitError` skips the rest of its step's attempts; `ConfigurationError` never
+    does), `squish_fallback` (absorbs `LLMError`, a `RateLimitError` included, never a
     `ConfigurationError`), the token budget, and `squawk`. Squishling core never inspects a provider's status,
     code, or message; it sees only the adapter's error classes.
 - **Same type from both paths.** Deterministic returns (and fallback returns) are validated against the
@@ -121,7 +136,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   drops it from a call before rotation; a call left with no steps raises `ConfigurationError`.
   Invalid output and `LLMError` move on to the next attempt (a same-chat retry that returns the reply it was just
   rejected for skips the rest of its step's attempts, reported as `repeated:` in `squawk` metadata);
-  `ConfigurationError` never does.
+  `ConfigurationError` never does. A `RateLimitError` (an `LLMError`) is no use retrying on the same model, so it skips
+  the rest of its step's attempts and moves to the next step (`Rejections#next_attempt`; a sample, which is one model,
+  raises it at once, and a judge skips the same way); with no next step it is raised (or goes to `squish_fallback`),
+  and `squawk` reports it `final: true`. Squishling never sleeps on it: `retry_after` is the caller's to use.
 - **A budget stops a call, never a request.** `max_total_output_tokens`/`max_total_input_tokens` (config, class,
   method, `squish!`; layered limit by limit, `false` lifts one) are checked before each request the call's `Run` makes
   (escalation attempts, sample rounds, judge attempts), against the tokens its `LLMClient` has tallied from the
@@ -133,18 +151,26 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (setup mistakes; never retried, escalated, or passed to fallbacks; a provider 400 or other rejected 4xx is its
   `RequestRejectedError` subclass), `InvalidOutputError` (bad output after every attempt in the escalation;
   `BudgetExhaustedError` is its subclass for a spent token budget), `LLMError` (provider/transport failure after the
-  adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below), `InputRejectedError`
+  adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below; `RateLimitError` is its
+  subclass for an HTTP 429, with `retry_after`, the provider's `Retry-After` in seconds or nil), `InputRejectedError`
   (an input refused before any request; see the pipeline invariant below). Never wrap or swallow
   exceptions raised by the user's own Ruby code. Two deliberate hand-offs to the LLM exist: an error the class names
   with `squish_rescue`, and a Ruby return rejected under `both_paths` (`RubyPath`). Neither takes a
-  `ConfigurationError` or an exception from the user's own `squish_validate`, and the rejection stays on as the
-  `cause` if the LLM fails too. Nothing is rescued unless the developer names it.
-- **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, and an
-  apprentice's opt-in `report:` hook** (its `llm:` result; `config.apprentice_listener`, set only by
-  `Testing.with_apprentice`, gets the same report). Error
+  `ConfigurationError` or an exception from the user's own `squish_validate` or field `validate:` rule, and the
+  rejection stays on as the `cause` if the LLM fails too. Nothing is rescued unless the developer names it.
+- **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, an
+  outer-loop agent's own `report` method, and an apprentice's opt-in `report:` hook** (its `llm:` result;
+  `config.apprentice_listener`, set only by `Testing.with_apprentice`, gets the same report), plus the failure messages an
+  outer-loop agent's `invalid_output(rejection)` is given (see the outer-loop agents bullet: they can quote a model-chosen
+  key name, and the Coolhand outer-loop agent sends them to Coolhand by default), and the same kind of message as an
+  experiment exposure's `error_message`, set only when a challenger reverted (a Squishling error's message;
+  for an error of the developer's own that `revert_on:` names, only its class name, never its message). An outer-loop agent's
+  `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
+  that method on purpose (see the outer-loop agent bullet). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
-  `model_derived?`, and the developer's own `squish_validate` messages).
+  `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
+  the developer's own `squish_validate` and field `validate:` messages).
   A provider's or transport's own message is the same: ours carry the error class and HTTP status (a 400's
   `RequestRejectedError` adds the body's status and code when they are plain tokens, as `provider_status` and
   `provider_code`). The cause chain is covered too, since error trackers walk it: only adapters set `cause`, and an
@@ -157,24 +183,69 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   also runs the LLM path (`Invoker` directly, never `invoke_llm`, so `squish_fallback` is not used). It doesn't run after
   `squish_when` routed the call, after `squish!`, when the Ruby path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
   shadow run, the developer's own `when:`/`compare:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
-  `error:` and a log warning, never to the caller. This is the one deliberate exception to "never swallow the user's
-  exceptions". Only the report hook's (and an observer's `apprentice`) own exceptions propagate (inline runner; a
+  `error:` and a log warning, never to the caller. This is a deliberate exception to "never swallow the user's
+  exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
-  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`:
-  purpose procs, payload) and a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. The job pushes its own `:llm`
-  Router frame (`Router.within`) on whatever thread runs it. Unlike sample workers, `Apprentice::ThreadRunner` threads
-  enter the Rails executor, since the caller isn't waiting on them and holds no share for them. An observer that
+  `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
+  a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. On a non-inline runner
+  the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
+  the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
+  caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
+  it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
+  waiting on them and holds no share for them. An outer-loop agent that
   responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data, the verdict, and only the
-  class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand observer sends it as feedback by `client_unique_id` when the gem supports one.
+  class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one.
+- **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared
+  once per method, frozen) tests one challenger against the method as declared (the champion). The challenger is a
+  `squish!` declared in advance (`Definition#for_challenger`, layered by the same `Layering#overlay` as `for_call`),
+  plus `squish:`, `implementation:`, `revert_on:`, and an `output_schema_override` that redeclares top-level fields
+  with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
+  `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
+  sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
+  champion's schema, `Arms#result_schema`); it can't change a field's type,
+  add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
+  sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
+  experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
+  randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger (and the hash
+  is unsalted, so a caller who controls the `split_by` input, or the call id when there is no `split_by`, picks its
+  arm, and `unit_bucket` is a weak pseudonym, reversible for a small unit space: docs/experiments.md#trust); a nil unit,
+  or one that can't be hashed the same way everywhere (anything but a String, Symbol, or Integer, or a String that isn't
+  valid text; a String of another encoding is converted to UTF-8), gets the champion, unreported, with one warning per
+  experiment and kind (nil, unusable) that names its class, never the value (the unit comes from the caller's input,
+  so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates).
+  Outside the window, with `config.experiments_enabled` false, or under `Testing` (unless
+  `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
+  to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
+  `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
+  the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
+  runs `squish_fallback`, and the champion starts over with its own budget, its requests continuing the call's
+  numbering, and a recursive call after the revert on the champion too (the fact is `reverted`, apart from
+  `fallback`, which means `squish_fallback` answered).
+  This is not a second rescue path: `squish_fallback` stays the call's only fallback. Squishling judges nothing and
+  counts nothing: it tags each request (`Call#experiment`/`arm`/`fingerprint`, squawk's `experiment:`/`arm:`/
+  `fingerprint:`/`rescued:`) and tells an outer-loop agent that defines `experiment(exposure)` about every exposed
+  call (one the arms would answer differently; a nested call is part of the outermost one), and one that defines
+  `experiment_ended(ending)` once per process after the window (`Experiment::Notices`, which also sends the optional
+  `squawk_on_end:` report; both run inline on the first call after the window closed, so an exception either one
+  raises is logged by class, never raised, and the notice is not sent again: the notice never ends a call, even under
+  the Coolhand agent's `raise_errors: true`). An agent's optional `experiment_running?(key, fingerprint)` can stop
+  an experiment early: `Experiment#live?` asks `OuterLoopAgent.experiment_running?` on the call's thread, and only a
+  `false` sends every call to the champion (untagged, unreported, logged once per revision); `true`, `nil`, or no hook leaves it running.
+  The Coolhand agent answers from `experiment_status` without blocking a call (`Coolhand::ExperimentStatus`: the last
+  answer per key, refreshed every 30 seconds on a background worker; no answer means running, so an experiment
+  Coolhand hasn't registered yet still starts). An `Exposure` carries metadata and facts, never inputs, output, or a unit's value (only its
+  bucket); its `error_message` is set only when the challenger reverted: a Squishling error's message under the
+  rejection-feedback rules, and for an error of the developer's own (`revert_on:`) just its class, never its message.
+  A method uses an experiment or apprentice mode, never both (`Verifier::ExperimentCheck`).
 - **Every request has an id.** `Run` gives each call a `call_id` (UUID) and `LLMClient` each request
-  `"<call_id>.<n>"` (`Observer::Call#call_id`/`request_id`, mutex-counted since samples run concurrently). `Run#origin`
+  `"<call_id>.<n>"` (`OuterLoopAgent::Call#call_id`/`request_id`, mutex-counted since samples run concurrently). `Run#origin`
   maps a produced result to the request that answered it, so a later report (an apprentice's) can name it. The id is
   Squishling's UUID unless the caller supplied one with `Squishling.with_call_id` (`CallId`: fiber-local, validated up front,
   claimed once by the first squished call started in the block, so request ids stay unique within it; across blocks
   that is the caller's job; the block is yielded a `CallId::Handle` with `call_id` and `accepted_request_id`, the request
   whose output the claiming call accepted, since numbering is by start order and that isn't always `.1`), or a method's `call_id:` declaration (an input's name, or a Proc given the inputs; it
   applies to every call, a `with_call_id` id wins for the call it names, `Squishling.verify` checks it, and a repeated
-  declared id is logged once per method, never naming the id); it goes to observers, `squawk` and reports, never the
+  declared id is logged once per method, never naming the id); it goes to outer-loop agents, `squawk` and reports, never the
   provider.
 - **A stopped call is reported to `squawk` once.** A `BudgetExhaustedError` or `DisagreementError` ends a call with no
   attempt of its own to report, so `Invoker` sends one final report for it (`stopped:`, `final: true`, no output), for
@@ -188,25 +259,36 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `squish ... sanitize:`, `config.sanitizer`) runs a full pass in order config, class chain, method, offered every node
   as `value:`/`path:`/`reject:`; its return value always replaces the node, none can be switched off, and `squish!` can't
   bypass them. Then serialize: files become `{attached_image: N}` / `{attached_document: N}` placeholders (numbered per
-  kind, deduped by content), and a file no adapter sends, or over `max_files`/`max_file_bytes`, is refused. Every
-  refusal is one `InputRejectedError` listing each problem by path (a Hash key that isn't a plain identifier is
-  masked as `[key]`). It is not a `ConfigurationError`, so it is never
-  retried, escalated, or absorbed by `squish_fallback`, and it never carries values, bytes, file names, or URLs
+  kind, deduped by content), and a file no adapter sends, or over `max_files`/`max_file_bytes`/`max_total_file_bytes` (the bytes of all the call's files together), is refused. Every
+  refusal is one `InputRejectedError` listing each problem by path (only an identifier-shaped Symbol Hash
+  key, a name the developer chose, is quoted; every String key is masked as `[key]`, and sanitizers are never offered
+  keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed
+  by `squish_fallback`, and it never carries values, bytes, file names, or URLs
   (a sanitizer's own `reject.call` text is the developer's). A sanitizer's exceptions propagate, so nothing is sent.
   The Ruby path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
-  and `max_files` as files are found, so an oversized or numerous input is refused without reading all of it (the file
-  or collection that crosses a limit is read, at most one byte past `max_file_bytes` for a stream). Which media types an adapter
+  and `max_files` and `max_total_file_bytes` as files are found, so an oversized or numerous input is refused without
+  reading all of it (the file or collection that crosses a limit is read, at most one byte past the limit for a
+  stream). Which media types an adapter
   takes (per step and model) is `Adapter::Base#media_types`; the client refuses the rest before any request.
 - **File bytes leave only to the provider.** A `Squishling::Image` or `Document` argument goes to the provider (and a
   chat judge's) as a content part, with a placeholder in the JSON input; `inspect`/`to_s`/`as_json`/`to_json`/YAML
   describe it without its bytes or an image URL's query (Marshal refuses; see `Concealed`), so logs, errors, `squawk`, and serializers never
-  carry them. An adapter that doesn't declare `images?` is never sent content parts.
+  carry them. An adapter that doesn't declare `images?` is never sent content parts. Squishling never downloads an
+  image's URL, and the RubyLLM adapter hands RubyLLM the URL's media type (`Image.from_url(url, media_type:)`, or its
+  extension), so RubyLLM doesn't download one to find the type out: an image URL with no known type is a
+  `ConfigurationError` there. The RubyLLM adapter also builds each chat with RubyLLM's `auto_upload_large_files` off, so
+  a file never goes to a provider's Files API, only inline with the request.
 - **Only named context leaves the process.** The LLM sees method arguments, `squish_context` values, a
   `squish!` call's `context:`, and source the developer explicitly passes to `append_to_purpose` — never
   instance variables wholesale. Exceptions in context are sent as class and message only. An object that isn't plain
   data (not a JSON primitive, `Time`/`Date`, container, `Struct`/`Data`/`OpenStruct`, `Image`, or exception) raises
   `ConfigurationError` unless it defines `to_squishling`, so `as_json`/`to_json` can't send a model's every attribute.
+  `to_squishling` wins over everything else except a `String`, `Image`, or `Document` (it is checked first in
+  `Payload::Normalizer#call`, so it also shapes a `Struct`, `Data`, exception, or container subclass); an object is read as a file only when nothing more explicit
+  applies: an `OpenStruct`'s members come first, then the duck-typed file shapes (`Normalizer#other`). An input nested
+  about 100 levels deep (JSON's own limit, which the call's own `arguments`/`context` wrapper counts toward) is an
+  `InputRejectedError`, not a stack overflow.
   Model-generated output goes to a provider in two places. Escalating to a new step forwards the previous step's
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
@@ -216,8 +298,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   judge's provider the purpose, the call's full input, and both candidate outputs, uncapped and with no opt-out, so a
   judge on another provider sees the input too (see
   `docs/harnesses.md`, "The judge").
+- **Prompt caching stops at the system prompt by default.** `config.default_cache` is `:system` (`{ scope: :system }`):
+  the cache point goes at the end of the system prompt (the stable purpose and input note), so a call's own data is
+  never written to the cache; `true` (the request-wide point) is opt-in. `scope:` is Squishling's key and never reaches
+  a provider (`Cache.provider_options`). Only the RubyLLM adapter acts on it (RubyLLM's `cache_until_here`, with no
+  request-level `with_caching`); an adapter with no prompt caching of its own ignores `Request#cache`.
 - **Params can't override what Squishling owns.** Provider-specific params are merged into the request alongside
-  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected. A
+  what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected, and the RubyLLM adapter also
+  refuses a `cache_control` param (`Cache.check_params!`: `cache:` owns where its cache point sits; the OpenAI-compatible
+  adapter has no `cache:` and passes it on). A
   provider 400 is a `ConfigurationError`, never something a fallback absorbs.
 - **No silent shadowing.** `include Squishling` raises `ConfigurationError` if the class inherits a method it would
   override (`Collisions`), and only adds the `result` alias when the class has no `result`. Classes' own methods win.
@@ -225,7 +314,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   subclass) is recorded in `ClassRegistry`, a mutex-guarded `ObjectSpace::WeakMap`, so reloaded classes can be
   collected; a named class replaced by a reload is left out of `Squishling.squished_classes`. `Squishling.verify`
   builds schemas and checks resolved settings and callable keywords, collecting every problem; it never calls an
-  adapter's `complete`/`judge` or runs the developer's own code. Add new ahead-of-runtime checks to `Verifier`.
+  adapter's `complete`/`judge` or runs the developer's own code, except that it resolves the default adapter (never
+  through `Testing`'s override: `resolved_adapter`, not `adapter_for`), which builds adapters and asks their `available?`.
+  Add new ahead-of-runtime checks to `Verifier`.
 - **Thread/fiber safety.** Routing state is fiber-local; shared caches and `Rotation`'s call counts are mutex-guarded.
   Don't add unsynchronized class-level mutable state. `Run#samples` (every harness's samples, the squishsum ones
   included) sends the sample requests on worker threads (`LLMClient#concurrently`), and only the requests: parsing, validation,
@@ -236,20 +327,46 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   and a second interlock share can deadlock against a pending code reload. The exception is an apprentice's shadow run
   on a background runner (`:thread` or a callable): its whole `Run` (`include_when:`, `squish_validate`, `compare:`, the
   report hook) runs on the runner's thread, as the owner of that `Run`, after the request was built on the caller's.
-- **Observers see metadata and usage, around the request.** `config.observer` (`Squishling::Observer`) wraps each
-  provider request (`LLMClient#ask`/`#judge`) on the thread that makes it, so a sample's observer runs on its worker
-  thread. The `Observer::Call` it receives holds label, purpose (the fully rendered system prompt, so as sensitive as the
+- **Outer-loop agents see metadata and usage around the request, and output only through a `report` they define.** `config.outer_loop_agent` (`Squishling::OuterLoopAgent`) wraps each
+  provider request (`LLMClient#ask`/`#judge`) on the thread that makes it, so a sample's outer-loop agent runs on its worker
+  thread. The `OuterLoopAgent::Call` it receives holds label, purpose (the fully rendered system prompt, so as sensitive as the
   prompt itself), harness, `handed_off` (whether `squish!`, a `squish_rescue`, or a
-  rejected Ruby return sent the call), role/sample, attempt/attempts, model/provider, and request type; the block's
-  `yield` returns an
-  `Observer::Usage` (token counts and model). Never
+  rejected Ruby return sent the call), role/sample, attempt/attempts, model/provider, and request type; the block's `yield` returns an
+  `OuterLoopAgent::Usage` (token counts and model). Never
   inputs, context, or output (except an id the caller chose, in `call_id`/`request_id`, which a `call_id:` declaration
-  may derive from an input): the observer's return value is ignored and the real response goes to Squishling's own
-  caller, so output still leaves only through `InvalidOutputError#raw`, `squawk`, and an apprentice's `report:`. The
-  `Call` also holds `call_id`/`request_id`/`apprentice`, and an observer's optional `apprentice(review)` gets the Ruby
-  result (see the apprentice bullet), never the model's output. An observer's own exceptions
-  propagate unwrapped. With `observer` nil, the Coolhand observer is used when the `coolhand` gem is loaded and
-  configured (no gem dependency, and it must never break a call it can't declare).
+  may derive from an input): the outer-loop agent's return value is ignored and the real response goes to Squishling's own
+  caller, so `around`'s `Call`/`Usage` never carry output, and output still leaves only through `InvalidOutputError#raw`,
+  `squawk`, an agent's deliberate `report`, and an apprentice's `report:`. The
+  `Call` also holds `call_id`/`request_id`/`apprentice`, and an outer-loop agent's optional `apprentice(review)` gets the Ruby
+  result (see the apprentice bullet), never the model's output. An optional `invalid_output(rejection)` gets an
+  `OuterLoopAgent::Rejection` for each response that failed the output check (request id, where it sat, and the
+  `InvalidOutputError::Detail` messages that went back to the model, never the response; a `model_derived?` message
+  can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand
+  outer-loop agent sends each message as `dislike` feedback from one bounded background worker
+  (`OuterLoopAgents::Coolhand.feedback_runner`, an `Apprentice::ThreadRunner` of one thread and at most 100 pending
+  batches; extras are dropped and logged), unless `config.coolhand_rejection_feedback` is false (default true: Coolhand
+  already receives the logged response, but these messages are a second copy of what it can quote). An optional `report(output:, metadata:, error:)` (checked at assignment to take keywords only, like
+  the squawk hook) gets the very reports `squawk` gets (`Run::Reports`, one path, same metadata, same
+  `squawk_on:` gate, the stopped call's final report once, on the thread that makes the report), after the squawk hook.
+  Its `metadata` carries the sanitized `input` exactly as squawk's does (`around`'s `Call` still has no input).
+  It is a destination for squawk's reports, not a second mechanism: `squawk: false` at any level (method, class,
+  `config.squawk`) silences it too, so no output reaches an agent for a call that opted out, and an agent without
+  `report` (the Coolhand one among them) is never sent output however squawk is set. It is called whether or not a
+  squawk hook is set, since defining `report` is the deliberate opt-in. `Testing::OuterLoopAgent` forwards it.
+  An outer-loop agent's own exceptions propagate unwrapped (`experiment_running?` included), except for an `experiment`
+  raised while the call is failing and an `experiment_ended` (or the squawk sinks of its end report): those are logged
+  by class and never raised. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
+  the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
+  Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `invalid_output`, `report`,
+  `experiment`, `experiment_ended`, `experiment_running?`) only when it defines them, and holds no rule of any one agent's backend (an
+  experiment key Coolhand can't take is the Coolhand agent's to skip, not a core error). The Coolhand outer-loop agent is
+  failsafe: it feature-detects each coolhand gem feature before using it, and anything the gem raises outside the
+  request itself (in `with_context` before or after the request, `create_feedback`, `experiment_service`) is logged by
+  class, never raised, so no Coolhand version, or none at all, changes what a call does. Only the explicit
+  `outer_loop_agent = :coolhand` raises, when assigned, for a missing or too-old gem, and the opt-in
+  `{ type: :coolhand, raise_errors: true }` (for development) raises once, at assignment, for any missing gem feature
+  and, during calls, what it would otherwise log on the call's thread (never over the request's own error; the
+  background worker logs at error level instead).
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while
@@ -271,7 +388,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Test support is opt-in and framework-free.** `squishling/testing` is never required by `lib/squishling.rb`, adds no
   runtime dependency, and needs no test framework or mocking library (the Minitest and RSpec mixins only call the
   host's `flunk` / raise RSpec's failure). It is a real `Adapter::Base` installed through `config.adapter` (and a
-  `Testing::Observer` that tells it the role/sample/attempt), so it follows the adapter contract rather than patching
+  `Testing::OuterLoopAgent` that tells it the role/sample/attempt), so it follows the adapter contract rather than patching
   any provider SDK. Its stand-ins must stay honest: `stub_result` builds results through the method's schema, and the
   re-ask/escalation parsing reads `Run::Messages`, the one source of those texts. Its errors (`UnscriptedRequestError`,
   `ProviderCallError`, `SetupError`) are not `Squishling::Error`s, so a `squish_fallback` can't absorb them.
@@ -282,45 +399,55 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 
 ## Public API
 
-The public surface is `Squishling.configure`/`config`, the adapter plugin point (`config.adapter`,
+The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter` (an adapter, or a list of candidates), the `SQUISHLING_ADAPTER` environment variable,
 `Squishling.register_adapter`/`adapters`/`reset_adapters!`, `Squishling::Adapter::Base` (`complete`, the optional
-`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure`/`context_length?` classification
-helpers, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
-(with `cache` and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url`, and what an
-adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`) and `Squishling::Document` (`data`,
-`media_type`, `data_uri`, `filename`) with the content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
+`available?`/`judgments?`/`judge`/`images?`/`capture_context`/`with_context`, the `http_failure` (with its `retry_after:`)/`context_length?`
+classification helpers, `Adapter::MissingGemError`, `media_types(step)`, and the `sanitized_cause` helper with its `Adapter::ProviderFailure`), `Adapter::Request`
+(with `cache`, a Hash that may carry Squishling's own `scope:` key, and `adapter`), `Adapter::Response`, `Squishling::Image` (`new`/`from_path`/`from_url(url, media_type:)`, and what an
+adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filename`, `bytesize`, and `Image::MEDIA_TYPES`)
+and `Squishling::Document` (`data`, `media_type`, `data_uri`, `filename`, `bytesize`, and `Document::MEDIA_TYPES`) with the
+content parts they put in a message, and the built-in `Adapters::RubyLLM` and `Adapters::OpenAICompatible` with their options), the
 `include Squishling` DSL
-(`squishling` — including its
+(`validate:` on a top-level `output_schema` field, with `Squishling::FieldValidation` for a prebuilt schema class
+to opt in, and `Schema#field_validators`; `squishling` — including its
 `model:`/`escalation:` (steps with `model:`, `attempts:`, `priority:`, `rotate:`, `provider:`, `adapter:`, `params:`,
 `cache:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
-`squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`), `squish_fallback`,
-`squish_rescue` (`as:` and the
+`squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
+`path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `report:`) of `squishling` and
-`squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`,
-`apprentice_report`,
-`apprentice_runner`, `apprentice_enabled`,
-`default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
-`default_max_total_output_tokens`/`default_max_total_input_tokens`, `observer`, `squawk_on`, and `squawk`, whose
-`output:`/`metadata:`/`error:` keywords are public), `Squishling::Observer::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
-(with `cache_read_tokens`/`cache_write_tokens`),
-`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `Squishling::RubyPath::HANDOFF_NOTE`, result objects (`squished?`,
-`to_h`, `[]`), and the error classes
+`squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`, `apprentice_report`,
+`apprentice_runner`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
+`default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
+`default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
+`Squishling::OuterLoopAgents::Coolhand`, `{ type: :coolhand, raise_errors: }`, or your own), `squawk_on`, and `squawk`, whose
+`output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`, `experiment`, `arm`, `fingerprint`)/`Usage`
+(with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`), an outer-loop agent's optional `report` (with `squawk`'s
+`output:`/`metadata:`/`error:` keywords),
+`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `Squishling::RubyPath::HANDOFF_NOTE`, result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
-`RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
+`RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `RateLimitError#retry_after`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
-`max_queue:`, `call`, `drain`, `pending`), `Apprentice::Review`, an observer's optional `apprentice(review)`, the
+`max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
-and `squish`. The verification surface is public too: `Squishling.verify`/`verify!`/
-`squished_classes`, `Squishling::Verification::Report`/`Problem`, the `squishling:verify` rake task, and the
+and `squish`. The experiment surface is public too: `squish_experiment` (`on:`) and its block (`hypothesis` with
+`lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with
+`traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, and
+`output_schema_override` with the schema DSL), `Experiment::Hypothesis`, an outer-loop agent's optional
+`experiment(exposure)`, `experiment_ended(ending)`, and `experiment_running?(key, fingerprint)` with
+`OuterLoopAgent::Exposure`/`ExposureFacts`/`ExperimentEnd`,
+`CallId::Handle#experiment`/`arm`, the squawk `metadata` keys `experiment:`/`arm:`/`fingerprint:`/`rescued:`/
+`experiment_ended:`, and the payloads the Coolhand outer-loop agent sends (docs/coolhand.md#experiments). The
+verification surface is public too: `Squishling.verify`/`verify!`/
+`squished_classes`, `Squishling::Verification::Report`/`Problem` (with `Report#warnings`), the `squishling:verify` rake task, and the
 `be_squishling_valid` matcher (`require "squishling/rspec"`). The custom-harness plugin point is public too:
 `Squishling.register_harness`/`harnesses`/`reset_harnesses!`, `Squishling::Harness::Base` (`option` and its types,
 `call(run, **options)`, `validate_options!`), the `Squishling::Run` primitives a harness gets (`receiver`, `inputs`,
@@ -329,9 +456,9 @@ and `squish`. The verification surface is public too: `Squishling.verify`/`verif
 support is public too: `Squishling::Testing` (`install`, `forbid_provider_calls!`, `no_llm_call`, `reset!`,
 `stub_result`/`stub_error`, `validate`/`fallback_for`/`preview`, `valid_reply_for`/`invalid_reply_for`,
 `capture_squawk`/`with_squawk`, `disable_apprentice!`/`without_apprentice`/`capture_apprentice`/`with_apprentice` with
-`ApprenticeCapture`), its script DSL (`step`/`sample`/`judge`/`apprentice`, `reply`/`fail`/`once`, `Reply`),
-`Testing::Adapter#requests`/`conversations`/`requests_for` (with `apprentice:`) with `Testing::Request` (with `adapter`, selectable with
-`step(adapter:)`, `images`, `documents`, and `apprentice?`), and the `Testing::Minitest` / `Testing::RSpec` mixins. Don't break it
+`ApprenticeCapture`, `with_challenger`/`with_champion`), its script DSL (`step` (with `arm:`)/`sample`/`judge`/`apprentice`, `reply`/`fail`/`once`, `Reply`),
+`Testing::Adapter#requests`/`conversations`/`requests_for` (with `apprentice:` and `arm:`) with `Testing::Request` (with `adapter`, selectable with
+`step(adapter:)`, `images`, `documents`, `apprentice?`, and `arm`), and the `Testing::Minitest` / `Testing::RSpec` mixins. Don't break it
 without a clear migration path in the changelog.
 
 ## Changelog and versioning

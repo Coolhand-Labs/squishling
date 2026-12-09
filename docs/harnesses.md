@@ -62,7 +62,8 @@ Both samples run on the escalation's first step, with its model, provider, and p
   `chat.ruby_llm`) do see each sample's request on its worker thread, outside the Rails executor, so keep them thread-safe.
 - **Each one is retried like an escalation step.** A sample with invalid output is re-asked in its own chat, up to
   the first step's `attempts:`, while a sample that already passed keeps its result. A failed request gets a fresh
-  chat. A sample still failing after its attempts fails the call with `InvalidOutputError` or `LLMError`, as
+  chat, except after a rate limit, which fails the call with `RateLimitError` at once (the same model would hit it
+  again). A sample still failing after its attempts fails the call with `InvalidOutputError` or `LLMError`, as
   usual. Later escalation steps are never used for samples (a judge may use the next one, see
   [The judge](#the-judge)).
 - **Agreement is exact by default.** Free-text fields seldom match word for word, so pass `compare:` to decide
@@ -115,7 +116,7 @@ valid verdict raises `InvalidOutputError`. A chat judge's params are the method'
 ### System One judgment models (Jev)
 
 A judge can also be a System One decision model, such as TypeSafe's Jev, via
-[RubyLLM judgments](https://rubyllm.com/judgments/) (RubyLLM 2.1+). This needs an [adapter](adapters.md) that
+[RubyLLM judgments](https://rubyllm.com/judgments/) (the `:ruby_llm` adapter needs RubyLLM 2.2+). This needs an [adapter](adapters.md) that
 supports judgments, which today means the `:ruby_llm` adapter; on any other, a `type: :judgment` judge raises
 `ConfigurationError` before a request is made (a `type: :chat` judge works with every adapter). Decision models return
 calibrated probabilities rather than text, so they are much faster and cheaper than a chat judge.
@@ -131,8 +132,9 @@ Squishling asks one `choice` question (`a`, `b`, or `neither`), with the judge p
 operation's purpose, input, output schema, and candidates as the judgment input. A pick of `a` or `b` is
 accepted only when its probability is at least `min_confidence:` (default `0.8`). Otherwise, as with `neither`,
 `DisagreementError` is raised with the choice and its probability in its `reason`. A judgment judge sends only its own
-`params:` (as RubyLLM `provider_options:`). `attempts:` retries a failed request. Judgments are a RubyLLM feature, so
-they need the `:ruby_llm` adapter, with the provider's credentials configured in RubyLLM as usual.
+`params:` (as RubyLLM `provider_options:`). `attempts:` retries a failed request (not a rate limit, which raises
+`RateLimitError` at once). Judgments are a RubyLLM feature, so they need the `:ruby_llm` adapter, with the provider's
+credentials configured in RubyLLM as usual.
 
 ### The default judge prompt
 
@@ -168,10 +170,10 @@ end
 
 | Attribute | Value |
 |---|---|
-| `candidates` | The two typed results, `[a, b]` |
+| `candidates` | The two typed results, `[a, b]` (bare JSON values when the output schema isn't an object) |
 | `verdict` | `nil` when there was no judge; `:neither` when the judge rejected both |
 | `reason` | The judge's reason (or, for a judgment model, the choice and its probability). A chat judge's reason is model-written, so it is not part of `message` or the logs; a judgment model's choice and probability are |
-| `raw` | Both candidates as Hashes, `[a.to_h, b.to_h]` |
+| `raw` | Both candidates as plain data: `[a.to_h, b.to_h]` (symbol keys) for typed results, the bare values for a non-object schema |
 | `attempts` | `nil` |
 | `models` | The model behind each role: sample `a`, sample `b`, then the judge if one ran (one entry each, not one per attempt) |
 
@@ -180,7 +182,8 @@ and the judge's included. When it is spent before the next round of retries or b
 `BudgetExhaustedError` (also an `InvalidOutputError`, and also sent to the fallback) instead of a `DisagreementError`.
 
 Other failures are unchanged. A sample or judge that never produces valid output raises `InvalidOutputError`, a
-failed request on the last attempt raises `LLMError`, and setup mistakes (including a provider 400 on either
+failed request on the last attempt raises `LLMError` (a rate limit raises `RateLimitError` at once, since the same
+model would hit it again), and setup mistakes (including a provider 400 on either
 sample) raise `ConfigurationError`, which is never sent to the fallback.
 
 ## Custom harnesses
@@ -316,7 +319,8 @@ catch a hand-built value.
 A harness fails the way the built-ins do, so `squish_fallback` and the error classes behave predictably:
 
 - **Attempts run out.** `run.escalate` and `run.samples` raise `InvalidOutputError` (invalid output after the last
-  attempt) or `LLMError` (a failed request on the last attempt) themselves, with the same attributes as always.
+  attempt) or `LLMError` (a failed request on the last attempt, or a `RateLimitError` at once) themselves, with the
+  same attributes as always.
 - **Your rule rejects.** Raise one of those errors yourself. `Squishling::DisagreementError.new(candidates:,
   models:)` is the one for samples that don't agree, and `Squishling::InvalidOutputError.new(errors: [...],
   source: "Harness")` for anything else. Both go to [`squish_fallback`](failures.md#fallbacks). A String error is

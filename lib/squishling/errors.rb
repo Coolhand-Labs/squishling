@@ -37,8 +37,9 @@ module Squishling
   end
 
   # An input the call would send was refused before any request was made: the sanitizer (squish_sanitize) rejected it
-  # (reject.call), a file is over max_files or max_file_bytes, empty or unreadable, or its type isn't one an adapter
-  # can send (a fax's TIFF nobody converted). Never retried or escalated, and not passed to squish_fallback: the
+  # (reject.call), the files are over max_files, max_file_bytes, or max_total_file_bytes, a file is empty or
+  # unreadable, or its type isn't one an adapter can send (a fax's TIFF nobody converted). Never retried or
+  # escalated, and not passed to squish_fallback: the
   # input is what's wrong, so the caller decides what to do about it. rejections holds every problem found, each with
   # the path of the input in the call ("arguments.pages[1]", nil when it isn't one input's), never the value, the
   # bytes, a file name, or a URL (a rejection message you wrote with reject.call is your own: don't put values in it).
@@ -66,8 +67,10 @@ module Squishling
     CUTOFF_NOTE = "cut off at the output token limit"
 
     # One entry of #error_details: the message and where it came from.
-    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property)
-    #   :validator   your own squish_validate message, verbatim (so it holds model values only if you interpolate them)
+    #   :schema      a JSON Schema error; it can name a key the model chose (a disallowed additional property), as a
+    #                JSON pointer kept to one line and POINTER_LIMIT characters (see Schema#validate)
+    #   :validator   your own squish_validate or field validate: message, verbatim (so it holds model values only if you
+    #                interpolate them)
     #   :parse       a message about a response or return value that didn't parse (not valid JSON, empty,
     #                a value JSON can't represent)
     #   :squishling  any other text Squishling or a custom harness wrote
@@ -80,7 +83,8 @@ module Squishling
           raise ArgumentError, "unknown error source #{source.inspect} (expected #{Detail::SOURCES.join(', ')})"
         end
 
-        super
+        # Frozen: the same String goes to the outer-loop agent, the re-ask message, and InvalidOutputError#errors.
+        super(message: -message.to_s, source:)
       end
 
       # Whether the message can contain text the model chose, so a sink with its own control syntax should escape
@@ -89,9 +93,9 @@ module Squishling
     end
     Detail::SOURCES = %i[schema validator parse squishling].freeze
 
-    # models: the model ids tried, one per attempt (nil entries mean the adapter's default model). finish_reason: why
-    # the provider stopped on the last attempt (a Symbol such as :stop or :max_tokens; nil when unknown or not from
-    # an LLM).
+    # models: the model ids tried, one per attempt (nil entries mean the adapter's default model; a budget stop in
+    # Run#samples lists each round's distinct models instead). finish_reason: why the provider stopped on the last
+    # attempt (a Symbol such as :stop or :max_tokens; nil when unknown or not from an LLM).
     # errors: Strings, or Details; a String counts as :squishling text.
     attr_reader :errors, :error_details, :raw, :attempts, :models, :finish_reason
 
@@ -117,7 +121,9 @@ module Squishling
 
   # A harness's samples (the squishsum harnesses', or a custom one's) were valid but didn't agree, and either no
   # judge was declared (verdict nil) or the judge rejected both (verdict :neither, with its reason). candidates
-  # holds the typed results, so a squish_fallback can still return one of them, and raw all of them as Hashes.
+  # holds the typed results (or bare JSON values for non-object schemas), so a squish_fallback can still return one
+  # of them, and raw holds them as plain data: to_h (symbol keys) for a typed result, the bare value otherwise. Unlike
+  # the candidates a judge is sent (Schema.plain), raw is not JSON round-tripped, so its keys stay symbols.
   # models names the model behind each role (sample a, sample b, then the judge if one ran), not one entry per
   # attempt; attempts is nil.
   class DisagreementError < InvalidOutputError
@@ -132,7 +138,8 @@ module Squishling
       @reason = reason
       error = verdict ? "the judge rejected both samples" : "the two samples disagreed"
       error += " (#{detail})" if detail
-      super(errors: [error], raw: candidates.map(&:to_h), models:)
+      raw = candidates.map { |candidate| Result.deep_to_h(candidate) }
+      super(errors: [error], raw:, models:)
     end
   end
 
@@ -153,8 +160,40 @@ module Squishling
     end
   end
 
-  # The LLM call itself failed (rate limit, server error, timeout, connection) after the
-  # adapter's own HTTP retries. #cause is the adapter's: a sanitized stand-in (Adapter::ProviderFailure) for a provider
-  # exception that carries a response body, or the transport error itself when it carries none.
+  # The LLM call itself failed (server error, timeout, connection; a rate limit is the RateLimitError subclass) after
+  # the adapter's own HTTP retries. #cause is the adapter's: a sanitized stand-in (Adapter::ProviderFailure) for a
+  # provider exception that carries a response body, or the transport error itself when it carries none.
   class LLMError < Error; end
+
+  # The provider rate limited the request (HTTP 429) after the adapter's own HTTP retries. An LLMError, so a
+  # rescue of that (or squish_fallback) still catches it, but one that doesn't spend the rest of its step's attempts:
+  # another request to the same model would land in the same quota window, so the escalation moves on to its next
+  # step instead, and the error is raised when there is none. retry_after is the provider's own wait in seconds (a
+  # Numeric, capped at an hour) when it sent a Retry-After header, otherwise nil, so a background job can requeue
+  # with it.
+  class RateLimitError < LLMError
+    attr_reader :retry_after
+
+    def initialize(message = nil, retry_after: nil)
+      unless retry_after.nil? || seconds?(retry_after)
+        raise ArgumentError, "retry_after must be nil or a non-negative number of seconds, got #{retry_after.inspect}"
+      end
+
+      @retry_after = retry_after
+      super(message)
+    end
+
+    private
+
+    # A finite, non-negative real number (not NaN, infinite, or a Complex).
+    def seconds?(value)
+      value.is_a?(Numeric) && value.real? && value.to_f.finite? && !value.negative?
+    end
+  end
+
+  module Adapter
+    # Raised when an adapter is built and the gem it needs isn't installed. A ConfigurationError like any setup mistake,
+    # except that a config.adapter list of candidates skips an entry that raises it (see Adapter::Candidates).
+    class MissingGemError < ConfigurationError; end
+  end
 end

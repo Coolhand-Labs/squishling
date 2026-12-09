@@ -25,6 +25,25 @@ RSpec.describe Squishling::Testing do
     end
   end
 
+  describe "a field's validate: rule" do
+    it "re-asks a scripted reply that fails it, with the field-prefixed message" do
+      field_klass = Class.new do
+        include Squishling
+
+        squishling escalation: [{ model: "m", attempts: 2 }]
+        purpose "Extract the regex."
+        output_schema { string :regex, validate: ->(value, **) { "must be a single line" if value.include?("\n") } }
+        squish_when { |text:| text.length > 3 }
+
+        def call(text:) = result(regex: text)
+      end
+      fake = fake_squishling { |llm| llm.step(:any).reply({ "regex" => "a\nb" }, { "regex" => "a" }) }
+
+      expect(field_klass.call(text: "long text").regex).to eq("a")
+      expect(fake.requests.last.errors).to eq(["regex: must be a single line"])
+    end
+  end
+
   describe "asserting what was sent" do
     it "passes when the model was sent exactly the declared arguments" do
       fake = fake_squishling { |llm| llm.step(:any).reply({ "regex" => "Run.*" }) }
@@ -152,23 +171,23 @@ RSpec.describe Squishling::Testing do
   describe ".reset!" do
     it "puts back only what the helpers changed" do
       Squishling.configure { |config| config.default_model = "app-model" }
-      observer = Class.new { def around(_call) = yield }.new
-      Squishling.config.observer = observer
+      agent = Class.new { def around(_call) = yield }.new
+      Squishling.config.outer_loop_agent = agent
       fake_squishling { |llm| llm.step(:any).reply({ "regex" => "x" }) }
       klass.call(text: "long text")
       described_class.reset!
 
       expect(Squishling.config.default_model).to eq("app-model")
-      expect(Squishling.config.observer).to equal(observer)
+      expect(Squishling.config.outer_loop_agent).to equal(agent)
       expect(Squishling.config.adapter).to be_nil
     end
 
-    it "calls an observer the app configured while a fake is installed" do
+    it "calls an outer-loop agent the app configured while a fake is installed" do
       seen = []
-      observer = Class.new do
+      agent = Class.new do
         define_method(:around) { |call, &block| (seen << call.label) && block.call }
       end.new
-      Squishling.config.observer = observer
+      Squishling.config.outer_loop_agent = agent
       fake_squishling { |llm| llm.step(:any).reply({ "regex" => "x" }) }
 
       klass.call(text: "long text")
@@ -191,7 +210,7 @@ RSpec.describe Squishling::Testing do
       described_class.reset!
 
       expect(Squishling.config.adapter).to be_nil
-      expect(Squishling.config.observer).to be_nil
+      expect(Squishling.config.outer_loop_agent).to be_nil
     end
 
     it "leaves a setting the test assigned itself after the helpers did" do
@@ -206,7 +225,7 @@ RSpec.describe Squishling::Testing do
       expect(Squishling.config.squawk).to equal(hook)
     end
 
-    it "keeps a named observer the app configured in the chain" do
+    it "keeps a named outer-loop agent the app configured in the chain" do
       seen = []
       named = Class.new do
         define_method(:around) do |call, &block|
@@ -214,9 +233,9 @@ RSpec.describe Squishling::Testing do
           block.call
         end
       end.new
-      allow(Squishling::Observer).to receive(:resolve).and_call_original
-      allow(Squishling::Observer).to receive(:resolve).with(:coolhand).and_return(named)
-      Squishling.config.observer = :coolhand
+      allow(Squishling::OuterLoopAgent).to receive(:resolve).and_call_original
+      allow(Squishling::OuterLoopAgent).to receive(:resolve).with(:coolhand).and_return(named)
+      Squishling.config.outer_loop_agent = :coolhand
       fake_squishling { |llm| llm.step(:any).reply({ "regex" => "x" }) }
 
       klass.call(text: "long text")
@@ -224,28 +243,28 @@ RSpec.describe Squishling::Testing do
       expect(seen).to eq(["Extractor#call"])
     end
 
-    it "keeps an observer assigned after the install, which hides the role from the adapter" do
+    it "keeps an outer-loop agent assigned after the install, which hides the role from the adapter" do
       fake_squishling { |llm| llm.sample("a").reply({ "regex" => "x" }) }
-      Squishling.config.observer = Class.new { def around(_call) = yield }.new
+      Squishling.config.outer_loop_agent = Class.new { def around(_call) = yield }.new
 
       expect { klass.call(text: "long text") }.to raise_error(Squishling::Testing::UnscriptedRequestError)
     end
 
-    it "puts back an observer assigned between two installs, not the one before the first" do
+    it "puts back an outer-loop agent assigned between two installs, not the one before the first" do
       fake_squishling
       mine = Class.new { def around(_call) = yield }.new
-      Squishling.config.observer = mine
+      Squishling.config.outer_loop_agent = mine
       fake_squishling
       described_class.reset!
 
-      expect(Squishling.config.observer).to equal(mine)
+      expect(Squishling.config.outer_loop_agent).to equal(mine)
     end
 
-    it "does not stack observers when installed twice" do
+    it "does not stack outer-loop agents when installed twice" do
       first = fake_squishling
       second = fake_squishling
 
-      expect(Squishling.config.observer.previous).to be_nil
+      expect(Squishling.config.outer_loop_agent.previous).to be_nil
       expect(Squishling.config.adapter).to equal(second)
       expect(Squishling.config.adapter).not_to equal(first)
     end

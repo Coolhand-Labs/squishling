@@ -55,6 +55,50 @@ RSpec.describe "Squishling apprentice mode" do
       expect(metadata[:llm_seconds]).to be_a(Float)
     end
 
+    it "reports the request id when the LLM's result is nil (a nullable schema)" do
+      nullable = Class.new do
+        include Squishling
+
+        hook = nil
+        squishling model: "test-model", apprentice_mode: { report: ->(**report) { hook&.call(report) } }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        define_singleton_method(:capture) { |callable| hook = callable }
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      nullable.capture(->(report) { reports << report })
+      stub_llm("null")
+
+      expect(nullable.call).to eq("ruby")
+
+      metadata = sole(reports)[:metadata]
+      expect(sole(reports)).to include(llm: nil, match: false)
+      expect(metadata[:request_id]).to eq("#{metadata[:call_id]}.1")
+    end
+
+    it "reports no request id when the run failed after an earlier sample produced a nil" do
+      hook = recorder
+      nullable = Class.new do
+        include Squishling
+
+        squishling harness: :squishsum, escalation: [{ model: "test-model", attempts: 1 }],
+          apprentice_mode: { report: hook }
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        def self.to_s = "Noter"
+        def call = "ruby"
+      end
+      stub_llm_chats(["null"], [Squishling::LLMError.new("boom")])
+
+      expect(nullable.call).to eq("ruby")
+
+      report = sole(reports)
+      expect(report).to include(llm: nil, match: nil)
+      expect(report[:error]).to be_a(Squishling::LLMError)
+      expect(report[:metadata][:request_id]).to be_nil
+    end
+
     it "reports a mismatch, and still returns the Ruby result" do
       stub_llm(low)
 
@@ -469,6 +513,85 @@ RSpec.describe "Squishling apprentice mode" do
       expect(sole(reports)[:ruby].tags).to eq(["a"])
     end
 
+    describe "the inputs, which the caller may change once the call returns" do
+      let(:seen) { {} }
+      let(:jobs) { [] }
+      let(:tagger) do
+        seen = self.seen
+        squishling_class do
+          recorded = ->(tags:, **) { (seen[:include_when] = tags.dup) && true }
+          squishling purpose: "Tag.", output_schema: { type: "object", properties: { n: { type: "integer" } },
+                                                       required: ["n"], additionalProperties: false },
+            escalation: [{ model: "test-model", include_when: recorded }]
+          squish_validate { |_result, tags:, **| (seen[:validate] = tags.dup) && true }
+          def call(tags:, meta:) = { n: tags.size + meta[:extra].size }
+        end
+      end
+
+      before do
+        seen = self.seen
+        tagger.squishling(apprentice_mode: {
+          report: recorder,
+          compare: ->(_ruby, _llm, tags:, **) { (seen[:compare] = tags.dup) && true }
+        })
+        Squishling.configure { |c| c.apprentice_runner = ->(job) { jobs << job } }
+        stub_llm({ "n" => 3 })
+      end
+
+      it "hands compare:, squish_validate, include_when:, and the report a copy, all the way down" do
+        tags = ["a"]
+        meta = { extra: ["x"], label: +"first" }
+        tagger.call(tags:, meta:)
+        tags << "changed by the caller"
+        meta[:extra] << "changed"
+        meta[:label] << " and changed"
+        sole(jobs).call
+
+        expect(seen).to eq(include_when: ["a"], validate: ["a"], compare: ["a"])
+        expect(sole(reports)[:inputs]).to eq(tags: ["a"], meta: { extra: ["x"], label: "first" })
+      end
+
+      it "copies a Set too" do
+        labels = Set.new(["x"])
+        tagger.call(tags: ["a"], meta: { extra: [], labels: })
+        labels << "changed by the caller"
+        sole(jobs).call
+
+        expect(sole(reports)[:inputs][:meta][:labels]).to eq(Set.new(["x"]))
+      end
+
+      it "refuses an input nested past JSON's limit as the pipeline does, not with a stack overflow" do
+        deep = []
+        150.times { deep = [deep] }
+
+        expect(tagger.call(tags: deep, meta: { extra: [] }).n).to eq(1)
+        sole(jobs).call
+
+        expect(sole(reports)[:error]).to be_a(Squishling::InputRejectedError)
+      end
+
+      it "keeps a container that holds itself as one, and shares what isn't plain data" do
+        loop = []
+        loop << loop
+        image = Squishling::Image.new(data: "\x89PNG\r\n\x1A\n#{'x' * 20}".b)
+        tagger.call(tags: loop, meta: { extra: [image] })
+        sole(jobs).call
+
+        inputs = sole(reports)[:inputs]
+        expect(inputs[:tags].first).to equal(inputs[:tags])
+        expect(inputs[:tags]).not_to equal(loop)
+        expect(inputs[:meta][:extra].first).to equal(image)
+      end
+
+      it "doesn't copy them on the inline runner, where the call waits for the run" do
+        Squishling.configure { |c| c.apprentice_runner = :inline }
+        tags = ["a"]
+        tagger.call(tags:, meta: { extra: [] })
+
+        expect(sole(reports)[:inputs][:tags]).to equal(tags)
+      end
+    end
+
     it "keeps a failure before the request, and its report, off the caller's thread" do
       jobs = []
       Squishling.configure { |c| c.apprentice_runner = ->(job) { jobs << job } }
@@ -515,17 +638,17 @@ RSpec.describe "Squishling apprentice mode" do
     end
   end
 
-  describe "an observer that takes reviews" do
+  describe "an outer-loop agent that takes reviews" do
     let(:reviews) { [] }
-    let(:observer) do
+    let(:agent) do
       log = reviews
-      Object.new.tap do |observer|
-        observer.define_singleton_method(:around) { |_call, &block| block.call }
-        observer.define_singleton_method(:apprentice) { |review| log << review }
+      Object.new.tap do |agent|
+        agent.define_singleton_method(:around) { |_call, &block| block.call }
+        agent.define_singleton_method(:apprentice) { |review| log << review }
       end
     end
 
-    before { Squishling.configure { |c| c.observer = observer } }
+    before { Squishling.configure { |c| c.outer_loop_agent = agent } }
 
     it "is told the Ruby result and the verdict, never the model's output" do
       stub_llm({ "priority" => "low" })
@@ -572,7 +695,7 @@ RSpec.describe "Squishling apprentice mode" do
       stub_llm_chats([low], [high], [{ "verdict" => "b", "reason" => "outage" }])
       observed = []
       Squishling.configure do |c|
-        c.observer = Object.new.tap do |o|
+        c.outer_loop_agent = Object.new.tap do |o|
           o.define_singleton_method(:around) { |call, &block| block.call.tap { observed << call } }
         end
       end
@@ -610,6 +733,29 @@ RSpec.describe "Squishling apprentice mode" do
       end
 
       expect(Squishling.verify(mixed).problems.map(&:label)).not_to include(a_string_ending_with("#summarize"))
+    end
+
+    it "flags a compare: that needs more positional arguments than it is called with" do
+      greedy = squishling_class do
+        def self.to_s = "Greedy"
+        squishling model: "test-model", purpose: "Classify."
+        squish :call, apprentice_mode: { compare: ->(ruby, llm, inputs, extra) { [ruby, llm, inputs, extra] } } do
+          string :priority
+        end
+        squish :named, apprentice_mode: { compare: ->(ruby, llm, extra, **) { [ruby, llm, extra] } } do
+          string :priority
+        end
+        def call(text:) = { priority: text }
+        def named(text:) = { priority: text }
+      end
+
+      messages = Squishling.verify(greedy).problems.map { |problem| "#{problem.label} #{problem.message}" }
+
+      expect(messages).to include(
+        "Greedy#call apprentice_mode compare: takes 4 positional arguments, but is called with two results and " \
+        "the inputs",
+        "Greedy#named apprentice_mode compare: takes 3 positional arguments, but is called with two results"
+      )
     end
 
     it "flags a method without a Ruby implementation, and when: or compare: that can't take the inputs" do

@@ -57,7 +57,9 @@ module Squishling
       @run = Run.new(definition: @definition, receiver: @receiver, inputs: @inputs, prompt: built.prompt,
         payload: built.payload, purpose: built.purpose, harness:, call_id: @supplied_call_id)
       result = accepted(call_harness(harness, @run), @run, harness)
-      @supplied&.accept!(origin(result)&.request_id)
+      request_id = origin(result)&.request_id
+      @supplied&.accept!(request_id)
+      @definition.trial&.accept!(request_id)
       result
     end
 
@@ -70,7 +72,7 @@ module Squishling
     # squish_context values, read here).
     def prepare
       purpose = @definition.purpose(@receiver)
-      schema = @definition.schema
+      schema = @definition.call_schema
       raise ConfigurationError, "#{@definition.label} has no purpose" if purpose.nil? || purpose.empty?
       raise ConfigurationError, "#{@definition.label} has no output_schema" unless schema
 
@@ -80,7 +82,7 @@ module Squishling
       Built.new(prompt:, payload: body, purpose:)
     end
 
-    # The id of the call #call made (see Observer::Call#call_id), or nil before it started.
+    # The id of the call #call made (see OuterLoopAgent::Call#call_id), or nil before it started.
     def call_id
       @run&.call_id
     end

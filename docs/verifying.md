@@ -20,21 +20,23 @@ Squishling.verify!                    # raises Squishling::VerificationError (a 
 Squishling.verify(Triage, Invoice)    # just these classes
 ```
 
-`verify` returns a `Squishling::Verification::Report` (`ok?`, `size`, `problems`, `to_s`). Each problem has a
-`label` and a `message`. `verify!` returns the report when it is clean and otherwise raises
+`verify` returns a `Squishling::Verification::Report` (`ok?`, `size`, `problems`, `warnings`, `to_s`). Each problem has a
+`label` and a `message`. Warnings (an [experiment](experiments.md#verifying) whose window has closed) are listed after
+the problems but don't make `ok?` false, so `verify!` doesn't raise for them. `verify!` returns the report when it is clean and otherwise raises
 `Squishling::VerificationError`, which has `report` and `problems`. Every problem is listed, not just the first.
 
 For each squished method (inherited ones too, with the subclass's settings) it checks:
 
 - **The output schema:** that it builds (and is strict), is valid JSON Schema, and produces a typed result, so a
   property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, or a
-  `$ref` that doesn't resolve within the schema (a remote URI is never fetched; a missing `$defs` entry) is reported.
-  A method with no output schema or no purpose is reported, because its LLM path would raise. The default `call`
-  method is skipped when you don't implement or configure it.
+  `$ref` that doesn't resolve within the schema (a remote URI is never fetched; a missing `$defs` entry) or leads back
+  to itself without reaching a property or an item is reported. A method with no output schema or no purpose is
+  reported, because its LLM path would raise. The default `call` method is skipped when you don't implement or
+  configure it.
 - **What the layers resolve to:** the escalation, generation params and `squawk` that the method, its class and
   `Squishling.config` add up to.
-- **Each `squish_rescue`:** the escalation, params, adapters and harness a rescue's options resolve to, reported
-  under `Class#method squish_rescue`.
+- **Each `squish_rescue`:** the escalation (including each step's `include_when:` keywords), params, adapters and
+  harness a rescue's options resolve to, reported under `Class#method squish_rescue`.
 - **The harness:** that it is still registered (not removed or replaced since the class declared it), and that a
   `type: :judgment` judge has an adapter that supports judgments.
 - **Keywords:** that each `include_when:` and the `squish_when` block can be called with the method's inputs as keywords
@@ -42,7 +44,23 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but
   aren't checked.
-- **The adapter** (once): that `config.adapter`, or RubyLLM's, can be built. When `config.adapters` names others, that
+- **`apprentice_mode:`:** that the method has a Ruby implementation to run alongside the LLM, and that its `when:` and
+  `compare:` callables can be called with the method's inputs (a `compare:` takes the two results, then the inputs as
+  keywords or one Hash).
+- **`call_id:`:** that an input named there is an input of the method, and that a Proc can take them.
+- **`squish_experiment`:** that `on:` names a squished method (and is given when the class has more than one), that
+  the method has no other experiment and no `apprentice_mode:`, that `split_by`, a `squish:` rule, and an
+  `implementation:` method take the method's inputs, that `squish: false` has Ruby to run (the challenger's `implementation:`, else the method's own), that each
+  `output_schema_override` field exists and keeps its type, and the escalation, params, adapters, and harness the challenger resolves to,
+  reported under `Class#method/name challenger`. See [Experiments](experiments.md#verifying).
+- **`squish_sanitize`:** that each sanitizer, at every level, is a callable that takes keywords only.
+- **Field rules:** that each [`validate:`](schemas.md#rules-for-one-field-validate) rule responds to `call`, and that a
+  Proc rule takes the value, has no required keyword that isn't an input, and (as a lambda) accepts every input.
+- **The adapter** (once): that `config.adapter`, or RubyLLM's, can be built; for a [list of candidates](adapters.md#choosing-from-candidates-and-squishling_adapter),
+  that at least one is registered, has its gem, and is `available?`; and, when set, that
+  `SQUISHLING_ADAPTER` names a registered or configured adapter and isn't ambiguous (more than one configured adapter of
+  that type; checked once even when `config.adapters` names others, since it replaces the default adapter for every
+  step). Only adapters are built and `available?` asked; no request is made. When `config.adapters` names others, that
   check moves to each method: every `adapter:` a step or judge names must be configured, and the default adapter is
   only checked for the steps that use it.
 

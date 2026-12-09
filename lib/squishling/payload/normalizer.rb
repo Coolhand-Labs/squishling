@@ -9,25 +9,58 @@ module Squishling
     # its elements, not as Ruby's inspect text. A container that contains itself is a ConfigurationError rather than a
     # SystemStackError. Files are read as they are found, so max_files is checked as the count grows: the call is
     # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then.
+    # max_total_file_bytes is checked as the bytes grow, and before each read where the size is known (Attachment.read's
+    # room), so the file that would cross it is refused unread; a stream of unknown size is read to one byte past it.
     class Normalizer
+      # JSON's own limit on nesting (JSON.generate raises past it), so a deeper input is refused here, before a walk
+      # that could overflow the stack, instead of there.
+      MAX_DEPTH = 100
+
       PLAIN_TYPES = [Symbol, Numeric, Time].freeze
 
       def initialize(label)
         @label = label
         @reads = 0
+        @bytes = 0
       end
 
-      # Starts the count of files read against max_files again, for the files a sanitizer returns: each pass is held to
-      # the limit on its own (the serializer checks the number of files the call sends in the end).
+      # Starts the count of files, and of their bytes, read against max_files and max_total_file_bytes again, for the
+      # files a sanitizer returns: each pass is held to the limits on its own (the serializer checks the files the call
+      # sends in the end).
       def restart_count
         @reads = 0
+        @bytes = 0
       end
 
       # containers are the ones being walked, to catch one that contains itself. path is where value is, for an error.
+      # A value is walked by what it says first: a class that defines to_squishling is sent as what that returns, so it
+      # holds for a Struct, Data, Exception, Hash, Array, or Set subclass too (the way to leave a field out of a
+      # Struct). Then by its type.
       def call(value, containers = [], path = nil)
+        raise too_deep(path) if containers.size > MAX_DEPTH
+
         case value
         when Image, Document then value
         when String then text(value, path)
+        else squishling?(value) ? squishling(value, containers, path) : by_type(value, containers, path)
+        end
+      end
+
+      private
+
+      # Whether the class says what to send. A Hash, Struct, Data, exception, or Set is asked for a real definition
+      # (on its class or extended onto it), not respond_to?: some, such as ActiveSupport::OrderedOptions, answer true
+      # for every name and would send nil for the whole value.
+      def squishling?(value)
+        case value
+        when Hash, Struct, Data, Set, Array, Exception
+          value.class.method_defined?(:to_squishling) || value.singleton_class.method_defined?(:to_squishling)
+        else value.respond_to?(:to_squishling)
+        end
+      end
+
+      def by_type(value, containers, path)
+        case value
         when Exception then error(value, path)
         when Array, Set then elements(value, containers, path)
         when Hash, Struct, Data then members(value, containers, path)
@@ -35,7 +68,9 @@ module Squishling
         end
       end
 
-      private
+      def too_deep(path)
+        InputRejectedError.single(Payload::TOO_DEEP, label: @label, path:)
+      end
 
       # A String is copied (as UTF-8, which is what is sent), so a sanitizer that changes it in place never changes the
       # caller's own. A binary one may turn out to be a file (see Attachment.string); text isn't counted as one.
@@ -49,8 +84,8 @@ module Squishling
 
       # An Exception is sent as its class and message, the message as any String is.
       def error(value, path)
-        { "class" => exception_class_name(value.class),
-          "message" => text(value.message.to_s, Payload.join(path, "message")) }
+        { Payload.key_name(:class) => exception_class_name(value.class),
+          Payload.key_name(:message) => text(value.message.to_s, Payload.join(path, :message)) }
       end
 
       def utf8(value, path)
@@ -64,38 +99,41 @@ module Squishling
         InputRejectedError.single("a String can't be converted to UTF-8", label: @label, path:)
       end
 
-      # A file (see Attachment) is read; an object that is none is the plain data it serializes to, so a sanitizer is
-      # offered what is sent (a model's attributes, not the model).
+      # What isn't a String, Exception, or container (see #by_type), in this order, so the most explicit word about an
+      # object wins (to_squishling was already honored in #call): an OpenStruct's members; a file (see Attachment),
+      # which is read; and last the plain data it serializes to, so a sanitizer is offered what is sent (a model's
+      # attributes, not the model). A file is recognized by the methods it answers, which is only a guess, and an
+      # OpenStruct whose members happen to be named download or content_type is data, not a file.
       def other(value, containers, path)
-        node = located(path) { Attachment.read(value, @label) }
+        return members(value, containers, path) if open_struct?(value)
+
+        node = located(path) { Attachment.read(value, @label, room:) }
         return plain(value, containers, path) if Attachment::NOT_A_FILE.equal?(node)
 
         count(node, path)
         node
       end
 
-      # Anything that isn't a JSON primitive, a Time, Date or URI, or a container is refused unless its class defines
-      # to_squishling (whose return value is sent in its place, cycle-guarded like any container): as_json/to_json
-      # would send every attribute of, say, an ActiveRecord model.
-      def plain(value, containers, path)
-        return members(value, containers, path) if open_struct?(value)
-        return value if scalar?(value)
-        return squishling(value, containers, path) unless plain_type?(value)
-
-        data = Schema.jsonify(value)
-        data.is_a?(Hash) || data.is_a?(Array) ? call(data, containers, path) : data
-      rescue JSON::JSONError => e
-        raise InputRejectedError.single(Payload.unrepresentable(e), label: @label, path:), cause: nil
+      # What to_squishling returns is sent in its place, converted like any argument and cycle-guarded like any
+      # container: as_json/to_json would send every attribute of, say, an ActiveRecord model.
+      def squishling(value, containers, path)
+        within(value, containers) { |inner| call(value.to_squishling, inner, path) }
       end
 
-      def squishling(value, containers, path)
-        unless value.respond_to?(:to_squishling)
+      # Anything that isn't a JSON primitive, a Time, Date or URI is refused (it reached here without a to_squishling).
+      def plain(value, containers, path)
+        return value if scalar?(value)
+
+        unless plain_type?(value)
           raise ConfigurationError,
             "#{@label}: #{value.class} can't be sent as JSON, because that could send all of its attributes. " \
             "Pass a plain Hash, or define #{value.class}#to_squishling to return what the model should see"
         end
 
-        within(value, containers) { |inner| call(value.to_squishling, inner, path) }
+        data = Schema.jsonify(value)
+        data.is_a?(Hash) || data.is_a?(Array) ? call(data, containers, path) : data
+      rescue JSON::JSONError => e
+        raise InputRejectedError.single(Payload.unrepresentable(e), label: @label, path:), cause: nil
       end
 
       def plain_type?(value)
@@ -120,10 +158,20 @@ module Squishling
 
       def count(node, path)
         @reads += node.is_a?(Array) ? node.size : 1 unless node.nil?
+        @bytes += Attachment.bytes_of(node)
         max = Squishling.config.max_files
-        return unless max && @reads > max
+        if max && @reads > max
+          raise InputRejectedError.single("#{@reads} files is over max_files (#{max})", label: @label, path:)
+        end
+        return unless room&.negative?
 
-        raise InputRejectedError.single("#{@reads} files is over max_files (#{max})", label: @label, path:)
+        raise InputRejectedError.single(Attachment.total_message("the call's files are"), label: @label, path:)
+      end
+
+      # What the files read so far leave of max_total_file_bytes (nil when it is lifted); negative once they are over.
+      def room
+        max = Squishling.config.max_total_file_bytes
+        max && (max - @bytes)
       end
 
       def elements(value, containers, path)
@@ -141,10 +189,10 @@ module Squishling
 
         within(value, containers) do |inner|
           pairs.each_with_object({}) do |(key, item), members|
-            name = key.to_s
+            name = Payload.key_name(key)
             raise duplicate_key(path) if members.key?(name)
 
-            members[name] = call(item, inner, Payload.join(path, key))
+            members[name] = call(item, inner, Payload.join(path, name))
           end
         end
       end

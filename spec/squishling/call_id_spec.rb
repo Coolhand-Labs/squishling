@@ -25,12 +25,12 @@ RSpec.describe Squishling::CallId do
 
   before do
     log = events
-    observer = Object.new
-    observer.define_singleton_method(:around) do |call, &block|
+    agent = Object.new
+    agent.define_singleton_method(:around) do |call, &block|
       log << call
       block.call
     end
-    Squishling.configure { |config| config.observer = observer }
+    Squishling.configure { |config| config.outer_loop_agent = agent }
   end
 
   describe "a call inside the block" do
@@ -262,6 +262,17 @@ RSpec.describe Squishling::CallId do
         klass.call
         expect(events.map(&:request_id)).to include(call.accepted_request_id)
         expect(call.accepted_request_id).to match(/\Aticket-123\.[12]\z/)
+      end
+    end
+
+    it "names the first sample's request when two samples agree on a value that is one object (false, nil, true)" do
+      klass.output_schema({ "type" => "boolean" })
+      klass.squishling(harness: :squishsum)
+      stub_llm_chats(["false"], ["false"])
+
+      Squishling.with_call_id("ticket-123") do |call|
+        expect(klass.call).to be(false)
+        expect(call.accepted_request_id).to eq("ticket-123.1")
       end
     end
 

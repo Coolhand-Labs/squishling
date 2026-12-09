@@ -11,11 +11,13 @@ module Squishling
       end
     end
 
+    # problems make the setup unsound (verify! raises for them); warnings don't (an experiment that has ended).
     class Report
-      attr_reader :problems
+      attr_reader :problems, :warnings
 
-      def initialize(problems)
+      def initialize(problems, warnings: [])
         @problems = problems.dup.freeze
+        @warnings = warnings.dup.freeze
         freeze
       end
 
@@ -27,12 +29,17 @@ module Squishling
         problems.size
       end
 
-      # A lint-style listing, one problem per line.
+      # A lint-style listing, one problem per line, then the warnings.
       def to_s
-        return "Squishling: no problems found" if ok?
+        summary = if ok?
+          "Squishling: no problems found"
+        else
+          lines = problems.map { |problem| "  #{problem}" }
+          "Squishling found #{size} #{size == 1 ? 'problem' : 'problems'}:\n#{lines.join("\n")}"
+        end
+        return summary if warnings.empty?
 
-        lines = problems.map { |problem| "  #{problem}" }
-        "Squishling found #{size} #{size == 1 ? 'problem' : 'problems'}:\n#{lines.join("\n")}"
+        "#{summary}\nWarnings:\n#{warnings.map { |warning| "  #{warning}" }.join("\n")}"
       end
     end
   end

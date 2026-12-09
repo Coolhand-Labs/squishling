@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.describe Squishling::Observer do
+RSpec.describe Squishling::OuterLoopAgent do
   let(:klass) do
     Class.new do
       include Squishling
@@ -21,11 +21,11 @@ RSpec.describe Squishling::Observer do
   let(:bad) { { "priority" => 1 } }
   let(:events) { [] }
 
-  # An observer that records each request's Call, and what happened around it.
+  # An outer-loop agent that records each request's Call, and what happened around it.
   let(:recorder) do
     log = events
-    Object.new.tap do |observer|
-      observer.define_singleton_method(:around) do |call, &block|
+    Object.new.tap do |agent|
+      agent.define_singleton_method(:around) do |call, &block|
         log << [:before, call, Thread.current]
         block.call.tap { log << [:after, call, Thread.current] }
       end
@@ -52,8 +52,8 @@ RSpec.describe Squishling::Observer do
     end
 
     it "wraps nothing when Coolhand isn't loaded" do
-      expect(Squishling::Observer.resolve(Squishling.config.observer)).to be_nil
-      expect(Squishling::Observer.around(nil) { :request }).to eq(:request)
+      expect(Squishling::OuterLoopAgent.resolve(Squishling.config.outer_loop_agent)).to be_nil
+      expect(Squishling::OuterLoopAgent.around(nil) { :request }).to eq(:request)
     end
   end
 
@@ -61,31 +61,108 @@ RSpec.describe Squishling::Observer do
     it "accepts an object that responds to around, :coolhand, false, and nil" do
       stub_const("Coolhand", Module.new { def self.with_context(**) = yield })
 
-      [recorder, :coolhand, false, nil].each do |observer|
-        Squishling.configure { |c| c.observer = observer }
-        expect(Squishling.config.observer).to eq(observer)
+      [recorder, :coolhand, false, nil].each do |agent|
+        Squishling.configure { |c| c.outer_loop_agent = agent }
+        expect(Squishling.config.outer_loop_agent).to eq(agent)
       end
     end
 
     it "names the class of a rejected object, never its instance variables" do
       client = Class.new { def initialize = @access_token = "sk-LIVEKEY" }.new
 
-      expect { Squishling.configure { |c| c.observer = client } }
+      expect { Squishling.configure { |c| c.outer_loop_agent = client } }
         .to raise_error(Squishling::ConfigurationError, /got an instance of/) { |e| expect(e.message).not_to include("sk-LIVEKEY") }
     end
 
     it "rejects anything else at setup" do
-      expect { Squishling.configure { |c| c.observer = :datadog } }
-        .to raise_error(Squishling::ConfigurationError, /observer must be one of :coolhand/)
-      expect { Squishling.configure { |c| c.observer = Object.new } }
-        .to raise_error(Squishling::ConfigurationError, /observer must respond to around/)
-      expect { Squishling.configure { |c| c.observer = ->(call) {} } }
-        .to raise_error(Squishling::ConfigurationError, /observer must respond to around/)
+      expect { Squishling.configure { |c| c.outer_loop_agent = :datadog } }
+        .to raise_error(Squishling::ConfigurationError, /outer-loop agent must be one of :coolhand/)
+      expect { Squishling.configure { |c| c.outer_loop_agent = Object.new } }
+        .to raise_error(Squishling::ConfigurationError, /outer-loop agent must respond to around/)
+      expect { Squishling.configure { |c| c.outer_loop_agent = ->(call) {} } }
+        .to raise_error(Squishling::ConfigurationError, /outer-loop agent must respond to around/)
     end
   end
 
-  describe "a custom observer" do
-    before { Squishling.configure { |c| c.observer = recorder } }
+  describe "an outer-loop agent that takes rejected output" do
+    let(:rejections) { [] }
+    let(:watcher) do
+      log = rejections
+      Object.new.tap do |agent|
+        agent.define_singleton_method(:around) { |_call, &block| block.call }
+        agent.define_singleton_method(:invalid_output) { |rejection| log << rejection }
+      end
+    end
+
+    before { Squishling.configure { |c| c.outer_loop_agent = watcher } }
+
+    it "is told each rejected response with its request and the messages, not the response" do
+      stub_llm({ "priority" => "super-secret", "team" => 1 }, high)
+
+      klass.call(text: "x")
+
+      expect(rejections.size).to eq(1)
+      rejection = rejections.first
+      expect(rejection).to have_attributes(label: "TicketTriage#call", role: nil, sample: nil, attempt: 1, attempts: 2,
+        model: "claude-haiku-4-5")
+      expect(rejection.request_id).to eq("#{rejection.call_id}.1")
+      expect(rejection.errors).to all(be_a(Squishling::InvalidOutputError::Detail))
+      expect(rejection.errors.map(&:source)).to eq([:schema])
+      expect(rejection.errors.map(&:message).join).not_to include("super-secret")
+      expect(rejection.to_h.values.join).not_to include("super-secret")
+    end
+
+    it "is told of every rejection, including the last one before the error is raised" do
+      stub_llm(bad, bad)
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError)
+
+      expect(rejections.map(&:attempt)).to eq([1, 2])
+      expect(rejections.map(&:request_id)).to eq(rejections.map { |r| "#{r.call_id}.#{r.attempt}" })
+    end
+
+    it "reports the messages of a squish_validate check and a field validate: rule" do
+      klass.output_schema { string :priority, validate: ->(value, **) { "must not be #{value}" if value == "low" } }
+      klass.squish_validate { |result| "team #{result.priority} is unknown" if result.priority == "high" }
+      stub_llm({ "priority" => "low" }, { "priority" => "high" }, { "priority" => "mid" })
+
+      klass.squishling(escalation: [{ model: "test-model", attempts: 3 }])
+      klass.call(text: "x")
+
+      expect(rejections.map { |r| r.errors.map { |e| [e.source, e.message] } }).to eq([
+        [[:validator, "priority: must not be low"]],
+        [[:validator, "team high is unknown"]]
+      ])
+    end
+
+    it "says nothing for a response that passes or a request that failed" do
+      stub_llm(Squishling::LLMError.new("rate limited"), high)
+
+      klass.call(text: "x")
+
+      expect(rejections).to be_empty
+    end
+
+    it "names the sample of a squishsum harness" do
+      klass.squishling(harness: :squishsum, escalation: [{ model: "test-model", attempts: 2 }])
+      stub_llm_chats([bad, high], [high])
+
+      klass.call(text: "x")
+
+      expect(rejections.size).to eq(1)
+      expect(rejections.first).to have_attributes(role: :sample, sample: "a", attempt: 1, attempts: 2)
+    end
+
+    it "is not needed: an outer-loop agent without it still works" do
+      Squishling.configure { |c| c.outer_loop_agent = recorder }
+      stub_llm(bad, high)
+
+      expect(klass.call(text: "x").priority).to eq("high")
+    end
+  end
+
+  describe "a custom outer-loop agent" do
+    before { Squishling.configure { |c| c.outer_loop_agent = recorder } }
 
     it "wraps the request and is told where it sits" do
       stub_llm(bad, high)
@@ -95,10 +172,10 @@ RSpec.describe Squishling::Observer do
       expect(events.map(&:first)).to eq(%i[before after before after])
       call_id = calls.first.call_id
       expect(calls).to eq([
-        Squishling::Observer::Call.new(label: "TicketTriage#call", purpose: "Triage the ticket.",
+        Squishling::OuterLoopAgent::Call.new(label: "TicketTriage#call", purpose: "Triage the ticket.",
           harness: :escalation, handed_off: false, role: nil, sample: nil, attempt: 1, attempts: 2,
           model: "claude-haiku-4-5", provider: nil, request: :chat, call_id:, request_id: "#{call_id}.1"),
-        Squishling::Observer::Call.new(label: "TicketTriage#call", purpose: "Triage the ticket.",
+        Squishling::OuterLoopAgent::Call.new(label: "TicketTriage#call", purpose: "Triage the ticket.",
           harness: :escalation, handed_off: false, role: nil, sample: nil, attempt: 2, attempts: 2,
           model: "claude-sonnet-5-5", provider: nil, request: :chat, call_id:, request_id: "#{call_id}.2")
       ])
@@ -126,14 +203,14 @@ RSpec.describe Squishling::Observer do
         .to eq([[:openai, "test-model", 1, 2], [:openai, "test-model", 2, 2]])
     end
 
-    it "runs the request inside the observer" do
+    it "runs the request inside the outer-loop agent" do
       order = []
-      observer = Object.new
-      observer.define_singleton_method(:around) do |_call, &block|
+      agent = Object.new
+      agent.define_singleton_method(:around) do |_call, &block|
         order << :enter
         block.call.tap { order << :exit }
       end
-      Squishling.configure { |c| c.observer = observer }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm_chats([high], on_ask: ->(_) { order << :request })
 
       klass.call(text: "x")
@@ -143,19 +220,19 @@ RSpec.describe Squishling::Observer do
 
     it "lets its own exceptions propagate unchanged" do
       boom = Class.new(StandardError)
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &_block| raise boom, "observer broke" }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &_block| raise boom, "outer-loop agent broke" }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm(high)
 
-      expect { klass.call(text: "x") }.to raise_error(boom, "observer broke")
+      expect { klass.call(text: "x") }.to raise_error(boom, "outer-loop agent broke")
     end
 
     it "doesn't map its own errors onto LLMError" do
       [IOError.new("exporter down"), Squishling::LLMError.new("exporter 500")].each do |error|
-        observer = Object.new
-        observer.define_singleton_method(:around) { |_call, &_block| raise error }
-        Squishling.configure { |c| c.observer = observer }
+        agent = Object.new
+        agent.define_singleton_method(:around) { |_call, &_block| raise error }
+        Squishling.configure { |c| c.outer_loop_agent = agent }
         stub_llm(high)
 
         expect { klass.call(text: "x") }.to raise_error(error.class) { |e| expect(e).to equal(error) }
@@ -164,22 +241,22 @@ RSpec.describe Squishling::Observer do
 
     it "gets the request's token usage and model back from the yield, not the response" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &block| seen << block.call }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| seen << block.call }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       tokens = { input_tokens: 120, output_tokens: 34 }
       stub_llm(FakeChat::Response.new(high, "claude-haiku-4-5", tokens))
 
       expect(klass.call(text: "x").priority).to eq("high")
-      expect(seen).to eq([Squishling::Observer::Usage.new(input_tokens: 120, output_tokens: 34,
+      expect(seen).to eq([Squishling::OuterLoopAgent::Usage.new(input_tokens: 120, output_tokens: 34,
         model: "claude-haiku-4-5")])
     end
 
     it "carries the prompt cache's token counts, nil when the provider reports none" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &block| seen << block.call }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| seen << block.call }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       tokens = { input_tokens: 20, output_tokens: 3, cache_read_tokens: 100, cache_write_tokens: 0 }
       stub_llm(FakeChat::Response.new(high, "claude-haiku-4-5", tokens), high)
 
@@ -190,14 +267,14 @@ RSpec.describe Squishling::Observer do
       expect(seen.last).to have_attributes(cache_read_tokens: nil, cache_write_tokens: nil)
     end
 
-    it "reports unreported counts as nil, and ignores what the observer returns" do
+    it "reports unreported counts as nil, and ignores what the outer-loop agent returns" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) do |_call, &block|
+      agent = Object.new
+      agent.define_singleton_method(:around) do |_call, &block|
         seen << block.call
         :not_the_response
       end
-      Squishling.configure { |c| c.observer = observer }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm(high)
 
       expect(klass.call(text: "x").priority).to eq("high")
@@ -210,32 +287,32 @@ RSpec.describe Squishling::Observer do
       judgment = Struct.new(:tokens, :model).new(Struct.new(:input, :output).new(5, 2), "jev-latest")
       bare = Struct.new(:model).new("jev-latest")
 
-      expect(Squishling::Observer.send(:usage, response))
-        .to eq(Squishling::Observer::Usage.new(input_tokens: 7, output_tokens: 3, model: "claude-haiku-4-5"))
-      expect(Squishling::Observer.send(:usage, judgment))
-        .to eq(Squishling::Observer::Usage.new(input_tokens: 5, output_tokens: 2, model: "jev-latest"))
-      expect(Squishling::Observer.send(:usage, bare))
+      expect(Squishling::OuterLoopAgent.send(:usage, response))
+        .to eq(Squishling::OuterLoopAgent::Usage.new(input_tokens: 7, output_tokens: 3, model: "claude-haiku-4-5"))
+      expect(Squishling::OuterLoopAgent.send(:usage, judgment))
+        .to eq(Squishling::OuterLoopAgent::Usage.new(input_tokens: 5, output_tokens: 2, model: "jev-latest"))
+      expect(Squishling::OuterLoopAgent.send(:usage, bare))
         .to have_attributes(model: "jev-latest", input_tokens: nil, output_tokens: nil)
     end
 
-    it "raises the request's error again when the observer rescues it" do
-      observer = Object.new
-      observer.define_singleton_method(:around) do |_call, &block|
+    it "raises the request's error again when the outer-loop agent rescues it" do
+      agent = Object.new
+      agent.define_singleton_method(:around) do |_call, &block|
         block.call
       rescue StandardError
         nil
       end
-      Squishling.configure { |c| c.observer = observer }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm(Squishling::LLMError.new("down"), Squishling::LLMError.new("down"))
 
       expect { klass.call(text: "x") }.to raise_error(Squishling::LLMError)
     end
 
-    it "gives a System One judge's observer its usage too" do
+    it "gives a System One judge's outer-loop agent its usage too" do
       seen = []
-      observer = Object.new
-      observer.define_singleton_method(:around) { |call, &block| seen << [call.request, block.call] }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |call, &block| seen << [call.request, block.call] }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       klass.squishling(harness: { type: :judged_squishsum,
                                   judge: { model: "jev-latest", type: :judgment, min_confidence: 0.8 } })
       stub_llm_chats([high], [low])
@@ -243,22 +320,22 @@ RSpec.describe Squishling::Observer do
 
       klass.call(text: "x")
 
-      expect(seen.last).to match([:judgment, an_instance_of(Squishling::Observer::Usage)])
+      expect(seen.last).to match([:judgment, an_instance_of(Squishling::OuterLoopAgent::Usage)])
     end
 
     it "raises ConfigurationError, sending one request, when it yields twice" do
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &block| [block.call, block.call] }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| [block.call, block.call] }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       chats = stub_llm(high, high)
 
       expect { klass.call(text: "x") }.to raise_error(Squishling::ConfigurationError, /must yield only once/)
       expect(chats.sum { |chat| chat.messages.size }).to eq(1)
     end
 
-    it "raises ConfigurationError even when the observer rescues the second yield" do
-      observer = Object.new
-      observer.define_singleton_method(:around) do |_call, &block|
+    it "raises ConfigurationError even when the outer-loop agent rescues the second yield" do
+      agent = Object.new
+      agent.define_singleton_method(:around) do |_call, &block|
         block.call
         begin
           block.call
@@ -266,16 +343,16 @@ RSpec.describe Squishling::Observer do
           nil
         end
       end
-      Squishling.configure { |c| c.observer = observer }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm(high, high)
 
       expect { klass.call(text: "x") }.to raise_error(Squishling::ConfigurationError, /must yield only once/)
     end
 
     it "raises ConfigurationError when it never yields" do
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &_block| nil }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &_block| nil }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       stub_llm(high)
 
       expect { klass.call(text: "x") }
@@ -312,9 +389,9 @@ RSpec.describe Squishling::Observer do
       expect(events).to be_empty
     end
 
-    it "is off with observer = false even when Coolhand is configured" do
+    it "is off with outer_loop_agent = false even when Coolhand is configured" do
       stub_const("Coolhand", Module.new)
-      Squishling.configure { |c| c.observer = false }
+      Squishling.configure { |c| c.outer_loop_agent = false }
       stub_llm(high)
 
       klass.call(text: "x")
@@ -324,7 +401,7 @@ RSpec.describe Squishling::Observer do
   end
 
   describe "the harnesses" do
-    before { Squishling.configure { |c| c.observer = recorder } }
+    before { Squishling.configure { |c| c.outer_loop_agent = recorder } }
 
     it "names samples a and b and wraps each on the worker thread that makes the request" do
       klass.squishling(harness: :squishsum)
@@ -340,16 +417,16 @@ RSpec.describe Squishling::Observer do
       expect(sampled.map { |_, _, thread| thread }).to match_array(Array.new(ask_threads.size) { ask_threads.pop })
     end
 
-    it "propagates an observer's exception from a sample's worker thread, past the fallback" do
+    it "propagates an outer-loop agent's exception from a sample's worker thread, past the fallback" do
       boom = Class.new(StandardError)
-      observer = Object.new
-      observer.define_singleton_method(:around) { |_call, &_block| raise boom, "observer broke" }
-      Squishling.configure { |c| c.observer = observer }
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &_block| raise boom, "outer-loop agent broke" }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
       klass.squishling(harness: :squishsum)
       klass.squish_fallback { |**| raise "fallback must not run" }
       stub_llm_chats([high], [high])
 
-      expect { klass.call(text: "x") }.to raise_error(boom, "observer broke")
+      expect { klass.call(text: "x") }.to raise_error(boom, "outer-loop agent broke")
     end
 
     it "names a chat judge" do

@@ -89,7 +89,7 @@ RSpec.describe "Squishling::Testing with apprentice mode" do
 
       capture = with_apprentice { klass.call(text: "site down") }
 
-      expect(sole(capture.reports)).to have_attributes(llm: nil, match: nil, error: an_instance_of(Squishling::LLMError))
+      expect(sole(capture.reports)).to have_attributes(llm: nil, match: nil, error: an_instance_of(Squishling::RateLimitError))
     end
 
     it "fails rather than return a capture missing the runs still pending" do

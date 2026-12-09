@@ -9,14 +9,20 @@ module Squishling
     # chat's first message.
     Conversation = Struct.new(:step, :instructions, :schema, :messages, :files)
 
-    # Where a response came from: the request that got it (see Observer::Call#request_id) and the model that answered.
+    # Where a response came from: the request that got it (see OuterLoopAgent::Call#request_id) and the model that
+    # answered.
     Origin = Data.define(:request_id, :model)
 
     # purpose, harness (the harness type), handed_off (squish! sent the call here), and apprentice (an apprentice's
-    # shadow run) are only told to the observer. call_id names the call; each request gets its own id under it (see
-    # Observer::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
-    def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false)
+    # shadow run) are only told to the outer-loop agent. call_id names the call; each request gets its own id under it
+    # (see OuterLoopAgent::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
+    # trial is the call's Experiment::Trial, which numbers the requests of both arms and counts their tokens, and
+    # experiment the tags its requests carry (experiment:, arm:, fingerprint:), when an experiment assigned the call.
+    def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false, trial: nil,
+      experiment: {})
       @label = label
+      @trial = trial
+      @experiment = experiment
       @purpose = purpose
       @harness = harness
       @handed_off = handed_off
@@ -57,10 +63,11 @@ module Squishling
 
       adapters = steps.map { |step| adapter_for(step) }
       contexts = captured_contexts(adapters)
-      threads = jobs.zip(adapters).map do |job, adapter|
+      threads = []
+      jobs.zip(adapters).each do |job, adapter|
         thread = Thread.new { with_context(adapter, contexts.fetch(adapter)) { capture(job) } }
         thread.report_on_exception = false
-        thread
+        threads << thread # one at a time, so the ensure can stop the started ones if a later Thread.new raises
       end
       threads.map(&:value)
     ensure
@@ -75,16 +82,16 @@ module Squishling
       Conversation.new(step, instructions, schema, [], files)
     end
 
-    # One request in the conversation: the message goes in, and the adapter's answer is kept in it so the next
-    # message continues from there. A request that fails leaves the conversation as it was.
-    # The adapter raises ConfigurationError for setup mistakes (never retried) and LLMError for failures worth another
-    # attempt, which moves on to the next attempt of the escalation (or propagates from the last one).
-    # The request runs inside the configured observer (see Observer), on this thread: for samples, the worker's.
-    # role is nil for an escalation attempt, :sample (with its name) or :judge; attempt counts in attempts.
-    # reask is whether this message is a retry in the same chat (see ModelPath::Step#request_params).
+    # One request in the conversation: the message goes in, and the adapter's answer is kept in it so the next message
+    # continues from there. A request that fails leaves the conversation as it was. The adapter raises
+    # ConfigurationError for setup mistakes (never retried) and LLMError for failures worth another attempt, which moves
+    # on to the next attempt of the escalation (or propagates from the last one). The request runs inside the configured
+    # outer-loop agent (see OuterLoopAgent), on this thread: for samples, the worker's. role is nil for an escalation
+    # attempt, :sample (with its name) or :judge; attempt counts in attempts. reask is whether this message is a retry
+    # in the same chat (see ModelPath::Step#request_params).
     def ask(chat, message, step, attempt:, attempts:, role: nil, sample: nil, reask: false)
       call = call_info(step, :chat, role:, sample:, attempt:, attempts:)
-      response = Observer.around(call) { complete(chat, message, step, reask) }
+      response = OuterLoopAgent.around(call) { complete(chat, message, step, reask) }
       @requests_lock.synchronize { @request_ids[response] = call.request_id }
       response
     end
@@ -92,7 +99,7 @@ module Squishling
     # The Origin of a response #ask returned.
     def origin_of(response)
       request_id = @requests_lock.synchronize { @request_ids[response] }
-      Origin.new(request_id:, model: Observer.usage(response).model)
+      Origin.new(request_id:, model: OuterLoopAgent.usage(response).model)
     end
 
     # Whether the step's adapter can make System One judgments (judges with type: :judgment).
@@ -104,13 +111,13 @@ module Squishling
     # A System One judgment on one step, through the step's adapter.
     # Judge#check_judgments! has already refused an adapter that can't.
     def judge(input, questions:, step:)
-      @tally.add(adapter_for(step).judge(input, questions:, step:, label: @label))
+      counted(adapter_for(step).judge(input, questions:, step:, label: @label))
     end
 
-    # #judge inside the configured observer (see Observer), attempt counting in attempts.
-    def observed_judgment(input, questions:, step:, attempt:, attempts:)
+    # #judge inside the configured outer-loop agent (see OuterLoopAgent), attempt counting in attempts.
+    def wrapped_judgment(input, questions:, step:, attempt:, attempts:)
       call = call_info(step, :judgment, role: :judge, attempt:, attempts:)
-      Observer.around(call) { judge(input, questions:, step:) }
+      OuterLoopAgent.around(call) { judge(input, questions:, step:) }
     end
 
     private
@@ -129,7 +136,8 @@ module Squishling
                                 "#{adapter.class} adapter takes #{accepted.join(', ')} (see Adapter::Base#media_types)"
     end
 
-    # An image given by URL has no type of its own, so an adapter that takes any image takes it.
+    # An image given by URL whose type isn't known (no image extension, no media_type:) is taken by an adapter that
+    # takes any image; one with a type is checked like any other file.
     def accepted?(file, accepted)
       file.media_type ? accepted.include?(file.media_type) : accepted.any? { |type| type.start_with?("image/") }
     end
@@ -173,6 +181,12 @@ module Squishling
       end
 
       chat.messages = messages + [{ role: :assistant, content: response.text }]
+      counted(response)
+    end
+
+    # Counts the response's tokens against the budget, and in the experiment's trial.
+    def counted(response)
+      @trial&.add_usage(response)
       @tally.add(response)
     end
 
@@ -206,14 +220,18 @@ module Squishling
     end
 
     def call_info(step, request, attempt:, attempts:, role: nil, sample: nil)
-      Observer::Call.new(label: @label, purpose: @purpose, harness: @harness, handed_off: @handed_off, role:, sample:,
-        attempt:, attempts:, model: step.model, provider: step.provider, adapter: step.adapter, request:,
-        call_id: @call_id, request_id: next_request_id, apprentice: @apprentice)
+      OuterLoopAgent::Call.new(label: @label, purpose: @purpose, harness: @harness, handed_off: @handed_off, role:,
+        sample:, attempt:, attempts:, model: step.model, provider: step.provider, adapter: step.adapter, request:,
+        call_id: @call_id, request_id: next_request_id, apprentice: @apprentice, **@experiment)
     end
 
-    # "<call_id>.<n>", numbered in the order requests start (samples start theirs on worker threads).
+    # "<call_id>.<n>", numbered in the order requests start (samples start theirs on worker threads). Under an
+    # experiment, the trial numbers them, so the champion's requests after a revert continue the challenger's.
     def next_request_id
       return unless @call_id
+
+      trial_id = @trial&.next_request_id
+      return trial_id if trial_id
 
       "#{@call_id}.#{@requests_lock.synchronize { @requests += 1 }}"
     end

@@ -2,8 +2,9 @@
 
 module Squishling
   # Holds the Ruby implementation of a squished call to the same contract as the LLM when both paths are validated
-  # (see ClassMethods#squish_validate): its return is typed and checked by squish_validate, and a rejected return is
-  # handed to the LLM with the draft and what was wrong with it. Errors the Ruby raises are squish_rescue's.
+  # (see ClassMethods#squish_validate): its return is typed and checked by the rules the LLM's output meets (the
+  # fields' validate: rules, then squish_validate), and a rejected return is handed to the LLM with the draft and what
+  # was wrong with it. Errors the Ruby raises are squish_rescue's.
   class RubyPath
     # Added to the purpose of a hand-off of a rejected Ruby return, after the declared sections.
     HANDOFF_NOTE = <<~NOTE.strip
@@ -20,10 +21,10 @@ module Squishling
       @definition = definition
     end
 
-    # The typed result of the Ruby path's return value. Under both_paths a return the schema or squish_validate
-    # rejects is handed to the LLM: the block is yielded the squish! overrides and the reason for the log, and what it
-    # returns is the result. Otherwise a rejected return raises. Exceptions from the developer's own squish_validate
-    # propagate as they are.
+    # The typed result of the Ruby path's return value. Under both_paths a return the schema, a field's validate: rule,
+    # or squish_validate rejects is handed to the LLM: the block is yielded the squish! overrides and the reason for
+    # the log, and what it returns is the result. Otherwise a rejected return raises. Exceptions from the developer's
+    # own squish_validate propagate as they are.
     def accept(value, &)
       typed, rejection = coerce(value)
       return reject(rejection, &) if rejection
@@ -51,9 +52,10 @@ module Squishling
       [nil, e]
     end
 
-    # squish_validate on the typed result.
+    # The field rules and squish_validate on the typed result, against the schema the Ruby result was typed by.
     def check(typed, &)
-      problems = OutputCheck.new(@definition, @frame.receiver, @frame.inputs).validator_errors(typed)
+      checker = OutputCheck.new(@definition, @frame.receiver, @frame.inputs)
+      problems = checker.rule_errors(typed, @definition.result_schema)
       return typed if problems.empty?
 
       details = InvalidOutputError::Detail.from(problems, :validator)

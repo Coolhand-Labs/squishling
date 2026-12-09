@@ -7,8 +7,14 @@ module Squishling
   # public API.
   module Payload
     SENDABLE = (Image::MEDIA_TYPES.keys + Document::MEDIA_TYPES.keys).freeze
-    # A Hash key that may appear in an error's path as it is. Others (a name, an MRN, an email: data) are masked.
+    # A Hash key shaped like an identifier, which an error's path may quote as it is (see .join for which keys).
     SAFE_KEY = /\A[A-Za-z_][A-Za-z0-9_-]{0,63}\z/
+
+    # A Hash key that began as a Symbol. Hash keys are Strings once normalized (JSON keys are), so this String marks the
+    # ones the developer named in code, which an error's path may quote (see .join). It is equal to the String of the
+    # same text, so a Hash behaves as it would with a plain String key. (A sanitizer sees these keys as this String
+    # subclass; what is sent is plain JSON.)
+    class ChosenKey < String; end
 
     module_function
 
@@ -37,9 +43,11 @@ module Squishling
       raise InputRejectedError.single(unrepresentable(e), label:), cause: nil
     end
 
+    TOO_DEEP = "an input is nested too deeply to send as JSON"
+
     # Why a value can't be JSON, without the value (or the system's message, which quotes it).
     def unrepresentable(error)
-      return "an input is nested too deeply to send as JSON" if error.is_a?(JSON::NestingError)
+      return TOO_DEEP if error.is_a?(JSON::NestingError)
 
       "an input holds a value JSON can't represent (such as invalid UTF-8 or NaN)"
     end
@@ -47,13 +55,21 @@ module Squishling
     def serialize(node, label, files)
       problems = []
       body = serialized(node, files, problems, nil)
-      max = Squishling.config.max_files
-      if max && files.size > max
-        problems << InputRejectedError::Rejection.new(nil, "#{files.size} files is over max_files (#{max})")
-      end
+      problems.concat(count_problems(files))
       raise InputRejectedError.new(problems, label:) if problems.any?
 
       body
+    end
+
+    # The files the call sends (each once) against max_files and max_total_file_bytes.
+    def count_problems(files)
+      messages = []
+      max = Squishling.config.max_files
+      messages << "#{files.size} files is over max_files (#{max})" if max && files.size > max
+      total = Squishling.config.max_total_file_bytes
+      bytes = files.sum { |file| file.bytesize.to_i }
+      messages << Attachment.total_message("the call's files total #{bytes} bytes, which is") if total && bytes > total
+      messages.map { |message| InputRejectedError::Rejection.new(nil, message) }
     end
 
     def serialized(node, files, problems, path)
@@ -97,10 +113,20 @@ module Squishling
       "#{file.bytesize} bytes is over max_file_bytes (#{max})" if max && file.bytesize && file.bytesize > max
     end
 
-    # path extended by a Hash key, for an error message. A key that isn't a plain identifier is masked, since a Hash
-    # keyed by data (an MRN, a name) would put that data in the message.
+    # The String a Hash key becomes once normalized: a Symbol's name stays marked as a ChosenKey, anything else is
+    # its to_s, unmarked.
+    def key_name(key)
+      return key if key.is_a?(ChosenKey)
+
+      key.is_a?(Symbol) ? ChosenKey.new(key.name).freeze : key.to_s
+    end
+
+    # path extended by a Hash key, for an error message. Only a Symbol key (or a ChosenKey: one that began as a Symbol)
+    # shaped like an identifier is quoted. Every other key is masked as [key], since a Hash keyed by data (an MRN, a
+    # name, even a plain "jane_doe") would put that data in the message, and error trackers collect messages.
     def join(path, key)
-      return path ? "#{path}.#{key}" : key.to_s if SAFE_KEY.match?(key.to_s)
+      quotable = (key.is_a?(Symbol) || key.is_a?(ChosenKey)) && SAFE_KEY.match?(key)
+      return path ? "#{path}.#{key}" : key.to_s if quotable
 
       "#{path}[key]"
     end

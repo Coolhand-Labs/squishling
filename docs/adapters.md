@@ -7,7 +7,7 @@ Two adapters ship, separate gems add more (below), and you can write your own.
 
 | Adapter | Reaches | Needs |
 |---|---|---|
-| [`:ruby_llm`](#ruby_llm) | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, OpenRouter, and every provider [RubyLLM](https://rubyllm.com) supports | `gem "ruby_llm"` |
+| [`:ruby_llm`](#ruby_llm) | OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, OpenRouter, and every provider [RubyLLM](https://rubyllm.com) supports | `gem "ruby_llm"` (2.2 or newer) |
 | [`:openai_compatible`](#openai-compatible-endpoints) | Any server that speaks OpenAI's Chat Completions API: OpenAI, Ollama, vLLM, LM Studio, llama.cpp, Together, Groq, … | nothing (Ruby's `Net::HTTP`) |
 | [`squishling-apple_fm`](https://github.com/Coolhand-Labs/squishling-apple-fm-adapter) (separate gem) | The on-device model built into macOS (Apple Intelligence): free and offline, for development | `gem "squishling-apple_fm"`, macOS 26+ on Apple Silicon |
 | [`squishling-claude_code`](https://github.com/Coolhand-Labs/squishling-claude-code-adapter) (separate gem) | Your local Claude Code CLI (`claude -p`), on your own Claude subscription instead of API billing, for development | `gem "squishling-claude_code"`, Claude Code installed and logged in |
@@ -36,14 +36,89 @@ raises `Squishling::ConfigurationError` saying what to add.
 
 ### Known risk: the RubyLLM adapter downloads some image URLs itself
 
-When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL to RubyLLM, which
-downloads it from your process whenever it can't tell the image type from the URL's path (any path with no image
-extension) or the provider can't fetch URLs itself. That download follows redirects and doesn't filter hosts, so a URL
+When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL and the image's media
+type to RubyLLM. Because the type is given, RubyLLM doesn't download the URL to find it out: an image whose URL has no
+image extension and no `media_type:` is a `ConfigurationError` before any request (`Image.from_url(url,
+media_type: "image/png")`). RubyLLM can still download the URL from your process when the provider can't fetch URLs
+itself. That download follows redirects and doesn't filter hosts, so a URL
 that points at `localhost`, a private address, or a cloud metadata endpoint is fetched, and what comes back is sent to
 the provider. If a user can choose an image URL, that is a server-side request forgery risk that comes with the RubyLLM
 adapter: allow-list the URL's host and scheme before building the `Image`, or download it yourself and pass the bytes
 with `Image.new(data:)`. The OpenAI-compatible adapter never downloads an image: it sends the URL on for the provider
 to fetch.
+
+The RubyLLM adapter builds each chat in a copy of RubyLLM's configuration with `auto_upload_large_files` off, so an
+image or PDF always goes with the request and never to a provider's Files API; RubyLLM's global configuration is not
+changed.
+
+## Choosing from candidates, and `SQUISHLING_ADAPTER`
+
+An app that uses a local or dev-only adapter in one environment and RubyLLM elsewhere can say so in one line. Give
+`config.adapter` a list, and Squishling uses the first entry that is registered and usable:
+
+```ruby
+Squishling.configure do |config|
+  config.adapter = [{ type: :apple_fm, ignore_unsupported_params: true }, :ruby_llm]
+end
+```
+
+Each entry takes what a single `config.adapter` does (a name, a Hash with `type:` and options, or an instance). An entry
+is **skipped**, not an error, when
+
+- its name isn't registered (its gem isn't in the bundle, such as a development-group gem in production, or isn't loaded
+  yet: an entry is used as soon as it is registered, even after the list was assigned),
+- its adapter's gem is missing (for an entry registered when the list is assigned, that is final: installing the gem
+  later doesn't revive it): building it raised `Squishling::Adapter::MissingGemError` (the RubyLLM adapter does this
+  without the `ruby_llm` gem; raise it from your own adapter's `initialize` for the same), or
+- its adapter's [`available?`](#optional-hooks) returns `false`: it can't run on this machine (an adapter for an Apple
+  Silicon feature on a Linux server).
+
+An entry that is registered is built when you assign the list, so a bad option still fails at boot (one registered later
+is built, and its options checked, when it is first needed). `available?` is asked each
+time the adapter is resolved (at the start of a call), so the answer can change while the process runs.
+
+**When no entry is usable**, the first squished call (and `Squishling.verify`) raises `Squishling::ConfigurationError`
+naming each candidate and why it was skipped, e.g. `config.adapter has no usable adapter; skipped :apple_fm (not
+registered; is its gem in the bundle and loaded?), :ruby_llm (its gem isn't available)`. A list never falls back to the
+RubyLLM auto-detection used when `config.adapter` is unset, and an empty list is rejected when you assign it: end the
+list with the adapter that is always there. The message holds names and reasons only, never an adapter's options or
+credentials.
+
+### Overriding the choice with `SQUISHLING_ADAPTER`
+
+Squishling reads the `SQUISHLING_ADAPTER` environment variable itself, so a developer or a deploy can pick another
+adapter without a code change. When it is set, the adapter it names is the default adapter, ahead of `config.adapter`
+(a single adapter, a candidate list, or the RubyLLM auto-detection):
+
+```sh
+SQUISHLING_ADAPTER=ruby_llm bin/rails test    # opt out of the dev-only adapter
+```
+
+- **Unset, or blank, changes nothing.** It is read each time the adapter is resolved, never at load.
+- **The name** is looked up in `config.adapters` first, then among the entries of the `config.adapter` list (so it keeps the
+  options it was given there, and is used even if its `available?` says `false`: asking for it by name is the point), then
+  the adapter you already configured that is of that registered type, then the registered adapter built with no
+  options. Surrounding whitespace is ignored.
+- **Naming a type uses the adapter you configured of it.** With
+  `config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" } }`,
+  `SQUISHLING_ADAPTER=openai_compatible` uses `local` (its `base_url` and all), not a bare adapter pointed at OpenAI's
+  host. It looks through `config.adapters`, the entries of the `config.adapter` list, and `config.adapter` itself, and
+  takes an adapter of exactly that class, or, when there is none, an instance of a subclass of it. A single
+  `config.adapter` of exactly that class wins over the others, since it is the default the name is about. Only when
+  nothing configured is of that type is the registered adapter built with no options.
+- **More than one configured adapter of that type is a `ConfigurationError`** naming where they are configured (such as
+  `config.adapters[:local]` and `config.adapters[:other]`; never their options or credentials). Set the variable to the
+  `config.adapters` name (or the candidate's registered name) of the one to use; one that has no name (an instance in the
+  candidate list) must first be given one in `config.adapters`. The same instance configured in two places counts once.
+- **An unknown name** is a `ConfigurationError` listing the registered and configured names. It never repeats the
+  value, so one set by mistake (a key pasted into the wrong variable) is never echoed.
+- **An escalation step with `adapter:` still wins for that step**: the variable replaces only the default adapter (a
+  step with no `adapter:`, and a judge with none). Steps that name an adapter from `config.adapters` keep it.
+- **[`Squishling::Testing`](testing.md)** still wins over all of it: the scripted adapter answers for every step, so a
+  test run is never redirected by the variable.
+
+`Squishling.verify` checks both at no cost: it reports a candidate list with no usable entry, and a `SQUISHLING_ADAPTER` that
+names nothing or is ambiguous, once for the run. It builds adapters and calls `available?`, and makes no request.
 
 ## Mixing adapters in one escalation
 
@@ -88,14 +163,19 @@ Each value takes anything `config.adapter` does and is built when assigned. A st
   vendor. Set `forward_rejected: false` on a step that shouldn't see it.
 - **A judge's adapter sees the full input**, like any judge's provider (see [the judge](harnesses.md#the-judge)).
   `type: :judgment` judges need an adapter with judgments; the check is on the judge's own adapter.
-- **Observers and tests** are told the name: `Observer::Call#adapter`, `Adapter::Request#adapter` (handed to your
+- **Outer-loop agents and tests** are told the name: `OuterLoopAgent::Call#adapter`, `Adapter::Request#adapter` (handed to your
   adapter, `nil` for the default), and `Testing::Request#adapter`.
 
 ## `:ruby_llm`
 
 Everything works as it did before adapters: configure provider API keys with `RubyLLM.configure`, name models, and
 use `provider:` for models missing from RubyLLM's registry. See [Configuration](configuration.md). Transport-level
-retries are RubyLLM's (`RubyLLM.config.max_retries`, `request_timeout`).
+retries are RubyLLM's, so they are global, not per adapter or per step: `RubyLLM.config.max_retries` (default 3),
+`retry_interval` (0.1 seconds), `retry_backoff_factor` (2), `retry_interval_randomness` (0.5), `retry_max_interval`
+(30 seconds), and `request_timeout`. RubyLLM waits out a short `Retry-After` itself, but its default backoff retries a
+rate limit three times inside about a second, so raise `retry_interval` (or lower `max_retries`) if a per-minute quota
+is what you hit. When the provider asks for more than `retry_max_interval`, RubyLLM stops retrying at once and the
+`RateLimitError` below carries that wait as `retry_after`.
 
 | Option | Default | Description |
 |---|---|---|
@@ -108,7 +188,8 @@ decides: on a 400 its middleware picks a class from the provider's message text,
 `RubyLLM::ContextLengthExceededError`, an `LLMError`, since RubyLLM is where each provider's wording for an overlong
 prompt is known. RubyLLM picks that class from the message on a 400, with wording broader than the OpenAI-compatible
 adapter's, so a bad parameter whose message happens to match is retried as an overflow rather than rejected. Each of
-these errors carries a sanitized `cause` (see `keep_cause` above).
+these errors carries a sanitized `cause` (see `keep_cause` above). A 429 is a `Squishling::RateLimitError`, whose
+`retry_after` is the response's `Retry-After` header in seconds (nil when it has none).
 
 This is the only built-in adapter that supports `type: :judgment` judges ([System One decision models](harnesses.md#the-judge)).
 
@@ -133,10 +214,10 @@ end
 | `headers` | `{}` | Extra request headers, e.g. `{ "OpenAI-Organization" => "org-…" }` or a gateway's own. |
 | `default_model` | `nil` | The model for steps that don't name one. Without it, a step with no model raises `ConfigurationError`. |
 | `allow_insecure_http` | `false` | A credential (the `api_key`, or a header named `Authorization`, `Proxy-Authorization`, `api-key`, or `X-Api-Key`; other headers aren't inspected) is never sent over plain `http://` to a host that isn't this machine: building the adapter (or, for a callable key, making the request) raises `ConfigurationError`. Loopback hosts (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) are exempt, judged by the name as written and never resolved, so a `*.localhost` name counts even on a resolver that doesn't map it to loopback (use the bare `localhost`, or an IP, if you can't rely on that). Set `true` to send it anyway, for a trusted LAN or container network. With no credential, `http://` to any host is fine. |
-| `open_timeout` / `read_timeout` | `10` / `120` | Seconds. `read_timeout` restarts at every read, so it alone doesn't bound a request. |
-| `total_timeout` | `open_timeout + 2 * read_timeout` | Seconds one attempt (each retry gets its own) may take from connecting to the last byte of the response. Past it the call fails with an `LLMError` that isn't retried by the adapter. |
+| `open_timeout` / `read_timeout` | `10` / `120` | Positive seconds, at most `86400` (24 hours). `read_timeout` restarts at every read, so it alone doesn't bound a request. |
+| `total_timeout` | `open_timeout + 2 * read_timeout` | Positive seconds (at most `86400`, 24 hours, when you set it) one attempt (each retry gets its own) may take from connecting to the last byte of the response. Past it the call fails with an `LLMError` that isn't retried by the adapter. |
 | `max_response_bytes` | `8388608` (8 MiB) | The most a response body may hold, an error body included, checked against `Content-Length` and the bytes actually read. Over it, a successful response fails with an `LLMError` that isn't retried by the adapter; a failure status drops the body and is classified by its status. Raise it only if you expect very large completions. |
-| `max_retries` | `2` | Timeouts, connection and protocol failures, HTTP 408, 429, and 5xx are retried this many times with exponential backoff (honoring `Retry-After`, up to 30 seconds) before they surface as an `LLMError`. A timed-out request may still have been processed by the server, so a retry can be billed twice; set `max_retries: 0` if that matters more than resilience. |
+| `max_retries` | `2` | Timeouts, connection and protocol failures, HTTP 408, 429, and 5xx are retried this many times with exponential backoff (honoring `Retry-After`, up to 30 seconds) before they surface as an `LLMError` (a `RateLimitError` for a 429). A timed-out request may still have been processed by the server, so a retry can be billed twice; set `max_retries: 0` if that matters more than resilience. |
 | `max_tokens_param` | `:max_completion_tokens` | The body key for `max_output_tokens`. Use `:max_tokens` for servers that don't know the newer name. |
 | `media_types` | the four image types, plus `application/pdf` for `api.openai.com` | The [file types](inputs.md) the server takes, some of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`. A call with a file of another type is refused before any request; an empty list or an unknown type raises `ConfigurationError`. |
 | `structured_output` | `:json_schema` | `:json_schema` asks for strict structured output. For servers without it use `:json_object`, or `:none`: the schema then goes into the system prompt in words. Squishling validates every answer itself either way. |
@@ -156,8 +237,10 @@ keep credentials out of plain instance variables the same way, or define `encode
 the request body as given. Squishling's own keys (`model`, `messages`, `response_format`, `n`, `stream`) always win.
 `provider:` has no meaning here and is ignored.
 
-**Failures.** The HTTP status decides (see [the status mapping](#the-error-contract)): 408, 413, 429, 5xx, timeouts, and
-connection errors raise `LLMError` once the adapter's own retries are used up; 401, 402, 403, 404, and a redirect raise
+**Failures.** The HTTP status decides (see [the status mapping](#the-error-contract)): 408, 413, 5xx, timeouts, and
+connection errors raise `LLMError` once the adapter's own retries are used up, and a 429 raises `RateLimitError` (an
+`LLMError`) whose `retry_after` is the last response's `Retry-After` header in seconds (a number of seconds or an HTTP
+date; capped at an hour; nil when absent or unreadable); 401, 402, 403, 404, and a redirect raise
 `ConfigurationError`; any other 4xx (400, 409, 422, …) raises `RequestRejectedError`, never retried or escalated. The
 one exception is a 400 that reports an overlong context, which is an `LLMError` too, since it depends on the input (a
 bigger model may take it). This adapter recognizes one when the error's `code` or `type` is `context_length_exceeded`, or,
@@ -238,14 +321,14 @@ Squishling.register_adapter(:acme, AcmeAdapter)
 | `messages` | The conversation so far, ending with the user message to answer. After invalid output, Squishling appends your previous answer and a retry message; you never keep history. Each `content` is a String, except a chat's first user message in a call with [images](#images-and-documents). |
 | `schema` | `{ "name", "description", "schema", "strict" => true }`: the strict structured-output payload, without the conditional keywords providers can't take. |
 | `params` | The resolved [generation params](configuration.md#generation-params): the portable `:temperature`, `:max_output_tokens`, `:thinking`, plus provider-specific keys. Squishling has already rejected the keys it owns. Translate the portable ones for your provider; pass the rest through if it takes them. |
-| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Ignore it if your provider has no prompt caching or caches on its own. |
+| `cache` | The [prompt caching](configuration.md#prompt-caching) to ask for: `false` (none), or a Hash of options (`{}` for the provider's default, `{ ttl: "1h" }`). Its `scope:` key (Squishling's own, so don't pass it to the provider) says where the cache point goes: `:system` puts it at the end of the system prompt, so per-call data isn't written to the cache; `:request` (or no `scope:`) puts it at the end of the whole request. Squishling's default is `{ scope: :system }`. Ignore the whole thing if your provider has no prompt caching or caches on its own. |
 
 ### The response
 
 `Squishling::Adapter::Response.new(content:, model:, tokens:, finish_reason:)`. `content` is the model's output as a
 String, or a Hash if you parsed it; `nil` or empty counts as invalid output and is retried. `model` is the id the
 provider reports. `tokens` is a Hash (`:input_tokens`, which leaves out the tokens read from or written to the prompt cache, `:output_tokens`, `:cache_read_tokens`, `:cache_write_tokens`, and anything else you have); `{}` when
-unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [observer](observers.md)'s `Usage`, and the
+unknown. These feed [`squawk`'s `usage`](failures.md#observing-every-attempt-squawk), the [outer-loop agent](outer-loop-agents.md)'s `Usage`, and the
 [token budget](failures.md#capping-a-calls-cost-token-budgets), which counts `:input_tokens`, `:cache_write_tokens` and
 `:output_tokens`, and `:cache_read_tokens` only with `budget_counts_cache_reads` (a response with none never exhausts a
 budget).
@@ -265,14 +348,16 @@ how it says a prompt is too long:
 |---|---|---|
 | `Squishling::ConfigurationError` | Bad credentials, billing, an unknown model or endpoint: anything a retry can't fix | Raised at once. Never retried, escalated, or sent to `squish_fallback`. |
 | `Squishling::RequestRejectedError` (a `ConfigurationError`) | The provider refused the request itself: a 400 or another 4xx for a bad param or schema | Same as `ConfigurationError`, so a setup mistake can't be hidden by a fallback on every call. |
-| `Squishling::LLMError` | Rate limit, 5xx, timeout, connection failure, an overlong context: anything worth another go | Moves to the next attempt; raised from the last one (and goes to `squish_fallback`). |
+| `Squishling::LLMError` | 5xx, timeout, connection failure, an overlong context: anything worth another go | Moves to the next attempt; raised from the last one (and goes to `squish_fallback`). |
+| `Squishling::RateLimitError` (an `LLMError`, with `retry_after:`) | A rate limit (HTTP 429), with the provider's `Retry-After` in seconds when it sent one | Skips the rest of its step's attempts, since the same model would hit the same quota window, and moves to the next step; raised when there is none (and goes to `squish_fallback`). |
 
 **Squishling manages** everything that follows from the class: retries, escalation, the fallback, the token budget, and
 `squawk`. It never looks at a provider's status, code, or message; it sees only the error class your adapter raised.
 
-For an HTTP provider, `http_failure(request, status:, body:, via:)` does the sorting, so every adapter treats a status
-the same way: 408, 413, 429, 5xx, no status at all (a timeout), and a success status (a reply that was unusable) are
-`LLMError`s; 401, 402, 403, 404, and a redirect are `ConfigurationError`s;
+For an HTTP provider, `http_failure(request, status:, body:, via:, retry_after: nil)` does the sorting (pass the
+`Retry-After` header's value as `retry_after:`; a 429 carries it, parsed into seconds), so every adapter treats a status
+the same way: 429 is a `RateLimitError`; 408, 413, 5xx, no status at all (a timeout), and a success status (a reply
+that was unusable) are `LLMError`s; 401, 402, 403, 404, and a redirect are `ConfigurationError`s;
 every other 4xx is a `RequestRejectedError`. `via` ("Acme, HTTP 400") is the only text repeated, plus the status and
 code tokens of a rejection. Between those, one case depends on the provider: a rejected request whose input was too
 long for the model should be an `LLMError`, since a bigger model may take it. `http_failure` asks the
@@ -290,6 +375,13 @@ exception propagates unwrapped and is never retried, so map your transport's err
 
 ### Optional hooks
 
+- **`available?`**: whether the adapter can run here (default `true`). A list of [candidates](#choosing-from-candidates-and-squishling_adapter)
+  skips an adapter that returns `false`, e.g. `RUBY_PLATFORM.include?("darwin") && macos_version >= 26` for an adapter that
+  needs an OS feature. Keep it local and cheap: no request, no credentials check, and it must not raise (an exception
+  propagates out of the call, and out of `Squishling.verify`). It is called each time the adapter is resolved, from any
+  thread, so don't cache what can change.
+- **`Squishling::Adapter::MissingGemError`**: raise it from `initialize` when the gem your adapter needs isn't installed.
+  It is a `ConfigurationError`, except that a list of candidates skips the entry.
 - **`judgments?` and `judge(input, questions:, step:, label:)`**: System One decision models for `type: :judgment` judges.
   `judge` returns an object answering `[:winner]` with something that responds to `choice` and `probabilities`.
   Without `judgments?`, such a judge raises `ConfigurationError` before any request. If the object has `tokens` (with
@@ -303,8 +395,9 @@ exception propagates unwrapped and is never retried, so map your transport's err
 A call can carry [images](images.md) and PDFs ([inputs](inputs.md)). A chat's first user message then has an Array of
 content parts instead of a String: `{ type: :text, text: String }`, then `{ type: :image, image: Squishling::Image }`
 per image and `{ type: :file, file: Squishling::Document }` per document. An `Image` gives you `data` (the bytes) with
-`media_type`, `data_uri`, and `filename`, or, for `url?` images, the `url` for the provider to fetch, plus the `detail`
-asked for (`:low`, `:high`, or `nil`). A `Document` gives you `data`, `media_type` (`application/pdf`), `data_uri`, and
+`media_type`, `data_uri`, and `filename`, or, for `url?` images, the `url` for the provider to fetch and its
+`media_type` (`nil` when neither a `media_type:` nor an image extension in the URL says what it is, so check `url?`
+before trusting it), plus the `detail` asked for (`:low`, `:high`, or `nil`). A `Document` gives you `data`, `media_type` (`application/pdf`), `data_uri`, and
 a generic `filename` ("document.pdf").
 
 `media_types(step)` says which types the adapter takes for a step's model: any of `Squishling::Image::MEDIA_TYPES` and

@@ -46,7 +46,7 @@ module Squishling
     # files: the call's Images and Documents, which a chat judge is sent with the input; a :judgment judge can't take
     # them.
     def initialize(definition:, receiver:, client:, judge:, instructions:, path:, purpose:, payload:, escalate:,
-      log_failure:, guard:, budget_check:, harness_type:, files: [])
+      log_failure:, guard:, budget_check:, harness_type:, next_attempt:, files: [])
       @definition = definition
       @receiver = receiver
       @client = client
@@ -57,6 +57,7 @@ module Squishling
       check_judgments!
       @guard = guard
       @budget_check = budget_check
+      @next_attempt = next_attempt
       @harness_type = harness_type
       @purpose = purpose
       @payload = payload
@@ -74,7 +75,7 @@ module Squishling
     # The Verdict for the two candidates: :a or :b for the chosen one, or :neither.
     def verdict(first, second)
       @guard.call
-      candidates = { a: Schema.jsonify(first.to_h), b: Schema.jsonify(second.to_h) }
+      candidates = { a: Schema.plain(first), b: Schema.plain(second) }
       judgment? ? judgment(candidates) : chat(candidates)
     end
 
@@ -153,11 +154,15 @@ module Squishling
       prompt = Invoker::Prompt.new(
         instructions: "#{judge_instructions}\n\nThe operation's purpose:\n<purpose>\n#{@purpose}\n" \
                       "</purpose>\n\n#{INPUT_NOTE}#{Invoker.file_notes(@files)}",
-        schema: Schema.for(VERDICT_SCHEMA), input: JSON.generate(state(candidates)), role: :judge, files: @files
+        schema: Schema.for(VERDICT_SCHEMA), input: candidates_json(candidates), role: :judge, files: @files
       )
       result = @escalate.call(@steps, prompt)
       Verdict.new(choice: result[:verdict].to_sym, reason: result[:reason], detail: nil)
     end
+
+    # A candidate may sit at JSON's own nesting limit (a reply is parsed up to it), and the wrapper around it goes two
+    # levels past, so generating has no limit of its own: the depth is already bounded by what was parsed.
+    def candidates_json(candidates) = JSON.generate(state(candidates), max_nesting: false)
 
     def judgment(candidates)
       input = { purpose: @purpose, **state(candidates) }
@@ -189,20 +194,27 @@ module Squishling
       Verdict.new(choice: :neither, reason: text, detail: text)
     end
 
-    # A judgment always matches its questions, so only a failed request (LLMError) moves on to the next attempt.
+    # A judgment always matches its questions, so only a failed request (LLMError) moves on to the next attempt, and a
+    # rate limit skips the rest of its step's attempts, as in an escalation.
     def judge_with_retries(input, questions)
-      @steps.each.with_index(1) do |step, attempt|
-        @budget_check.call(attempts: attempt - 1)
-        return @client.observed_judgment(input, questions:, step:, attempt:, attempts: @steps.size)
+      attempt = 1
+      made = 0
+      loop do
+        @budget_check.call(attempts: made)
+        made += 1
+        return @client.wrapped_judgment(input, questions:, step: @steps[attempt - 1], attempt:, attempts: @steps.size)
       rescue LLMError => e
-        raise if attempt == @steps.size
+        following = @next_attempt.call(@steps, attempt, e.is_a?(RateLimitError))
+        raise unless following
 
-        @log_failure.call(:judge, attempt, @steps, e.message)
+        @log_failure.call(:judge, attempt, @steps, e.message, following:)
+        attempt = following
       end
     end
 
     def state(candidates)
-      { input: @payload, output_schema: @definition.schema.llm_schema["schema"], candidates: }
+      # The schema the samples were sent (with an experiment challenger's field descriptions).
+      { input: @payload, output_schema: @definition.call_schema.llm_schema["schema"], candidates: }
     end
 
     def judge_instructions

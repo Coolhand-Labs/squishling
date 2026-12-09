@@ -195,8 +195,28 @@ RSpec.configure do |config|
   config.include LLMHelpers
   config.disable_monkey_patching!
   config.order = :random
+  # An exported SQUISHLING_ADAPTER must not change what an unrelated example resolves.
+  config.around do |example|
+    saved = ENV.delete("SQUISHLING_ADAPTER")
+    example.run
+  ensure
+    saved ? ENV["SQUISHLING_ADAPTER"] = saved : ENV.delete("SQUISHLING_ADAPTER")
+  end
   config.after do
+    # The Coolhand outer-loop agent's feedback worker is process-wide: let what an example queued finish while that
+    # example's stubs (Coolhand, the logger) are still in place, so a late job can't send to, or log into, the next
+    # example's.
+    unless Squishling::OuterLoopAgents::Coolhand.drain(timeout: 5)
+      # A job that never finished (an example that failed before releasing it) would make every later example wait out
+      # the timeout too: start a fresh worker, and say which example left it.
+      Squishling::OuterLoopAgents::Coolhand.reset_feedback_runner!
+      warn "Coolhand feedback worker didn't drain after: #{RSpec.current_example&.full_description}"
+    end
+    # The same for a pending experiment status fetch (see OuterLoopAgents::Coolhand::ExperimentStatus).
+    Squishling::OuterLoopAgents::Coolhand::ExperimentStatus.drain(timeout: 5)
     Squishling.reset_config!
     Squishling.reset_harnesses!
+    Squishling::Experiment::Notices.reset!
+    Squishling::OuterLoopAgents::Coolhand.reset_experiments!
   end
 end

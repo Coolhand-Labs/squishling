@@ -440,6 +440,52 @@ RSpec.describe Squishling do
     end
   end
 
+  describe "result with a value that is false or nil" do
+    it "builds a boolean or nullable result from false and nil, as it does from any other value" do
+      boolean = Class.new do
+        include Squishling
+
+        purpose "Is it urgent?"
+        output_schema({ "type" => "boolean" })
+
+        def call(urgent:) = result(urgent)
+      end
+      nullable = Class.new do
+        include Squishling
+
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+
+        def call(note:) = result(note)
+      end
+
+      expect(boolean.call(urgent: false)).to be(false)
+      expect(boolean.call(urgent: true)).to be(true)
+      expect(nullable.call(note: nil)).to be_nil
+    end
+
+    it "still builds an object result from keywords, a Hash, or nothing, and refuses two values" do
+      klass = Class.new do
+        include Squishling
+
+        purpose "Name it."
+        output_schema { string :name }
+
+        def call(how:)
+          case how
+          when :keywords then result(name: "a")
+          when :hash then result({ name: "b" })
+          else result({ name: "c" }, { name: "d" })
+          end
+        end
+      end
+
+      expect(klass.call(how: :keywords).name).to eq("a")
+      expect(klass.call(how: :hash).name).to eq("b")
+      expect { klass.call(how: :two) }.to raise_error(ArgumentError, /one value or keywords, got 2/)
+    end
+  end
+
   describe "typed results" do
     it "builds nested Data objects with hash access and deep to_h" do
       stub_llm(llm_invoice)

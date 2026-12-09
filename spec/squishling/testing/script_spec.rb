@@ -155,7 +155,7 @@ RSpec.describe Squishling::Testing::Script do
       klass.call(text: "x")
 
       expect(fake.requests_for(role: :judge).first.cache).to be(false)
-      expect(fake.requests_for(role: :sample).map(&:cache)).to all(eq({}))
+      expect(fake.requests_for(role: :sample).map(&:cache)).to all(eq({ scope: :system }))
     end
 
     it "rejects a pick below min_confidence" do
@@ -174,7 +174,7 @@ RSpec.describe Squishling::Testing::Script do
       fake_squishling do |llm|
         llm.sample("a").reply(high)
         llm.sample("b").reply(low)
-        llm.judge.fail_judgment(:rate_limit).judgment(:a)
+        llm.judge.fail_judgment(:server_error).judgment(:a)
       end
 
       expect(klass.call(text: "x").priority).to eq("high")

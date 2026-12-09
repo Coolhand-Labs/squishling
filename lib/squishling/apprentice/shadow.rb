@@ -4,8 +4,10 @@ module Squishling
   module Apprentice
     # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
-    # runner the Ruby result is copied too, since the caller may change it), and the rest (the requests, validation,
-    # compare:, the report) runs as a job on the configured runner.
+    # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
+    # requests, validation, compare:, the report) runs as a job on the configured runner. The receiver is the
+    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, and
+    # squish_validate).
     class Shadow
       # What a shadow run absorbs and reports: errors, and a NotImplementedError (a ScriptError) from the developer's
       # callbacks. Not the rest of Exception (an Interrupt, a SignalException, an exit), which still ends the process.
@@ -31,8 +33,9 @@ module Squishling
         begin
           return unless chosen?
 
-          # Copied first, so that whatever fails after it is reported on the copy, never the caller's live result.
-          @ruby = snapshot(@ruby) unless @runner.equal?(INLINE)
+          # Copied first, so that whatever fails after it is reported on the copies, not the caller's live objects
+          # (unless the copy itself fails: an object whose own #dup raises).
+          snapshot! unless @runner.equal?(INLINE)
           @call_id = @definition.call_id_for(@receiver, @inputs, @frame.call_id)
           invoker = Invoker.new(@definition, @receiver, @inputs, call_id: @call_id)
           built = invoker.prepare
@@ -48,11 +51,49 @@ module Squishling
 
       private
 
+      def snapshot!
+        @ruby = snapshot(@ruby)
+        @inputs = copy(@inputs, {}.compare_by_identity, 0)
+      end
+
       # A copy of the Ruby result the caller can't reach: a typed result's nested arrays and hashes stay mutable, and a
       # background job reads it after the call returned. Built like the original (a typed result of the schema).
       def snapshot(ruby)
         schema = @definition.schema
         schema ? schema.build(Schema.plain(ruby), squished: false) : ruby
+      end
+
+      # A copy of an input with its Hashes, Arrays, Sets, and Strings copied all the way down (a cycle stays a cycle),
+      # so that the caller changing one after the call returned is not seen by compare:, squish_validate,
+      # include_when:, or the report. What isn't plain data (a model, a Struct, an Image, an IO) can't be copied
+      # without running its code, and is shared: an Image is immutable, and the others are the caller's own objects.
+      # An input nested past JSON's own limit is refused here (as the pipeline would), not left to overflow the stack.
+      def copy(value, seen, depth)
+        return seen[value] if seen.key?(value)
+
+        if depth > Payload::Normalizer::MAX_DEPTH
+          raise InputRejectedError.single(Payload::TOO_DEEP, label: @definition.label)
+        end
+
+        case value
+        when Hash then copy_hash(value, seen, depth)
+        when Array, Set then copy_collection(value, seen, depth)
+        when String then value.frozen? ? value : value.dup
+        else value
+        end
+      end
+
+      # Each container is recorded before its contents are copied, so one that holds itself reaches its own copy.
+      def copy_hash(hash, seen, depth)
+        copied = seen[hash] = hash.dup.clear
+        hash.each { |key, item| copied[key] = copy(item, seen, depth + 1) }
+        copied
+      end
+
+      def copy_collection(collection, seen, depth)
+        copied = seen[collection] = collection.dup.clear
+        collection.each { |item| copied << copy(item, seen, depth + 1) }
+        copied
       end
 
       def chosen?
@@ -112,7 +153,9 @@ module Squishling
       end
 
       def deliver(llm:, match:, error:, invoker:, llm_seconds:)
-        origin = llm.nil? ? nil : invoker&.origin(llm)
+        # A nil `llm` is a result too (a nullable schema) when the run succeeded, and has an origin; after a failure it
+        # is just "none", and an earlier sample's request id would mislead.
+        origin = invoker&.origin(llm) unless error && llm.nil?
         # The invoker has no id until its Run starts; a failure before that still reports the one resolved above.
         call_id = invoker&.call_id || @call_id
         log(match, error)
@@ -126,9 +169,9 @@ module Squishling
           ruby: Schema.plain(@ruby), match:, error: error&.class))
       end
 
-      # The observer hears the review when it takes them (see Observer.review).
+      # The outer-loop agent hears the review when it takes them (see OuterLoopAgent.review).
       def review(review)
-        Observer.review(review)
+        OuterLoopAgent.review(review)
       end
 
       def log(match, error)

@@ -3,7 +3,7 @@
 module Squishling
   module Testing
     # The helpers for Minitest: include it in a test case (or ActiveSupport::TestCase). What it installs (the
-    # adapter, observer, and stubs) is put back after each test.
+    # adapter, outer-loop agent, and stubs) is put back after each test.
     #
     #   class RegexInferrerTest < Minitest::Test
     #     include Squishling::Testing::Minitest

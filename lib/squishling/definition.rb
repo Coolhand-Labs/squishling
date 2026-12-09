@@ -4,6 +4,9 @@ module Squishling
   # A squished method's settings, with per-method overrides falling back to class-level defaults.
   # `for_call` layers one call's `squish!` overrides on top.
   class Definition
+    include Layering
+    include Experiment::Arms
+
     # Matches the keys a squish! context: Hash may use.
     NAME_KEY = ->(key) { key.is_a?(String) || key.is_a?(Symbol) }
 
@@ -46,33 +49,15 @@ module Squishling
     def for_call(purpose: nil, append_to_purpose: nil, context: nil, model: nil, escalation: nil,
       provider: nil, params: nil, cache: nil, harness: nil, max_total_output_tokens: nil,
       max_total_input_tokens: nil)
-      call_path = ModelPath.declare(model, escalation, "#{label} squish!")
-      raise ConfigurationError, "#{label}: squish! provider: needs a model: or escalation:" if provider && !call_path
-
       check_context!(context)
-
-      appended = Appendices.normalize(append_to_purpose, "#{label} squish!") unless append_to_purpose.nil?
-      call_params = params && Params.normalize(params, "#{label} squish! params")
-      call_cache = Cache.normalize(cache, "#{label} squish! cache")
-      call_harness = Harness.normalize(harness, "#{label} squish!") unless harness.nil?
-      call_budget = Budget.build("#{label} squish!", output: max_total_output_tokens, input: max_total_input_tokens)
-      self.class.new(
-        klass:, name:, output_schema: @output_schema, predicate: @predicate, fallback: @fallback,
-        validator: @validator, sanitizer: @sanitizer, squawk: @squawk, squawk_on: @squawk_on, call_id: @call_id,
-        purpose: purpose || @purpose,
-        append_to_purpose: [*@append_to_purpose, *appended],
-        model: call_path || @model, provider: call_path ? provider : @provider,
-        # merge, not Params.resolve: a nil at the method level must still unset the class's key.
-        params: call_params ? (@params || {}).merge(call_params) : @params,
-        cache: [call_cache, @cache].find { |level| !level.nil? },
-        harness: call_harness || @harness, budget: @budget.merge(call_budget),
-        call_context: @call_context.merge((context || {}).transform_keys(&:to_sym)),
-        handed_off: true # only a hand-off (squish!, or the Ruby path's) builds a definition this way
-      )
+      # handed_off: only a hand-off (squish!, or the Ruby path's) builds a definition this way; it is not part of a
+      # declared one.
+      overlay("squish!", { purpose:, append_to_purpose:, model:, escalation:, provider:, params:, cache:, harness:,
+                           max_total_output_tokens:, max_total_input_tokens: }, context:, handed_off: true)
     end
 
     # This definition for an apprentice's shadow run of a call: the same settings, its requests marked as the
-    # apprentice's (see Observer::Call#apprentice).
+    # apprentice's (see OuterLoopAgent::Call#apprentice).
     def for_apprentice
       dup.tap { |copy| copy.instance_variable_set(:@apprentice_run, true) }
     end
@@ -179,19 +164,25 @@ module Squishling
     end
 
     # The sanitizers a call runs, in order: the configuration's, each class in the chain (see
-    # ClassMethods#squish_sanitize), then the method's. All of them run.
-    def sanitizers = [*Squishling.config.sanitizers, *klass.squishling_sanitizers, @sanitizer].compact
+    # ClassMethods#squish_sanitize), then the method's, from every declaration of it down the class chain (a
+    # redeclaration doesn't drop an earlier one's). All of them run.
+    def sanitizers = [*Squishling.config.sanitizers, *klass.squishling_sanitizers, *@sanitizer].compact
 
-    # The squish_fallback handler: the method's, else the class's (nil when there is none).
+    # The squish_fallback handler: the method's, else the class's (nil when there is none). A challenger that answers
+    # the call differently has none: the champion answers when it fails (see Experiment::Trial).
     def fallback
+      return if @arm == :challenger && @trial&.challenging? && @trial.exposed?
+
       @fallback || klass.squishling_fallback
     end
 
     # The observability hook: the method's, else the class's, else the configured one. `false` at a level
     # silences the levels above it.
-    def squawk
-      [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? } || nil
-    end
+    def squawk = squawk_setting || nil
+
+    # Whether `squawk: false` (the method's, else the class's, else the configuration's) silences reports for this
+    # method. It also keeps them from an outer-loop agent's report (see OuterLoopAgent.reporter).
+    def squawk_silenced? = squawk_setting == false
 
     # Which attempts reach the hook (see Squawk): the method's, else the class's, else the configured one.
     def squawk_on
@@ -239,7 +230,7 @@ module Squishling
       raise unless handler
 
       Squishling.config.logger&.warn("[Squishling] #{label} LLM failed, using fallback: #{e.message}")
-      coerce(receiver.instance_exec(e, **inputs, &handler))
+      coerce(receiver.instance_exec(e, **inputs, &handler)).tap { @trial&.fallback_answered! }
     end
 
     # Deterministic and fallback return values: with an output_schema, every value is validated and
@@ -248,40 +239,38 @@ module Squishling
       schema ? build_result(value, squished: false) : value
     end
 
-    # A result of this schema's own class passes through; any other result is re-validated via to_h.
+    # A result of this schema's own class passes through; any other result is re-validated via to_h, against the
+    # schema a Ruby result is checked against (see Experiment::Arms#result_schema).
     def build_result(attrs, squished:)
       raise ConfigurationError, "#{label} has no output_schema" unless schema
       return attrs if schema.result_class && attrs.is_a?(schema.result_class)
 
       attrs = attrs.to_h if attrs.is_a?(Result::Instance)
       data, errors = jsonify_return(attrs)
-      errors = InvalidOutputError::Detail.from(schema.validate(data), :schema) if errors.empty?
+      errors = InvalidOutputError::Detail.from(result_schema.validate(data), :schema) if errors.empty?
       raise InvalidOutputError.new(errors:, raw: attrs, source: "Deterministic") if errors.any?
 
       schema.build(data, squished:)
     end
 
-    # Map positional and keyword arguments onto the original method's parameter names. A positional with no
-    # name (a destructuring parameter, or one beyond the declared parameters) is sent as arg0, arg1, ...
+    # Map positional and keyword arguments onto the original method's parameter names, as Ruby binds them: required
+    # positionals (a trailing one after an optional or a splat included) are reserved first, optionals take the
+    # surplus in order, and a splat gets what remains. A positional with no name (a destructuring parameter, or one
+    # beyond the declared parameters) is sent as arg0, arg1, ...
     def bind_arguments(args, kwargs)
       positional = args.dup
       bound = {}
       unnamed = 0
 
-      parameters.each do |type, param|
+      each_bindable_parameter(args.size) do |type, param, surplus|
         case type
         when :req, :opt
           next if positional.empty?
 
-          value = positional.shift
-          if param
-            bound[param] = value
-          else
-            bound[:"arg#{unnamed}"] = value
-            unnamed += 1
-          end
+          bound[param || :"arg#{unnamed}"] = positional.shift
+          unnamed += 1 unless param
         when :rest
-          bound[input_name(type, param)] = positional.shift(positional.size)
+          bound[input_name(type, param)] = positional.shift(surplus)
         end
       end
       positional.each_with_index { |value, index| bound[:"arg#{unnamed + index}"] = value }
@@ -291,17 +280,36 @@ module Squishling
 
     private
 
+    # Reserve required positionals first. Optionals take the surplus in order, and a rest parameter gets what remains.
+    # Required parameters are always yielded, so too few arguments fill the leading ones; an optional not given is not.
+    # A rest parameter follows every optional (Ruby allows no optional after it), so by then surplus is what remains.
+    def each_bindable_parameter(given)
+      params = parameters
+      surplus = [given - params.count { |type, _| type == :req }, 0].max
+      params.each do |type, param|
+        next if type == :opt && surplus.zero?
+
+        surplus -= 1 if type == :opt
+        yield type, param, surplus
+      end
+    end
+
+    # The first level that sets squawk (a hook, or false to silence), nil when none does.
+    def squawk_setting = [@squawk, klass.squishling_squawk, Squishling.config.squawk].find { |hook| !hook.nil? }
+
     def check_context!(context)
       return if context.nil? || (context.is_a?(Hash) && context.each_key.all?(NAME_KEY))
 
       raise ConfigurationError, "#{label}: squish! context: must be a Hash with String or Symbol keys"
     end
 
-    # Values JSON can't represent (NaN, Infinity, cycles) are invalid output, not a raw JSON error.
+    # Values JSON can't represent (NaN, Infinity, cycles, duplicate keys) are invalid output, not a raw JSON error. The
+    # message is fixed text: the generator's own can quote the whole value, which is the caller's data.
     def jsonify_return(attrs)
       [Schema.jsonify(attrs), []]
-    rescue JSON::GeneratorError, JSON::NestingError => e
-      [nil, [InvalidOutputError::Detail.new(e.message, :parse)]]
+    rescue JSON::GeneratorError, JSON::NestingError
+      [nil, [InvalidOutputError::Detail.new("the return value has something JSON cannot represent (NaN, Infinity, " \
+                                            "a cycle, a duplicate key, or nesting past the limit)", :parse)]]
     end
 
     def declared_purpose

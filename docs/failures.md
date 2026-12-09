@@ -8,7 +8,8 @@ A failed attempt moves on to the next one; once the last fails, the error is rai
 
 | Failure | What Squishling does |
 |---|---|
-| Rate limit, 5xx, overload, timeout, connection error | The [adapter](adapters.md) retries at the HTTP level first (RubyLLM: `RubyLLM.config.max_retries`, default 3; OpenAI-compatible: `max_retries:`, default 2). If it still fails, moves to the next attempt in a fresh chat; on the last attempt, raises `Squishling::LLMError` with a `cause` when the adapter has one: the RubyLLM adapter always does, a [sanitized stand-in](#the-cause-of-a-provider-failure); the OpenAI-compatible adapter only for transport errors (the error itself, which carries no response body), not for HTTP statuses. |
+| 5xx, overload, timeout, connection error | The [adapter](adapters.md) retries at the HTTP level first (RubyLLM: `RubyLLM.config.max_retries`, default 3; OpenAI-compatible: `max_retries:`, default 2). If it still fails, moves to the next attempt in a fresh chat; on the last attempt, raises `Squishling::LLMError` with a `cause` when the adapter has one: the RubyLLM adapter always does, a [sanitized stand-in](#the-cause-of-a-provider-failure); the OpenAI-compatible adapter only for transport errors (the error itself, which carries no response body), not for HTTP statuses. |
+| Rate limit (HTTP 429) | The [adapter](adapters.md) retries at the HTTP level first, as above. If it still fails, the escalation does not spend the rest of that step's attempts on the same model, since another request would land in the same quota window: it moves to the next *step* in a fresh chat, and raises `Squishling::RateLimitError` (an `LLMError`, so a fallback or `rescue Squishling::LLMError` still catches it) when there is none, whatever `attempts:` the last step has. A sample or a judge that is rate limited raises it at once, and a step skipped over makes no request, so nothing is added to the token budget. See [Rate limits](#rate-limits). |
 | Bad API key, billing or quota problem (402), unknown model or endpoint (404), missing provider config | Raises `Squishling::ConfigurationError`. Never escalated, never sent to the fallback. |
 | Provider rejects the request (400 Bad Request, or another 4xx such as 409 or 422), e.g. an unsupported `temperature` or a schema it won't accept | Raises `Squishling::RequestRejectedError` (a `ConfigurationError`) naming the error class, the HTTP status, and the provider's error status/code when its body carries one (`INVALID_ARGUMENT`, `invalid_request_error`). They are also on `error.provider_status` and `error.provider_code` (nil when absent); only plain tokens are kept, never the provider's message. The message points at a param only when the provider named it, and otherwise says the params, output schema, or input may be invalid. The provider's own message is not on `cause` either unless you opt in (see [the cause of a provider failure](#the-cause-of-a-provider-failure)). It is never retried, so if you know a given code means "this input was bad", rescue it and decide for yourself. A 400 that reports an overlong input is the exception: the adapter raises an `LLMError` for it (the built-in adapters recognize the structured `context_length_exceeded` code; RubyLLM's own `ContextLengthExceededError` is honored too, and the OpenAI-compatible adapter also recognizes the usual wording of servers that send none), since a bigger model may take it. Which of the two a failure is, is the adapter's call (see [the error contract](adapters.md#the-error-contract)); a wording it doesn't recognize stays a rejected request. Never escalated, never sent to the fallback, so a setup mistake can't be silently covered up on every call. |
 | Empty or `nil` response (e.g. a refusal or a max-tokens cutoff) | Moves to the next attempt, then raises `Squishling::InvalidOutputError`. When the provider reported a max-tokens cutoff, the error says so and [`truncated?`](#a-cutoff-or-a-wrong-answer) is true. |
@@ -30,9 +31,9 @@ produced it. Set `forward_rejected: false` on a step to leave both out. `Invalid
 `error_details` (the same messages, each tagged with where it came from; see below), `raw`
 (the last response), `attempts`, `models` (the model tried on each attempt), and `finish_reason` (why the provider
 stopped on the last one). For a [`DisagreementError`](harnesses.md#when-the-harness-fails), `raw` holds both
-candidates, `attempts` and `finish_reason` are `nil`, and `models` has one entry per role (sample a, sample b, then
-the judge). With a `logger` configured, every
-escalation is logged as a warning.
+candidates as plain data (`to_h` for typed results, the bare values for a non-object schema), `attempts` and
+`finish_reason` are `nil`, and `models` has one entry per role (sample a, sample b, then the judge). With a `logger`
+configured, every escalation is logged as a warning.
 
 ### A cutoff or a wrong answer
 
@@ -53,7 +54,8 @@ budget is cut off before any JSON is written.
 ### What ends up in errors and logs
 
 Model output can echo sensitive input, so the raw response is kept in one place: `InvalidOutputError#raw` (plus the
-opt-in `squawk` hook below, and an [apprentice's](apprentice.md) `report:` hook, which gets the LLM's typed result).
+opt-in `squawk` hook below, an [outer-loop agent's `report`](outer-loop-agents.md#reports-and-output-report), which gets
+the same reports, and an [apprentice's](apprentice.md) `report:` hook, which gets the LLM's typed result).
 `InvalidOutputError#message`, `#errors`, and `config.logger` warnings are built from these:
 
 - For unparseable JSON, only the position (`response was not valid JSON (at line 1 column 7)`), never the parser's
@@ -85,7 +87,7 @@ webhook, HTML, a markdown renderer) can escape only what needs it:
 | `source` | Where the message came from | `model_derived?` |
 |---|---|---|
 | `:schema` | A JSON Schema error. It can name a key the model chose. | `true` |
-| `:validator` | Your own [`squish_validate`](#output-checks-squish_validate) message, verbatim. Never flagged, so escape it too if you interpolate result values into it. | `false` |
+| `:validator` | Your own [`squish_validate`](#output-checks-squish_validate) message, or a field's [`validate:` rule](schemas.md#rules-for-one-field-validate) message (prefixed with the field name), verbatim. Never flagged, so escape it too if you interpolate result values into it. | `false` |
 | `:parse` | A message about a response or return value that didn't parse (not valid JSON, empty, a value JSON can't represent). | `false` |
 | `:squishling` | Other text Squishling or a [custom harness](harnesses.md#when-the-harness-fails) wrote, such as the "... and N more errors" notice. | `false` |
 
@@ -147,7 +149,9 @@ requests and raises `Squishling::BudgetExhaustedError`. It is an `InvalidOutputE
   so far (`{ input_tokens:, output_tokens: }`).
 - `errors` starts with the budget line, followed by the validation errors of the last rejected output, which is in
   `raw` (`nil` when no output was rejected, e.g. the samples were valid but there was no budget left for the judge);
-  `attempts` and `models` are the requests made.
+  `attempts` and `models` describe the attempts already made. For a budget stop before a sample round, `attempts`
+  counts completed rounds, and each round adds its distinct models to `models` in sample order, so a retried model
+  appears again.
 - Like any other error message, it carries no model output.
 
 Things to know:
@@ -183,7 +187,7 @@ end
 |---|---|
 | `output` | The raw response: a Hash or String, or `nil` when the provider call itself failed |
 | `error` | `nil` for an accepted attempt. Otherwise the `InvalidOutputError` (with `errors` and `raw`) or `LLMError` that ended the attempt, or the `BudgetExhaustedError` or `DisagreementError` that stopped the call |
-| `metadata` | `label` (`"Class#method"`), `attempt`, `attempts` (the escalation's length, or for a [stopped call](#a-call-that-is-stopped) the attempts made; `attempt` jumps past the attempts a repeated reply skips; under a harness, the sample's or judge's own attempts), `final` (the last attempt, or a rejection after which none follows), `repeated` (`true` when the attempt returned the same reply as the one before it, in the same chat, which skips the step's remaining attempts), `model`, `provider`, `params`, `input` (the JSON sent: arguments and named context only), `usage` (token counts, when the adapter reports them), `finish_reason` (why the provider stopped, e.g. `:stop` or `:max_tokens`; `nil` when unknown or the call failed), `role` (`nil` for an escalation attempt, `:sample`, or `:judge`), `sample` (`"a"`, `"b"`, ... for a sample's attempt, else `nil`), `stopped` (`nil` for an attempt; `:budget` or `:disagreement` for the [stopped call's report](#a-call-that-is-stopped)), `call_id` (the call's id, shared by its attempts: a UUID, or your own from [`with_call_id` or `call_id:`](observers.md#supplying-your-own-call-id); see [Identifying the request](apprentice.md#identifying-the-request)), `apprentice` (`true` for an [apprentice's](apprentice.md) shadow run) |
+| `metadata` | `label` (`"Class#method"`), `attempt`, `attempts` (the escalation's length, or for a [stopped call](#a-call-that-is-stopped) the attempts made; `attempt` jumps past the attempts a repeated reply skips; under a harness, the sample's or judge's own attempts), `final` (the last attempt, a rejection after which none follows, or, under a harness, a sample of a round that another sample's failure ends the call: the hook won't see it again, though `attempt` and `attempts` show it had attempts left), `repeated` (`true` when the attempt returned the same reply as the one before it, in the same chat, which skips the step's remaining attempts), `model`, `provider`, `params`, `input` (the JSON sent: arguments and named context only), `usage` (token counts, when the adapter reports them), `finish_reason` (why the provider stopped, e.g. `:stop` or `:max_tokens`; `nil` when unknown or the call failed), `role` (`nil` for an escalation attempt, `:sample`, or `:judge`), `sample` (`"a"`, `"b"`, ... for a sample's attempt, else `nil`), `stopped` (`nil` for an attempt; `:budget` or `:disagreement` for the [stopped call's report](#a-call-that-is-stopped)), `call_id` (the call's id, shared by its attempts: a UUID, or your own from [`with_call_id` or `call_id:`](outer-loop-agents.md#supplying-your-own-call-id); see [Identifying the request](apprentice.md#identifying-the-request)), `apprentice` (`true` for an [apprentice's](apprentice.md) shadow run), and, only for a call an [experiment](experiments.md#where-the-arm-shows-up) assigned, `experiment`, `arm`, `fingerprint`, and `rescued` (`true` when the champion answers after the challenger failed). An experiment's `squawk_on_end:` report has no output and carries `experiment`, `fingerprint`, `experiment_ended` (the window's end), and `final: true` |
 
 - Set it globally with `config.squawk`, per class with `squishling squawk: ...`, or per method with
   `squish :triage, squawk: ...`. The method's hook wins over the class's, which wins over the configured one;
@@ -205,14 +209,24 @@ end
   `squish :triage, squawk_on: ...`. It resolves on its own, method then class then configured, so
   `config.squawk_on = :retries` filters every hook, including a class's own, unless that class or method overrides it.
   Under a [harness](harnesses.md), `attempt`, `attempts` and `final` count per sample or judge, so a sample's
-  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge.
+  first-attempt success is skipped even while another sample retries, and `:final` fires once per sample and judge,
+  including a sample with attempts left when another sample's failure ends the call.
 - Any object that responds to `call` works. The hook receives only the keywords it declares, unless it takes `**`,
   so a lambda that wants just `error:` is fine and new metadata fields won't break it.
 - It runs inline, so keep it quick. Exceptions it raises propagate unchanged and fail the call, like any of your own
   code, so rescue inside the hook if an outage in your tracing tool shouldn't.
 - `output` is the same object the result is built from, so treat it as read-only.
+- An [outer-loop agent](outer-loop-agents.md#reports-and-output-report) that defines `report(output:, metadata:, error:)`
+  is sent the same reports, under the same `squawk_on:` and `squawk: false` rules, after the hook. It is the only way an
+  outer-loop agent receives output, and only by defining that method.
 - Under a [harness](harnesses.md), it runs for every sample and judge attempt too, each with its own `input`, and
   `role`/`sample` say which one it was. A [custom harness](harnesses.md#reporting-to-squawk) reports the same way.
+  A round checks every sample (`squish_validate`, a field's `validate:`) before it reports any, so the squawk hook and
+  the outer-loop agent's rejection reports hear nothing from a round in which your own check raises. When a sample
+  fails for good (on its last attempt, or with a repeated reply), the other samples of that round are still reported
+  before its error is raised; those that failed or were rejected, with attempts left or not, carry `final: true`,
+  since the call is ending. An exception your own code raises for one of them (in `squish_validate`, a field's
+  `validate:`, the hook, or an outer-loop agent) propagates in place of that error.
 - It isn't called for a `ConfigurationError`, for deterministic and fallback returns, or for an attempt where your own
   `squish_validate` raises (that exception propagates first).
 
@@ -278,19 +292,21 @@ end
 | Error | Raised when |
 |---|---|
 | `Squishling::Error` | Base class for everything below. Raised directly for misuse at call time, e.g. `result` or `squish!` called outside a squished method |
-| `Squishling::ConfigurationError` | Missing purpose or schema, a non-strict schema, invalid or reserved params, an invalid `model:`/`escalation:` declaration, an invalid `append_to_purpose` item or unavailable source, bad credentials, an unknown model, a request the provider rejects (a 400 or other rejected 4xx, as `RequestRejectedError`, with `provider_status` and `provider_code`) |
-| `Squishling::InputRejectedError` | An input was refused before any request: a sanitizer's `reject`, a file over `max_files`/`max_file_bytes`, empty, unreadable, or of a type no adapter sends. `rejections` lists each problem with the input's `path`, never its value. Not a `ConfigurationError`: never retried, escalated, or absorbed by `squish_fallback`. See [Inputs](inputs.md) |
+| `Squishling::ConfigurationError` | Missing purpose or schema, a non-strict schema, an argument that isn't plain data and has no `to_squishling`, invalid or reserved params, an invalid `model:`/`escalation:` declaration, an invalid `append_to_purpose` item or unavailable source, bad credentials, an unknown model, a request the provider rejects (a 400 or other rejected 4xx, as `RequestRejectedError`, with `provider_status` and `provider_code`) |
+| `Squishling::InputRejectedError` | An input was refused before any request: a sanitizer's `reject`, a file over `max_files`/`max_file_bytes`/`max_total_file_bytes`, empty, unreadable, or of a type no adapter sends. `rejections` lists each problem with the input's `path`, never its value. Not a `ConfigurationError`: never retried, escalated, or absorbed by `squish_fallback`. See [Inputs](inputs.md) |
 | `Squishling::InvalidOutputError` | LLM output still invalid (schema or `squish_validate`) after every attempt in the escalation, or a deterministic/fallback return that doesn't match the schema (a Ruby return goes to the LLM instead under [`both_paths`](#when-the-ruby-path-fails)) |
 | `Squishling::DisagreementError` | A subclass of `InvalidOutputError`: a [squishsum harness](harnesses.md#when-the-harness-fails)'s samples disagreed and no judge accepted either. `candidates`, `verdict`, and `reason` describe what happened |
 | `Squishling::BudgetExhaustedError` | A subclass of `InvalidOutputError`: the call used up its [token budget](#capping-a-calls-cost-token-budgets) before an attempt was accepted. `limit`, `max`, and `used` describe the budget |
 | `Squishling::LLMError` | The provider call failed on the last attempt in the escalation, after the adapter's own retries, including context-length errors (`cause` holds a [sanitized stand-in](#the-cause-of-a-provider-failure), when the adapter has one) |
+| `Squishling::RateLimitError` | A subclass of `LLMError`: the provider rate limited the request (HTTP 429) after the adapter's own retries. `retry_after` is the provider's wait in seconds (nil when it sent no `Retry-After`), see [Rate limits](#rate-limits) |
 
 Errors raised by your own Ruby code are not wrapped.
 
 ## When the Ruby path fails
 
-A squished method's Ruby implementation can be a draft the LLM corrects. Declare the one rule set once and hold both
-paths to it with `both_paths: true`, and a Ruby return the schema or the rule set rejects goes to the LLM, with the
+A squished method's Ruby implementation can be a draft the LLM corrects. Declare the one rule set once (the schema's
+[field `validate:` rules](schemas.md#rules-for-one-field-validate) and `squish_validate`) and hold both paths to it with
+`both_paths: true`, and a Ruby return the schema or the rule set rejects goes to the LLM, with the
 draft and what was wrong with it. The LLM answers in the same result type. No `rescue` and no `squish!` in your code:
 
 ```ruby
@@ -316,10 +332,10 @@ RegexProposer.call(positives: [...], negatives: [...]).squished?   # false: Ruby
 `both_paths` is on with `squish_validate(both_paths: true)` for one class, or `config.validate_both_paths = true` for
 all of them (`both_paths: false` keeps a class to the LLM whatever the config says; `both_paths:` alone, with no block,
 changes only the scope and keeps the check declared above). With it off, a return the schema rejects raises
-`InvalidOutputError` (source "Deterministic") and `squish_validate` doesn't run on Ruby.
+`InvalidOutputError` (source "Deterministic") and neither `squish_validate` nor a field's `validate:` rule runs on Ruby.
 
 The LLM's context carries `ruby_draft` (what Ruby returned, when it is a Hash, Array or result of plain data, cut at 4,000 characters) and
-`ruby_problems` (the schema or `squish_validate` messages, at most 20). The prompt gets a short note saying so
+`ruby_problems` (the schema, field `validate:` and `squish_validate` messages, at most 20). The prompt gets a short note saying so
 (`Squishling::RubyPath::HANDOFF_NOTE`). The class's Ruby source is sent only if you appended it with
 `append_to_purpose ..., self`; the note says so when you did. The LLM's answer goes through the schema,
 `squish_validate`, escalation, and `squish_fallback` like any other, and `squished?` is `true`. If it fails too, the
@@ -339,10 +355,32 @@ the order a call runs:
 | `squish_validate` / `validate:` | judge a result (from either path with `both_paths`) | after Ruby or LLM |
 | `squish_fallback` / `fallback:` | the LLM failed, so return this | after the LLM |
 
+## Rate limits
+
+A 429 raises `Squishling::RateLimitError`, an `LLMError` that carries `retry_after`: the provider's `Retry-After`
+header in seconds (a number of seconds or an HTTP date, capped at an hour), or `nil` when it sent none or the value
+isn't readable. Matching the error's message is never needed:
+
+```ruby
+begin
+  TicketTriager.new.call(text: body)
+rescue Squishling::RateLimitError => e
+  RetryJob.set(wait: e.retry_after || 60).perform_later(body) # requeue with the provider's own delay
+end
+```
+
+Both adapters retry a 429 themselves first (the OpenAI-compatible adapter honoring `Retry-After`, RubyLLM with its
+global `retry_*` settings: see [the adapters](adapters.md#ruby_llm)). What is left is quota that a retry within the next
+second or two won't clear, so Squishling doesn't spend another same-model attempt on it: the rest of that step's
+`attempts:` are skipped and the escalation continues with the next step (a different model or provider, which has
+its own quota). With no next step the `RateLimitError` is raised, or handed to `squish_fallback` like any
+`LLMError`. `squawk` still reports each failed attempt, with `final: true` on the one that ends the call; the skipped
+attempts make no request and report nothing. Squishling never sleeps: waiting is yours to do with `retry_after`.
+
 ## Fallbacks
 
 Use `squish_fallback` to decide what happens when the LLM path fails with `InvalidOutputError` (including a
-`DisagreementError` or `BudgetExhaustedError`) or `LLMError`. It's the one fallback for every [harness](harnesses.md).
+`DisagreementError` or `BudgetExhaustedError`) or `LLMError` (a `RateLimitError` too). It's the one fallback for every [harness](harnesses.md).
 It receives the error plus the method's inputs as keywords, and runs against the instance:
 
 ```ruby

@@ -18,11 +18,15 @@ module Squishling
 
     private_constant :Messages, :Rejections, :Reports
 
-    # One of #samples' outputs, between rounds.
-    Sample = Struct.new(:name, :stage, :chat, :rejected, :result, :reask)
+    # One of #samples' outputs, between rounds. accepted is [result, origin], rejected [raw content, errors].
+    Sample = Struct.new(:name, :stage, :chat, :rejected, :accepted, :reask, :retry_reason)
 
     SAMPLE_NAMES = ("a".."z").to_a.freeze
-    private_constant :Sample, :SAMPLE_NAMES
+    # What a round found out about one sample, before anything is reported: the reply (nil when the request failed),
+    # the error (a failed request, or the rejected reply's InvalidOutputError; nil when accepted), whether the reply
+    # repeated the rejected one, and whether no attempt follows it.
+    Check = Struct.new(:sample, :response, :error, :repeated, :terminal)
+    private_constant :Sample, :SAMPLE_NAMES, :Check
 
     attr_reader :receiver, :inputs, :steps, :call_id
 
@@ -37,7 +41,8 @@ module Squishling
       @steps = definition.escalation_path(receiver, inputs).freeze
       @call_id = call_id || SecureRandom.uuid
       @client = LLMClient.new(definition.label, purpose:, harness: harness.type, handed_off: definition.handed_off,
-        budget: definition.budget, call_id: @call_id, apprentice: definition.apprentice_run)
+        budget: definition.budget, call_id: @call_id, apprentice: definition.apprentice_run, trial: definition.trial,
+        experiment: definition.experiment_tags.except(:rescued))
       @client.check_adapters!(@steps, prompt.files)
       @output_check = OutputCheck.new(definition, receiver, inputs)
       @owner = Thread.current
@@ -55,9 +60,7 @@ module Squishling
     def origin(value) = @produced[value]
 
     # The squished method, as "Class#method".
-    def label
-      @definition.label
-    end
+    def label = @definition.label
 
     # The escalation's steps grouped into stages: runs of identical consecutive steps, the attempts of one model.
     def stages
@@ -100,7 +103,9 @@ module Squishling
 
     # One sample per stage (the attempts of one model), each asked on its own chat, each retried per its stage's
     # attempts like #escalate, with the requests of every round sent concurrently. Returns the outputs in order.
-    # Samples are named "a", "b", ... in squawk reports.
+    # Samples are named "a", "b", ... in squawk reports. When a sample fails for good, the rest of its round is still
+    # recorded (squawk, outer-loop agent) before the first terminal error is raised, and a result counts as produced
+    # only once this returns.
     def samples(stages)
       owner!
       raise ConfigurationError, "#{label}: samples takes an Array of stages" unless stages.is_a?(Array)
@@ -117,15 +122,15 @@ module Squishling
       end
 
       samples = stages.zip(SAMPLE_NAMES).map { |sample_stage, name| Sample.new(name, sample_stage) }
+      models = []
       (1..stages.map(&:size).max).each do |attempt|
-        pending = samples.reject(&:result)
+        pending = samples.reject(&:accepted)
         break if pending.empty?
 
-        check_budget!(attempts: attempt - 1, models: samples.first.stage.first(attempt - 1).map(&:model),
-          rejected: pending.filter_map(&:rejected).last)
-        round(pending, attempt)
+        check_budget!(attempts: attempt - 1, models:, rejected: pending.filter_map(&:rejected).last)
+        models.concat(round(pending, attempt))
       end
-      samples.map(&:result)
+      results(samples)
     end
 
     # A judge that picks between two outputs (see Judge#verdict, which returns a Judge::Verdict), or rejects
@@ -140,7 +145,8 @@ module Squishling
       Judge.new(definition: @definition, receiver: @receiver, client: @client, judge:, instructions:, path: steps,
         purpose: @purpose, payload: @payload, files: @prompt.files, escalate: method(:escalate_with),
         log_failure: method(:log_failure),
-        guard: method(:owner!), budget_check: method(:check_budget!), harness_type: @harness.type)
+        guard: method(:owner!), budget_check: method(:check_budget!), harness_type: @harness.type,
+        next_attempt: method(:next_attempt))
     end
 
     # Whether two outputs agree: compare (a Proc, evaluated against the receiver with the two results and the
@@ -194,7 +200,6 @@ module Squishling
         check_budget!(attempts: models.size, models:, rejected:)
         step = path[attempt - 1]
         models << step.model
-        last = attempt == path.size
         reask = !chat.nil? && step == path[attempt - 2]
         if reask
           message = retry_message(rejected.last)
@@ -206,26 +211,29 @@ module Squishling
         begin
           response = @client.ask(chat, message, step, attempt:, attempts: path.size, role: prompt.role, reask:)
         rescue LLMError => e
-          squawk(prompt, path, attempt, nil, e, reask:)
-          raise if last
+          # A rate limit is no use retrying on the same model, so it moves on to the next step (see #next_attempt).
+          following = next_attempt(path, attempt, e.is_a?(RateLimitError))
+          squawk(prompt, path, attempt, nil, e, reask:, final: following.nil?)
+          raise unless following
 
           # A failed request starts the next attempt in a fresh chat, as a new step does.
           chat = nil
-          log_failure(prompt.role, attempt, path, e.message)
-          attempt += 1
+          log_failure(prompt.role, attempt, path, e.message, following:)
+          attempt = following
           next
         end
 
         result, errors = @output_check.call(response.content, prompt)
         if errors.empty?
           squawk(prompt, path, attempt, response, nil, reask:)
-          return produce(result, prompt, response)
+          return produce(result, prompt, @client.origin_of(response))
         end
 
         repeated = reask && response.content == rejected.first
         following = next_attempt(path, attempt, repeated)
         error = invalid_output(response, errors, models.size, models.dup, prompt.role == :judge ? "Judge" : "LLM")
         squawk(prompt, path, attempt, response, error, reask:, repeated:, final: following.nil?)
+        report_rejection(response, error, path, attempt, role: prompt.role)
         raise error unless following
 
         rejected = [response.content, error.errors]
@@ -249,7 +257,11 @@ module Squishling
       fatal = outcomes.map(&:last).find { |error| error && !error.is_a?(LLMError) }
       raise fatal if fatal
 
-      pending.zip(outcomes).each { |sample, outcome| record(sample, outcome, attempt) }
+      checked = pending.zip(outcomes).map { |sample, outcome| check(sample, outcome, attempt) }
+      ending = checked.any?(&:terminal)
+      checked.each { |one| report(one, attempt, ending) }
+      settle(pending, checked.select(&:terminal).map(&:error), attempt)
+      steps.map(&:model).uniq
     end
 
     # The next message for a sample: a retry in its chat after invalid output, otherwise a fresh chat.
@@ -261,39 +273,16 @@ module Squishling
       fresh_message(step, @prompt.input, sample.rejected)
     end
 
-    def record(sample, (response, error), attempt)
-      stage = sample.stage
-      last = attempt == stage.size
-      role = "sample #{sample.name}"
-      if error
-        squawk(@prompt, stage, attempt, nil, error, sample:, reask: sample.reask)
-        raise error if last
-
-        sample.chat = nil
-        return log_failure(role, attempt, stage, error.message)
-      end
-
-      result, errors = @output_check.call(response.content, @prompt)
-      if errors.empty?
-        squawk(@prompt, stage, attempt, response, nil, sample:, reask: sample.reask)
-        return sample.result = produce(result, @prompt, response)
-      end
-
-      # A sample is one step (#samples refuses a stage that mixes them), so a repeat leaves nothing to move on to.
-      repeated = sample.reask && response.content == sample.rejected.first
-      invalid = invalid_output(response, errors, attempt, stage.first(attempt).map(&:model))
-      squawk(@prompt, stage, attempt, response, invalid, sample:, reask: sample.reask, repeated:,
-        final: last || repeated)
-      raise invalid if last || repeated
-
-      sample.rejected = [response.content, invalid.errors]
-      log_failure(role, attempt, stage, rejection_reason(invalid.errors, response))
-    end
+    # The samples' results, produced only once every sample has passed: a result #samples never returned can't name
+    # the request behind a later one. (The same value can come from both: true is one object.)
+    def results(samples) = samples.map { |sample| produce(sample.accepted.first, @prompt, sample.accepted.last) }
 
     # Remembers a result of the method's own output (a judge's verdict isn't one), so a harness can only return
     # what a primitive produced.
-    def produce(result, prompt, response)
-      @produced[result] = @client.origin_of(response) unless prompt.role == :judge
+    def produce(result, prompt, origin)
+      # The first result produced keeps the value: false, nil and true are one object, so two agreeing samples of them
+      # would otherwise name the later one's request, though the harness returns the first.
+      @produced[result] ||= origin unless prompt.role == :judge
       result
     end
 

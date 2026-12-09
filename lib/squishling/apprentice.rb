@@ -1,27 +1,27 @@
 # frozen_string_literal: true
 
 module Squishling
-  # Apprentice mode: a squished method returns its Ruby result, and the LLM runs alongside it on the same inputs
-  # (every call, or those its when: picks), so how well the model does against a mature implementation can be
-  # measured before it is trusted with any traffic. The two typed results are compared (compare:, or exact equality)
-  # and handed to the report hook, and to the observer when it takes reviews (the Coolhand observer sends the Ruby
-  # result as feedback on the request that produced the LLM's). See docs/apprentice.md.
+  # Apprentice mode: a squished method returns its Ruby result, and the LLM runs alongside it on the same inputs (every
+  # call, or those its when: picks), so how well the model does against a mature implementation can be measured before
+  # it is trusted with any traffic. The two typed results are compared (compare:, or exact equality) and handed to the
+  # report hook, and to the outer-loop agent when it takes reviews (the Coolhand outer-loop agent sends the Ruby result
+  # as feedback on the request that produced the LLM's). See docs/apprentice.md.
   #
   #   squishling apprentice_mode: { when: ->(**) { rand < 0.05 }, report: ->(match:, metadata:, **) { ... } }
   #
   # A shadow run never changes what the caller gets: its failures (the LLM's, a setup mistake, or an exception from
   # when:, compare: or squish_validate) are reported as the hook's error:, never raised, and squish_fallback is not
-  # used. Only the report hook's (and an observer's) own exceptions propagate, on the inline runner.
+  # used. Only the report hook's (and an outer-loop agent's) own exceptions propagate, on the inline runner.
   module Apprentice
     KEYS = %i[when compare report].freeze
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
     REPORT_KEYWORDS = %i[ruby llm match error inputs metadata].freeze
     RUNNERS = %i[inline thread].freeze
 
-    # What an observer's apprentice(review) is told: the call's result from the Ruby path (as plain JSON data),
-    # whether the LLM's matched it (nil when the LLM failed or compare: raised), the class of the error that ended
-    # the shadow run (nil when it completed; the class only, as an InvalidOutputError carries the model's output), and
-    # the request that produced the LLM's result (request_id, see Observer::Call; nil when there is none). Never the
+    # What an outer-loop agent's apprentice(review) is told: the call's result from the Ruby path (as plain JSON data),
+    # whether the LLM's matched it (nil when the LLM failed or compare: raised), the class of the error that ended the
+    # shadow run (nil when it completed; the class only, as an InvalidOutputError carries the model's output), and the
+    # request that produced the LLM's result (request_id, see OuterLoopAgent::Call; nil when there is none). Never the
     # model's output.
     Review = Data.define(:label, :call_id, :request_id, :model, :ruby, :match, :error)
 

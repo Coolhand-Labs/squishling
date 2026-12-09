@@ -8,7 +8,9 @@ module Squishling
   # convert a file, or return the node as it was; a returned File, Struct, and so on is read like any input. reject.call
   # records a problem and goes on, so every one is reported together in an InputRejectedError, raised after the pass,
   # before the next pass or any request. Exceptions it raises are the developer's own and propagate as-is, so nothing
-  # is sent. Hash keys are not offered. Internal: not part of the public API.
+  # is sent. Hash keys are not offered, on purpose: they are schema (names the developer chose), not data, so a
+  # sanitizer can't redact one, and a key holding an identifier would reach the model as it is. An error's path quotes
+  # only a Symbol key and masks every String key (see Payload.join). Internal: not part of the public API.
   class Sanitizer
     KEYWORDS = %i[value path reject].freeze
     DEFAULT_REJECTION = "rejected by the sanitizer"
@@ -30,6 +32,7 @@ module Squishling
       @receiver = receiver
       @label = label
       @normalizer = normalizer
+      @depth = 0
     end
 
     def call(tree)
@@ -47,20 +50,37 @@ module Squishling
       result
     end
 
-    # path is where the node is, as the sanitizer is told it; safe is the same for an error message, with any Hash key
-    # that isn't a plain identifier masked (see Payload.join).
+    # path is where the node is, as the sanitizer is told it; safe is the same for an error message, with every Hash key
+    # that isn't a Symbol masked (see Payload.join).
     def visit(hook, node, path, safe, rejections)
-      replaced = replace(hook, node, path, safe, rejections)
-      case replaced
-      when Hash
-        replaced.to_h do |key, item|
-          [key, visit(hook, item, "#{path}.#{key}", Payload.join(safe, key), rejections)]
+      deeper(safe) do
+        replaced = replace(hook, node, path, safe, rejections)
+        case replaced
+        when Hash
+          replaced.to_h do |key, item|
+            [key, visit(hook, item, "#{path}.#{key}", Payload.join(safe, key), rejections)]
+          end
+        when Array
+          replaced.each_with_index.map do |item, index|
+            visit(hook, item, "#{path}[#{index}]", "#{safe}[#{index}]", rejections)
+          end
+        else replaced
         end
-      when Array
-        replaced.each_with_index.map do |item, index|
-          visit(hook, item, "#{path}[#{index}]", "#{safe}[#{index}]", rejections)
-        end
-      else replaced
+      end
+    end
+
+    # Runs the block one node deeper. A sanitizer that wraps what it returns would otherwise grow the tree, and this
+    # recursion, without end (a SystemStackError, which isn't a StandardError).
+    def deeper(path)
+      if @depth >= Payload::Normalizer::MAX_DEPTH
+        raise InputRejectedError.single(Payload::TOO_DEEP, label: @label, path:), cause: nil
+      end
+
+      @depth += 1
+      begin
+        yield
+      ensure
+        @depth -= 1
       end
     end
 

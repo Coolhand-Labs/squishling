@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "ostruct"
+require "webmock/rspec"
 require "squishling/testing"
 require_relative "../support/sent_request"
 require "tempfile"
@@ -47,7 +49,6 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
 
       def initialize(attachment) = @attachment = attachment
       def attached? = !attachment.nil?
-      def to_squishling = { attached: attached? }
     end
   end
   let(:many_class) do
@@ -56,7 +57,6 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
 
       def initialize(attachments) = @attachments = attachments
       def attached? = attachments.any?
-      def to_squishling = { attached: attached? }
     end
   end
   let(:upload_class) do
@@ -68,8 +68,6 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         @content_type = content_type
         @original_filename = original_filename
       end
-
-      def to_squishling = { filename: original_filename }
     end
   end
 
@@ -188,8 +186,8 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
     end
 
     it "sends a collection or slot of things that aren't files as they were" do
-      many = many_class.new([1, 2])
-      one = one_class.new(3)
+      many = Class.new(many_class) { def to_squishling = { count: attachments.size } }.new([1, 2])
+      one = Class.new(one_class) { def to_squishling = { attached: attached? } }.new(3)
 
       request = sent_request(many:, one:)
 
@@ -202,6 +200,102 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
 
       expect(sent_request(holder:).arguments["holder"]).to eq("download" => "x", "content_type" => "text/plain",
         "byte_size" => 1)
+    end
+
+    it "leaves an OpenStruct with a download member to be sent as its members, never read as a blob" do
+      holder = OpenStruct.new(download: "https://signed.example/x?sig=1", content_type: "text/plain", byte_size: 1) # rubocop:disable Style/OpenStructUse
+
+      expect(sent_request(holder:).arguments["holder"]).to eq(
+        "download" => "https://signed.example/x?sig=1", "content_type" => "text/plain", "byte_size" => 1
+      )
+    end
+
+    it "lets a class's to_squishling say what it is before anything guesses it is a file" do
+      called = []
+      presenter = Class.new do
+        define_method(:download) { (called << :download) && "bytes" }
+        define_method(:content_type) { "text/plain" }
+        define_method(:byte_size) { 5 }
+        define_method(:to_squishling) { { title: "Receipt" } }
+      end.new
+
+      request = sent_request(presenter:)
+
+      expect(request.arguments["presenter"]).to eq("title" => "Receipt")
+      expect(called).to be_empty
+    end
+
+    it "lets to_squishling shape a Struct, Data, Exception, and Array subclass too, so a field can be left out" do
+      shaped = Struct.new(:name, :ssn) { def to_squishling = { name: } }.new("Jane", "123-45-6789")
+      record = Data.define(:name, :ssn) { def to_squishling = { name: } }.new(name: "Jane", ssn: "123-45-6789")
+      failure = Class.new(StandardError) { def to_squishling = { reason: "failed" } }.new("ssn 123-45-6789")
+      listed = Class.new(Array) { def to_squishling = ["shown"] }.new(["hidden"])
+
+      arguments = sent_request(shaped:, record:, failure:, listed:).arguments
+
+      expect(arguments).to eq("shaped" => { "name" => "Jane" }, "record" => { "name" => "Jane" },
+        "failure" => { "reason" => "failed" }, "listed" => ["shown"])
+    end
+
+    it "sends a Hash that answers every method name, such as ActiveSupport::OrderedOptions, as its members" do
+      options = Class.new(Hash) do
+        def respond_to_missing?(*) = true
+        def method_missing(name, *) = self[name]
+      end.new
+      options[:name] = "Jane"
+
+      expect(sent_request(options:).arguments["options"]).to eq("name" => "Jane")
+    end
+
+    it "honors a to_squishling extended onto a Hash or defined on a Struct's singleton" do
+      hash = { name: "Jane", ssn: "123-45-6789" }.extend(Module.new { def to_squishling = { name: self[:name] } })
+      struct = Struct.new(:name, :ssn).new("Jane", "123-45-6789")
+      struct.define_singleton_method(:to_squishling) { { name: } }
+
+      expect(sent_request(hash:, struct:).arguments).to eq("hash" => { "name" => "Jane" },
+        "struct" => { "name" => "Jane" })
+    end
+
+    it "refuses a to_squishling chain that keeps returning new objects, and two that return each other" do
+      endless = Class.new { def to_squishling = self.class.new }.new
+      first = Class.new.new
+      second = Class.new.new
+      first.define_singleton_method(:to_squishling) { second }
+      second.define_singleton_method(:to_squishling) { first }
+
+      expect { sent_request(endless:) }.to raise_error(Squishling::InputRejectedError, /nested too deeply/)
+      expect { sent_request(first:) }.to raise_error(Squishling::ConfigurationError, /contains itself/)
+    end
+
+    it "refuses a deeply nested Struct chain too, without overflowing the stack" do
+      node = Struct.new(:inner)
+      chain = (1..5_000).reduce(nil) { |inner, _| node.new(inner) }
+
+      expect { sent_request(chain:) }.to raise_error(Squishling::InputRejectedError, /nested too deeply/)
+    end
+
+    it "sends a String subclass as its text, whatever its to_squishling says" do
+      text = Class.new(String) { def to_squishling = "ignored" }.new("hello")
+
+      expect(sent_request(text:).arguments["text"]).to eq("hello")
+    end
+
+    it "still refuses a to_squishling that returns itself, rather than looping" do
+      selfish = Struct.new(:name) { def to_squishling = self }.new("Jane")
+
+      expect { sent_request(selfish:) }.to raise_error(Squishling::ConfigurationError, /contains itself/)
+    end
+
+    it "lets to_squishling return a file, which is then read" do
+      presenter = Class.new do
+        define_method(:initialize) { |bytes| @bytes = bytes }
+        define_method(:to_squishling) { StringIO.new(@bytes) }
+      end.new(png)
+
+      request = sent_request(presenter:)
+
+      expect(request.images.size).to eq(1)
+      expect(request.arguments["presenter"]).to eq("attached_image" => 1)
     end
   end
 
@@ -225,7 +319,8 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
     end
 
     it "doesn't treat an upload without a tempfile, or a stream that can't read a length, as a file" do
-      upload = upload_class.new(nil, "image/png", "r.png")
+      described = Class.new(upload_class) { def to_squishling = { filename: original_filename } }
+      upload = described.new(nil, "image/png", "r.png")
       odd = Class.new do
         def read = "x"
         def rewind = nil
@@ -418,6 +513,19 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       expect(request.arguments["note"]).to eq("%PDF-1.7 is how a PDF starts")
     end
 
+    it "refuse empty data and a malformed media type, without echoing either" do
+      expect { Squishling::Document.new(data: "", media_type: "application/pdf") }
+        .to raise_error(Squishling::ConfigurationError, /needs data:/)
+      expect { Squishling::Document.new(data: nil, media_type: "application/pdf") }
+        .to raise_error(Squishling::ConfigurationError, /needs data:/)
+      expect { Squishling::Document.new(data: "abc", media_type: "not a type\nsecret") }
+        .to raise_error(Squishling::ConfigurationError, %r{type/subtype}) { |error|
+          expect(error.message).not_to include("secret")
+        }
+      expect { Squishling::Document.new(data: "abc", media_type: nil) }
+        .to raise_error(Squishling::ConfigurationError, %r{type/subtype})
+    end
+
     it "show only a type Squishling knows when inspected" do
       odd = Squishling::Document.new(data: "abc", media_type: "application/x-patient-jane")
 
@@ -480,6 +588,43 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         }
     end
 
+    it "masks every String Hash key, even one shaped like an identifier, and quotes a Symbol key" do
+      expect { sent_request(patients: { "MRN12345" => StringIO.new(""), jane_doe: StringIO.new("") }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.patients[key]"])
+          expect(error.message).not_to include("MRN12345")
+        }
+      expect { sent_request(patients: { jane_doe: { "jane_doe" => StringIO.new("") } }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.patients.jane_doe[key]"])
+          expect(error.message).to include("arguments.patients.jane_doe[key]")
+        }
+    end
+
+    it "masks a Symbol key that isn't identifier-shaped, and a key that is neither a String nor a Symbol" do
+      [:"jane@example.com", 42].each do |key|
+        expect { sent_request(patients: { key => StringIO.new("") }) }
+          .to raise_error(Squishling::InputRejectedError) { |error|
+            expect(error.rejections.map(&:path)).to eq(["arguments.patients[key]"])
+          }
+      end
+    end
+
+    it "sends plain String keys, whatever the key was marked as while its path was built" do
+      body, = Squishling::Payload.build({ arguments: { chart: { mrn: "1", "jane_doe" => "2" } } }, "x")
+
+      expect(body.dig("arguments", "chart").keys.map(&:class).uniq).to eq([String])
+    end
+
+    it "masks a String key in the serializer's path too, and quotes a Struct member" do
+      record = Struct.new(:chart).new({ "jane_doe" => Squishling::Document.new(data: "abc", media_type: "image/tiff") })
+
+      expect { sent_request(record:) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.record.chart[key]"])
+        expect(error.message).not_to include("jane_doe")
+      }
+    end
+
     it "refuses a binary String that is neither a known file nor text, without quoting it" do
       expect { sent_request(blob: "\xFF\xFE\x00junk".b) }
         .to raise_error(Squishling::InputRejectedError, /arguments\.blob: a binary String is neither/)
@@ -533,6 +678,16 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       expect { sent_request(deep:) }.to raise_error(Squishling::InputRejectedError, /nested too deeply/)
     end
 
+    it "refuses an input nested far deeper than JSON allows, without overflowing the stack" do
+      deep = (1..5_000).reduce("x") { |inner, _| [inner] }
+      hashes = (1..5_000).reduce("x") { |inner, _| { a: inner } }
+
+      [deep, hashes].each do |value|
+        expect { sent_request(deep: value) }
+          .to raise_error(Squishling::InputRejectedError, /arguments\.deep.*nested too deeply/)
+      end
+    end
+
     it "refuses a value JSON can't carry, without quoting it" do
       expect { sent_request(ratio: Float::NAN) }
         .to raise_error(Squishling::InputRejectedError, /arguments\.ratio: an input holds a value JSON can't represent/)
@@ -572,6 +727,25 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
         .to raise_error(Squishling::InputRejectedError, /of 28 bytes is over max_file_bytes/)
     end
 
+    it "reads a path to one byte past max_file_bytes, and refuses a file that grew after its size was read" do
+      Squishling.configure { |config| config.max_file_bytes = 10 }
+      path = Pathname(write("grown.png", png))
+      allow(File).to receive(:size).and_call_original
+      allow(File).to receive(:size).with(path).and_return(5)
+      allow(File).to receive(:binread).and_call_original
+
+      expect { sent_request(file: path) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 11 bytes is over max_file_bytes \(10\)/)
+      expect(File).to have_received(:binread).with(path, 11)
+    end
+
+    it "reads no further than one byte past what is left of the total, even when nothing or less is left" do
+      Squishling.configure { |config| config.max_file_bytes = 100 }
+
+      expect(Squishling::Attachment.read_limit(40)).to eq(41)
+      expect([0, -5].map { |room| Squishling::Attachment.read_limit(room) }).to eq([1, 1])
+    end
+
     it "refuses a collection with too many files before reading any" do
       Squishling.configure { |config| config.max_files = 1 }
       files = Array.new(2) do
@@ -584,6 +758,136 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
 
     it "takes only positive integers or nil" do
       expect { Squishling.config.max_files = 0 }.to raise_error(Squishling::ConfigurationError, /max_files/)
+    end
+  end
+
+  describe "max_total_file_bytes" do
+    after { Squishling.reset_config! }
+
+    def blobs(count) = Array.new(count) { |n| blob_class.new("#{png}#{n}", nil) }
+    def total_limit(bytes) = Squishling.configure { |config| config.max_total_file_bytes = bytes }
+
+    it "is 100 MB by default, and takes only positive integers or nil" do
+      expect(Squishling.config.max_total_file_bytes).to eq(100_000_000)
+      expect { Squishling.config.max_total_file_bytes = 0 }
+        .to raise_error(Squishling::ConfigurationError, /max_total_file_bytes/)
+      expect { Squishling.config.max_total_file_bytes = -1 }
+        .to raise_error(Squishling::ConfigurationError, /max_total_file_bytes/)
+      expect { Squishling.config.max_total_file_bytes = nil }.not_to raise_error
+    end
+
+    it "refuses a call whose files together are over it, though each is under max_file_bytes" do
+      total_limit(60)
+
+      expect { sent_request(files: blobs(3)) }
+        .to raise_error(Squishling::InputRejectedError, /over max_total_file_bytes \(60\)/)
+      expect { sent_request(files: blobs(2)) }.not_to raise_error
+    end
+
+    it "refuses a file before downloading it when the files already read leave no room" do
+      total_limit(40)
+      files = blobs(2)
+      allow(files.last).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(files:) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 29 bytes would take the call's files over max_total/)
+    end
+
+    it "refuses a file whose own size is over it before reading it" do
+      total_limit(10)
+      big = blob_class.new(png, nil)
+      allow(big).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(big:) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes would take the call's files over max_total/)
+    end
+
+    it "counts the files of separate arguments together, and names the path of the one that crosses it" do
+      total_limit(40)
+
+      expect { sent_request(first: blob_class.new(png, nil), second: blob_class.new(png, nil)) }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.second: .*max_total_file_bytes/)
+    end
+
+    it "bounds the read of a stream whose size isn't known" do
+      total_limit(10)
+      stream = Class.new do
+        def initialize = @reads = []
+        attr_reader :reads
+
+        def rewind = nil
+        def read(length = nil) = (@reads << length) && ("x" * (length || 1_000))
+      end.new
+
+      expect { sent_request(stream:) }.to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+      expect(stream.reads).to eq([11])
+    end
+
+    it "counts the explicit Images a call passes, which are already in memory" do
+      total_limit(40)
+      images = Array.new(2) { |n| Squishling::Image.new(data: "#{png}#{n}") }
+
+      expect { sent_request(images:) }
+        .to raise_error(Squishling::InputRejectedError, /the call's files total 58 bytes, which is over max_total/)
+    end
+
+    it "counts a file once when it is passed twice, since it is sent once" do
+      total_limit(40)
+      image = Squishling::Image.new(data: png)
+
+      expect { sent_request(a: image, b: image) }.not_to raise_error
+    end
+
+    it "holds what a sanitizer returns to it again" do
+      total_limit(40)
+      page = blob_class.new(png, nil)
+      klass.squish_sanitize { |value:, **| value.is_a?(String) && value.start_with?("page") ? page : value }
+
+      expect { sent_request(a: "page 1", b: "page 2") }
+        .to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+    end
+
+    it "does not mention a file's name or bytes" do
+      total_limit(10)
+      error = begin
+        sent_request(file: Pathname(write("secret-name.png", png)))
+      rescue Squishling::InputRejectedError => e
+        e
+      end
+
+      expect(error.message).to include("over max_total_file_bytes")
+      expect(error.message).not_to include("secret-name")
+      expect(error.message).not_to include("PNG")
+    end
+
+    it "refuses the file of a has_many_attached collection that doesn't fit, unread, by the collection's path" do
+      total_limit(60)
+      files = blobs(3)
+      allow(files.last).to receive(:download).and_raise("must not be read")
+
+      expect { sent_request(many: many_class.new(files)) }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.many: a file of 29 bytes would take the call's/)
+    end
+
+    it "counts text files, and the tempfile of an upload" do
+      total_limit(10)
+
+      expect { sent_request(csv: blob_class.new("a,b\n1,2,3,4,5,6", "text/csv")) }
+        .to raise_error(Squishling::InputRejectedError, /max_total_file_bytes/)
+      expect { sent_request(upload: upload_class.new(StringIO.new(png), "image/png", "r.png")) }
+        .to raise_error(Squishling::InputRejectedError, /a file of 28 bytes would take the call's files over max_total/)
+    end
+
+    it "lets a Pathname that fits through" do
+      total_limit(100)
+
+      expect(sent_request(file: Pathname(write("fits.png", png))).images.size).to eq(1)
+    end
+
+    it "is lifted by nil" do
+      total_limit(nil)
+
+      expect { sent_request(files: blobs(3)) }.not_to raise_error
     end
   end
 
@@ -614,7 +918,10 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       openai = Squishling::Adapters::OpenAICompatible.new(api_key: "k")
       local = Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:11434/v1")
 
+      mixed_case = Squishling::Adapters::OpenAICompatible.new(base_url: "https://API.OpenAI.com/v1", api_key: "k")
+
       expect(openai.media_types).to include("application/pdf")
+      expect(mixed_case.media_types).to eq(openai.media_types)
       expect(local.media_types).not_to include("application/pdf")
       expect(Squishling::Adapters::OpenAICompatible.new(base_url: "http://localhost:1/v1",
         media_types: %w[application/pdf]).media_types).to eq(%w[application/pdf])
@@ -635,6 +942,23 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       data_uri = "data:application/pdf;base64,#{[pdf].pack('m0')}"
 
       expect(parts.last).to eq("type" => "file", "file" => { "filename" => "document.pdf", "file_data" => data_uri })
+    end
+
+    it "checks an image URL's type against the adapter, and lets one with no known type through" do
+      Squishling.configure do |config|
+        config.adapter = Squishling::Adapters::OpenAICompatible.new(api_key: "test-key", media_types: %w[image/png])
+      end
+      request = stub_request(:post, %r{api\.openai\.com/}).to_return(status: 401, body: "{}")
+
+      expect { klass.call(file: URI("https://example.com/r.gif")) }
+        .to raise_error(Squishling::ConfigurationError, %r{image/gif files, but the .* takes image/png})
+      expect(request).not_to have_been_requested
+      # Past the media type check, the request is made (and refused here as a bad credential).
+      expect { klass.call(file: Squishling::Image.from_url("https://example.com/get/1")) }
+        .to raise_error(Squishling::ConfigurationError) { |error| expect(error.message).not_to include("files, but") }
+      expect(request).to have_been_requested
+    ensure
+      Squishling.reset_config!
     end
 
     it "checks the OpenAI-compatible media_types option" do

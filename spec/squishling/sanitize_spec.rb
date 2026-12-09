@@ -45,6 +45,43 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
     end
   end
 
+  describe "a method's sanitizer survives a redeclaration" do
+    let(:redact) { ->(value:, **) { value.is_a?(String) ? value.gsub(/\d{3}-\d{2}-\d{4}/, "[SSN]") : value } }
+
+    it "keeps the parent's method-level sanitizer when a subclass redeclares the method" do
+      klass.squish(:call, sanitize: redact) { integer :total }
+      child = Class.new(klass) { squish :call, purpose: "Summarize it differently." }
+      klass_under_test = child
+      fake = fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      klass_under_test.call(note: "ssn 123-45-6789")
+
+      expect(fake.requests.first.arguments["note"]).to eq("ssn [SSN]")
+    end
+
+    it "keeps an earlier declaration's sanitizer when the same class declares the method again" do
+      klass.squish(:call, sanitize: redact) { integer :total }
+      klass.squish(:call, purpose: "Again.") { integer :total }
+      fake = fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      klass.call(note: "ssn 123-45-6789")
+
+      expect(fake.requests.first.arguments["note"]).to eq("ssn [SSN]")
+    end
+
+    it "runs the parent's, then the child's, in order" do
+      seen = []
+      klass.squish(:call, sanitize: ->(value:, **) { value.tap { seen << :parent if value == "x" } }) { integer :total }
+      child = Class.new(klass)
+      child.squish(:call, sanitize: ->(value:, **) { value.tap { seen << :child if value == "x" } }) { integer :total }
+      fake_squishling { |llm| llm.step(:any).reply(answer) }
+
+      child.call(note: "x")
+
+      expect(seen).to eq(%i[parent child])
+    end
+  end
+
   describe "what it is offered" do
     it "offers every node, parents first, with its path" do
       seen = []
@@ -163,6 +200,27 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
       Squishling.reset_config!
     end
 
+    it "refuses a sanitizer that keeps wrapping what it returns, rather than overflowing the stack" do
+      klass.squish_sanitize { |value:, **| value.is_a?(String) ? { wrapped: value } : value }
+
+      expect { sent_request(note: "x") }
+        .to raise_error(Squishling::InputRejectedError, /arguments\.note.*nested too deeply/)
+    end
+
+    it "holds the files the call ends up sending to max_files, even when no one sanitizer's pass crosses it" do
+      pair = ->(value, marker) { value == marker ? (1..2).map { |n| StringIO.new("%PDF-1.7 #{marker}#{n}") } : value }
+      Squishling.configure do |config|
+        config.max_files = 2
+        config.sanitizer = ->(value:, **) { pair.call(value, "outer") }
+      end
+      klass.squish_sanitize { |value:, **| pair.call(value, "inner") }
+
+      expect { sent_request(first: "outer", second: "inner") }
+        .to raise_error(Squishling::InputRejectedError, /4 files is over max_files \(2\)/)
+    ensure
+      Squishling.reset_config!
+    end
+
     it "still holds what it returns to max_files and max_file_bytes" do
       Squishling.configure { |config| config.max_files = 2 }
       klass.squish_sanitize { |value:, **| value == "split" ? (1..5).map { |n| StringIO.new("%PDF-1.7 #{n}") } : value }
@@ -267,6 +325,56 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
           expect(error.message).to start_with("ChartReader#call: arguments.pages[0]: not a PNG")
         }
       expect(fake.requests).to be_empty
+    end
+
+    it "masks every String Hash key in a rejection's path, and quotes a Symbol key" do
+      klass.squish_sanitize { |value:, reject:, **| value == "x" ? reject.call("no") : value }
+
+      expect { sent_request(chart: { "jane_doe" => "x", mrn: { "MRN12345" => "x" } }) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.mrn[key]"])
+          expect(error.message).not_to include("jane_doe", "MRN12345")
+        }
+    end
+
+    it "masks a String key the sanitizer returns, and quotes a Symbol one" do
+      klass.squish_sanitize do |value:, reject:, **|
+        next { "jane_doe" => "x", chosen: "x" } if value == { "seed" => 1 }
+
+        value == "x" ? reject.call("no") : value
+      end
+
+      expect { sent_request(chart: { "seed" => 1 }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.chart[key]", "arguments.chart.chosen"])
+      }
+    end
+
+    it "quotes the fixed keys of an Exception, and a Struct's members, but masks a to_squishling Hash's String keys" do
+      klass.squish_sanitize { |value:, reject:, **| %w[boom x].include?(value) ? reject.call("no") : value }
+      model = Class.new { def to_squishling = { "jane_doe" => "x" } }.new
+      record = Struct.new(:note).new("x")
+
+      expect { sent_request(error: RuntimeError.new("boom"), record:, model:) }
+        .to raise_error(Squishling::InputRejectedError) { |error|
+          expect(error.rejections.map(&:path))
+            .to eq(["arguments.error.message", "arguments.record.note", "arguments.model[key]"])
+        }
+    end
+
+    it "quotes a Symbol key a sanitizer returns from a String one, and masks the reverse" do
+      klass.squish_sanitize do |value:, reject:, **|
+        next value.transform_keys(&:to_sym) if value == { "a" => "x" }
+        next value.transform_keys(&:to_s) if value == { "a" => "y" }
+
+        value.is_a?(String) ? reject.call("no") : value
+      end
+
+      expect { sent_request(up: { "a" => "x" }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.up.a"])
+      }
+      expect { sent_request(down: { a: "y" }) }.to raise_error(Squishling::InputRejectedError) { |error|
+        expect(error.rejections.map(&:path)).to eq(["arguments.down[key]"])
+      }
     end
 
     it "is not absorbed by squish_fallback" do

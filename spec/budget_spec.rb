@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "logger"
+require "squishling/testing"
 require "stringio"
 
 RSpec.describe "Squishling token budget" do
@@ -320,6 +321,31 @@ RSpec.describe "Squishling token budget" do
         expect { Squishling.config.default_max_total_output_tokens = bad }
           .to raise_error(Squishling::ConfigurationError, /default_max_total_output_tokens/)
       end
+    end
+  end
+
+  describe "with samples of different stages" do
+    include Squishling::Testing::RSpec
+
+    it "reports the attempted models in each completed round before a budget stop" do
+      Squishling.register_harness(:cross_model_samples) do
+        def call(run) = run.samples(run.stages.first(2)).first
+      end
+      klass.squishling(escalation: ["fast", { model: "slow", attempts: 3 }],
+        harness: :cross_model_samples, max_total_output_tokens: 15)
+      reply = Squishling::Testing::Reply
+      adapter = fake_squishling do |llm|
+        llm.sample("a").reply(reply.new({ label: "ok" }, usage: { output_tokens: 5 })).once
+        llm.sample("b").reply(reply.new({ label: 1 }, usage: { output_tokens: 5 }),
+          reply.new({ label: 2 }, usage: { output_tokens: 6 })).once
+      end
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::BudgetExhaustedError) do |error|
+        expect(error.attempts).to eq(2)
+        expect(error.models).to eq(%w[fast slow slow])
+        expect(error.used[:output_tokens]).to eq(16)
+      end
+      expect(adapter.requests.size).to eq(3)
     end
   end
 

@@ -43,11 +43,12 @@ module Squishling
         requests.select(&:conversation).group_by(&:conversation).sort.map(&:last)
       end
 
-      # The requests of a role and sample; apprentice: true keeps only an apprentice's shadow run's, false the rest.
-      def requests_for(role: nil, sample: nil, apprentice: nil)
+      # The requests of a role and sample; apprentice: true keeps only an apprentice's shadow run's, false the rest;
+      # arm: only those of one arm of an experiment's call.
+      def requests_for(role: nil, sample: nil, apprentice: nil, arm: nil)
         requests.select do |request|
           (role.nil? || request.role == role) && (sample.nil? || request.sample == sample.to_s) &&
-            (apprentice.nil? || request.apprentice? == apprentice)
+            (apprentice.nil? || request.apprentice? == apprentice) && (arm.nil? || request.arm == arm)
         end
       end
 
@@ -87,15 +88,17 @@ module Squishling
       end
 
       def judged(input, _questions, step, label)
-        call = { role: :judge, sample: nil, attempt: Observer.current&.attempt, attempts: Observer.current&.attempts,
-                 model: step.model, provider: step.provider, adapter: step.adapter, apprentice: apprentice? || nil }
+        current = OuterLoopAgent.current
+        call = { role: :judge, sample: nil, attempt: current&.attempt, attempts: current&.attempts,
+                 model: step.model, provider: step.provider, adapter: step.adapter, apprentice: apprentice? || nil,
+                 arm: current&.arm }
         outcome = outcome_for(:judgment, call, label, step.model)
         payload = Schema.jsonify(input)
         @requests << Request.new(label:, type: :judgment, role: :judge, sample: nil, attempt: call[:attempt],
           attempts: call[:attempts], model: step.model, provider: step.provider, adapter: step.adapter,
           params: step.params,
           cache: step.cache, system_prompt: nil, output_schema: nil, messages: [], conversation: nil, payload:,
-          reply: outcome, apprentice: apprentice?)
+          reply: outcome, apprentice: apprentice?, arm: call[:arm])
         outcome
       end
 
@@ -109,7 +112,7 @@ module Squishling
 
       def resolve(item, label)
         case item
-        when Failure then Failures.build(item.intent, label)
+        when Failure then Failures.build(item.intent, label, retry_after: item.retry_after)
         when Exception, Judgment then item
         when Class then item <= Exception ? item.new : response(item)
         when Reply then Squishling::Adapter::Response.new(content: item.content, model: item.model, tokens: item.usage)
@@ -132,14 +135,14 @@ module Squishling
                                    "Scripted: #{@script.describe}")
       end
 
-      # The role, sample, and attempt of the request: from the observer that wraps it, or, when the adapter was
+      # The role, sample, and attempt of the request: from the outer-loop agent that wraps it, or, when the adapter was
       # installed without one, what the request itself shows.
       def call_of(request)
-        observed = Observer.current
+        current = OuterLoopAgent.current
         base = { model: request.model, provider: request.provider, adapter: request.adapter }
-        if observed
-          return base.merge(role: observed.role, sample: observed.sample, attempt: observed.attempt,
-            attempts: observed.attempts, apprentice: observed.apprentice || nil)
+        if current
+          return base.merge(role: current.role, sample: current.sample, attempt: current.attempt,
+            attempts: current.attempts, apprentice: current.apprentice || nil, arm: current.arm)
         end
 
         base.merge(role: judge_schema?(request.schema) ? :judge : nil, sample: nil, attempt: nil, attempts: nil)
@@ -147,7 +150,7 @@ module Squishling
 
       # Whether the request being answered is one of an apprentice's shadow run.
       def apprentice?
-        Observer.current&.apprentice ? true : false
+        OuterLoopAgent.current&.apprentice ? true : false
       end
 
       def judge_schema?(schema)
@@ -170,7 +173,7 @@ module Squishling
           attempt: call[:attempt], attempts: call[:attempts], model: request.model, provider: request.provider,
           adapter: request.adapter, params: request.params, cache: request.cache, system_prompt: request.instructions,
           output_schema: request.schema["schema"], messages: request.messages, conversation:,
-          payload: Request.payload_of(request.messages), reply: outcome, apprentice: apprentice?)
+          payload: Request.payload_of(request.messages), reply: outcome, apprentice: apprentice?, arm: call[:arm])
       end
     end
 

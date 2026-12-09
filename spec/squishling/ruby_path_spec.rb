@@ -311,15 +311,15 @@ RSpec.describe Squishling::RubyPath do
       expect(chats.first.messages.first).not_to include('"Ada"')
     end
 
-    it "tells an observer the call was handed off" do
+    it "tells an outer-loop agent the call was handed off" do
       stub_llm({ "name" => "Ada" })
       handed_off = []
-      observer = Object.new
-      observer.define_singleton_method(:around) do |call, &request|
+      agent = Object.new
+      agent.define_singleton_method(:around) do |call, &request|
         handed_off << call.handed_off
         request.call
       end
-      Squishling.config.observer = observer
+      Squishling.config.outer_loop_agent = agent
 
       rejecting.call(record: "Ada")
 
@@ -449,6 +449,118 @@ RSpec.describe Squishling::RubyPath do
 
       expect(child.call(record: "Ada").squished?).to be(false)
       expect(chats).to be_empty
+    end
+  end
+
+  describe "a field's validate: rule" do
+    def capitalized
+      Class.new do
+        include Squishling
+
+        purpose "Parse the record."
+        output_schema { string :name, validate: ->(value, **) { "must be capitalized" unless value.match?(/\A[A-Z]/) } }
+
+        def call(record:) = { name: record }
+      end
+    end
+
+    it "is held against the Ruby return under both_paths, like the LLM's" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = capitalized
+      klass.squish_validate(both_paths: true)
+
+      result = klass.call(record: "ada")
+
+      expect(result.name).to eq("Ada")
+      expect(result.squished?).to be(true)
+      expect(context_of(chats.first)["ruby_problems"]).to eq(["name: must be capitalized"])
+    end
+
+    it "does not run on the Ruby return by default" do
+      chats = stub_llm
+
+      expect(capitalized.call(record: "ada").name).to eq("ada")
+      expect(chats).to be_empty
+    end
+  end
+
+  describe "under an experiment" do
+    let(:klass) do
+      Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Parse the record."
+        output_schema { string :name }
+        squish_validate(both_paths: true)
+        squish_experiment(:streaming) do
+          hypothesis "The streaming parser is faster", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, implementation: :alt
+        end
+
+        def self.to_s = "Parser"
+        def call(record:) = { name: record }
+        def alt(record:) = { nope: record }
+      end
+    end
+
+    it "hands a challenger implementation's rejected return to the LLM, without reverting" do
+      chats = stub_llm({ "name" => "Ada" })
+
+      result = Squishling::Experiment.forcing(klass, :streaming, :challenger) { klass.call(record: "Ada") }
+
+      expect(result.name).to eq("Ada")
+      expect(result.squished?).to be(true)
+      expect(chats.size).to eq(1)
+      expect(context_of(chats.first)["ruby_draft"]).to eq("nope" => "Ada")
+    end
+
+    it "lets the champion's own Ruby answer when the challenger's return is fine" do
+      chats = stub_llm
+      klass.define_method(:alt) { |record:| { name: record.upcase } }
+
+      result = Squishling::Experiment.forcing(klass, :streaming, :challenger) { klass.call(record: "ada") }
+
+      expect(result.name).to eq("ADA")
+      expect(chats).to be_empty
+    end
+  end
+
+  describe "with apprentice mode" do
+    let(:reports) { [] }
+    let(:klass) do
+      hook = ->(**report) { reports << report }
+      Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: { report: hook }
+        purpose "Parse the record."
+        output_schema { string :name }
+        squish_validate(both_paths: true)
+
+        def self.to_s = "Parser"
+        def call(record:) = record.include?(",") ? { name: "Ada" } : { nope: record }
+      end
+    end
+
+    it "shadows a Ruby return that was accepted" do
+      stub_llm({ "name" => "Ada" })
+
+      result = klass.call(record: "Ada,1815")
+
+      expect(result.squished?).to be(false)
+      expect(reports.size).to eq(1)
+      expect(reports.first[:match]).to be(true)
+    end
+
+    it "does not shadow a call the LLM answered because Ruby's return was rejected" do
+      stub_llm({ "name" => "Ada" })
+
+      result = klass.call(record: "Ada")
+
+      expect(result.squished?).to be(true)
+      expect(reports).to be_empty
     end
   end
 end

@@ -3,7 +3,7 @@
 module Squishling
   module Testing
     # The helpers for RSpec (no rspec-mocks needed): `config.include Squishling::Testing::RSpec`, or include it in a
-    # group. What it installs (the adapter, observer, and stubs) is put back after each example.
+    # group. What it installs (the adapter, outer-loop agent, and stubs) is put back after each example.
     #
     #   RSpec.describe RegexInferrer do
     #     it "retries a bad regex" do

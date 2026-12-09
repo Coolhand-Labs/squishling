@@ -31,7 +31,7 @@ module Squishling
         squishling_failure(failure) if failure
       end
 
-      def stub_squishling_result(klass, attrs = nil, **, &)
+      def stub_squishling_result(klass, attrs = NOT_GIVEN, **, &)
         Testing.stub_result(klass, attrs, **, &)
       end
 
@@ -81,6 +81,14 @@ module Squishling
 
       def with_apprentice(capture = capture_apprentice, &)
         Testing.with_apprentice(capture, &)
+      end
+
+      def with_challenger(klass, experiment, &)
+        Testing.with_challenger(klass, experiment, &)
+      end
+
+      def with_champion(klass, experiment, &)
+        Testing.with_champion(klass, experiment, &)
       end
     end
   end

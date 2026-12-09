@@ -19,9 +19,12 @@ module Squishling
 
       attr_reader :size, :max_queue
 
-      def initialize(size: 2, max_queue: 100)
+      # name: says what the runs are, in its threads' names and its log lines ("apprentice run dropped: ..."); the
+      # Coolhand outer-loop agent's feedback queue is one too (see OuterLoopAgents::Coolhand.feedback_runner).
+      def initialize(size: 2, max_queue: 100, name: "apprentice")
         @size = positive!(size, :size)
         @max_queue = positive!(max_queue, :max_queue)
+        @name = name_of(name)
         @lock = Mutex.new
         @finished = ConditionVariable.new
         @pid = nil
@@ -67,6 +70,12 @@ module Squishling
         true
       end
 
+      def name_of(name)
+        return name if name.is_a?(String) && !name.strip.empty?
+
+        raise ConfigurationError, "Apprentice::ThreadRunner name: must be a non-empty String, got #{name.inspect}"
+      end
+
       def positive!(value, name)
         return value if value.is_a?(Integer) && value.positive?
 
@@ -89,7 +98,7 @@ module Squishling
         @workers.select!(&:alive?)
         (@size - @workers.size).times do
           worker = Thread.new { work }
-          worker.name = "squishling-apprentice"
+          worker.name = "squishling-#{@name.downcase.tr(' ', '-')}"
           worker.report_on_exception = false
           @workers << worker
         end
@@ -117,7 +126,7 @@ module Squishling
         executor = rails_executor
         executor ? executor.wrap { job.call } : job.call
       rescue StandardError, ScriptError => e # a job's own failure must not stop the worker
-        Squishling.config.logger&.error("[Squishling] apprentice run failed: #{Apprentice.describe(e)}")
+        Squishling.config.logger&.error("[Squishling] #{@name} run failed: #{Apprentice.describe(e)}")
       end
 
       def rails_executor
@@ -131,11 +140,19 @@ module Squishling
         return if @exit_hook
 
         @exit_hook = true
-        at_exit { drain(timeout: EXIT_TIMEOUT) }
+        at_exit do
+          deadline = Apprentice.clock + EXIT_TIMEOUT
+          drain(timeout: EXIT_TIMEOUT)
+          # What those runs queued for the Coolhand feedback worker: at_exit hooks run in the reverse order they were
+          # registered, so the worker's own hook may already have run (and found nothing) before the last run finished.
+          # One deadline for both (this runner's drain and the feedback worker's), so a stuck worker costs EXIT_TIMEOUT
+          # here, not twice that. Each runner's own hook waits separately, so exit can take a few EXIT_TIMEOUTs in all.
+          OuterLoopAgents::Coolhand.drain(timeout: [deadline - Apprentice.clock, 0].max)
+        end
       end
 
       def warn_dropped
-        Squishling.config.logger&.warn("[Squishling] apprentice run dropped: #{@max_queue} runs already pending")
+        Squishling.config.logger&.warn("[Squishling] #{@name} run dropped: #{@max_queue} runs already pending")
       end
     end
   end

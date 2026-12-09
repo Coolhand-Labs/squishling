@@ -2,6 +2,9 @@
 
 module Squishling
   class Configuration
+    # Prompt caching up to the end of the system prompt (Cache's :system), the default_cache of a fresh configuration.
+    DEFAULT_CACHE = { scope: :system }.freeze
+
     # Model used by every squishling class that doesn't declare its own (a single attempt).
     # When neither this nor default_escalation is set, the adapter's own default model is used.
     attr_reader :default_model
@@ -24,8 +27,10 @@ module Squishling
     # adapter for its provider; any other key (top_p, seed, ...) is passed to the provider as-is.
     attr_reader :default_params
 
-    # Whether requests ask the provider to cache the stable prompt: true (the default), false, or a Hash of options
-    # such as { ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per squish! call.
+    # Whether requests ask the provider to cache the stable prompt: :system (the default: up to the end of the system
+    # prompt), true (up to the end of the whole request), false, or a Hash of options such as
+    # { scope: :system, ttl: "1h" } (see Cache). Overridable per class, per method, per escalation step, and per
+    # squish! call.
     attr_reader :default_cache
 
     # Whether the tokens a request reads from the provider's prompt cache count toward max_total_input_tokens: false
@@ -51,25 +56,26 @@ module Squishling
     attr_reader :squawk
 
     # The sanitizers every squished method runs before any of its class's or its own (see
-    # ClassMethods#squish_sanitize), and the most files, and the most bytes in one file, a call may send (nil lifts a
-    # limit). A call over one raises InputRejectedError before any request.
-    attr_reader :sanitizers, :max_files, :max_file_bytes
+    # ClassMethods#squish_sanitize), and the most files, the most bytes in one file, and the most bytes in all of a
+    # call's files together, a call may send (nil lifts a limit). A call over one raises InputRejectedError before any
+    # request.
+    attr_reader :sanitizers, :max_files, :max_file_bytes, :max_total_file_bytes
 
     # Which attempts reach the squawk hook: :all (the default), :rejections (attempts that errored), :retries (those
     # plus any accepted attempt after the first), :final (the last attempt the escalation allows), or a list of
     # them. Also settable per class and per method.
     attr_reader :squawk_on
 
-    # Optional around-style hook wrapped around every provider request (see Observer): an object responding to
-    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand observer when the coolhand gem is
+    # Optional around-style hook wrapped around every provider request (see OuterLoopAgent): an object responding to
+    # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand outer-loop agent when the coolhand gem is
     # loaded and configured, and nothing otherwise; false never wraps.
-    attr_reader :observer
+    attr_reader :outer_loop_agent
 
     # Whether squish_validate (and the schema) hold the Ruby path's return too, so both paths meet the same rules,
     # and a Ruby return they reject is handed to the LLM with the draft and the problems. false by default: Ruby's
     # return is checked against the schema only, and a rejection raises. A class decides for itself with
     # `squish_validate both_paths: true` (or false).
-    attr_reader :validate_both_paths
+    def validate_both_paths = @validate_both_paths || false
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
     # (ruby:, llm:, match:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
@@ -84,6 +90,15 @@ module Squishling
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
 
+    # Whether experiments assign calls at all: true (the default), or false to send every call to the champion, whatever
+    # the classes declare (a kill switch, and what Squishling::Testing sets for a test suite; see Experiment).
+    attr_reader :experiments_enabled
+
+    # Whether the Coolhand outer-loop agent sends a disliking feedback for each message of every rejected response (see
+    # OuterLoopAgents::Coolhand#invalid_output): true (the default), or false to leave rejections out of Coolhand.
+    # It changes nothing for other outer-loop agents, which are told of rejections whatever it says.
+    attr_reader :coolhand_rejection_feedback
+
     # Squishling::Testing only: a callable told every apprentice report (with the report hook's keywords), after the
     # report hook, whichever hook the class declares (see Testing.with_apprentice).
     attr_accessor :apprentice_listener
@@ -91,11 +106,18 @@ module Squishling
     # How Squishling reaches a model (see Adapter): :ruby_llm, :openai_compatible, an adapter you registered, a Hash
     # with type: and that adapter's options, or an adapter instance. nil (the default) uses RubyLLM when the ruby_llm
     # gem is available. Built when assigned, so a mistake fails at setup rather than on the first request.
+    # An Array of those is a list of candidates (see Adapter::Candidates), e.g.
+    #   config.adapter = [{ type: :apple_fm, ignore_unsupported_params: true }, :ruby_llm]
+    # of which the first that is registered, has its gem, and is #available? is used; one that isn't is skipped, and a
+    # list with none usable is a ConfigurationError when the adapter is first needed (an empty list, or a bad entry, is
+    # one when assigned). The SQUISHLING_ADAPTER environment variable (see Adapter::Override) names an adapter that
+    # replaces whatever this resolves to.
     attr_reader :adapter
 
     # More adapters, by name, for escalation steps that pick one with adapter: (see ModelPath), e.g.
     #   config.adapters = { local: { type: :openai_compatible, base_url: "http://localhost:11434/v1" }, claude: :claude_code }
-    # Each value is anything config.adapter takes. A step without adapter: uses config.adapter. Built when assigned.
+    # Each value is an adapter, a registered name, or a Hash with type: (not a list of candidates). A step without
+    # adapter: uses config.adapter (or the adapter SQUISHLING_ADAPTER names). Built when assigned.
     attr_reader :adapters
 
     # Squishling::Testing only: when set, every adapter name resolves to this adapter, so a scripted adapter answers
@@ -110,19 +132,19 @@ module Squishling
     end
 
     def initialize
-      @validate_both_paths = false
       @adapter = nil
       @adapters = {}.freeze
       @adapter_override = nil
       @detected_adapter = nil
+      @override = Adapter::Override.new
       @adapter_lock = Mutex.new
-      @observer = nil
+      @outer_loop_agent = nil
       @default_model = nil
       @default_escalation = nil
       @default_model_path = nil
       @default_provider = nil
       @default_params = {}
-      @default_cache = true
+      @default_cache = DEFAULT_CACHE
       @budget_counts_cache_reads = false
       @default_harness = nil
       @logger = nil
@@ -131,9 +153,12 @@ module Squishling
       @sanitizers = [].freeze
       @max_files = 20
       @max_file_bytes = 20_000_000
+      @max_total_file_bytes = 100_000_000
       @apprentice_report = nil
       @apprentice_runner = :inline
       @apprentice_enabled = true
+      @experiments_enabled = true
+      @coolhand_rejection_feedback = true
       @apprentice_listener = nil
     end
 
@@ -150,11 +175,11 @@ module Squishling
     end
 
     def validate_both_paths=(enabled)
-      @validate_both_paths = Configuration.boolean!("Squishling.configure validate_both_paths", enabled)
+      @validate_both_paths = boolean!(:validate_both_paths, enabled)
     end
 
     def adapter=(adapter)
-      built = adapter.nil? ? nil : Adapter.build(adapter, "Squishling.configure")
+      built = build_adapter(adapter)
       @adapter_lock.synchronize do
         @adapter = built
         @detected_adapter = nil
@@ -175,11 +200,10 @@ module Squishling
     end
 
     # The adapter a step's adapter: names (nil is the default one, see #resolved_adapter). Raises ConfigurationError
-    # for a name that isn't configured.
+    # for a name that isn't configured. Squishling::Testing's adapter_override answers for every name, the
+    # SQUISHLING_ADAPTER override included; otherwise a step that names an adapter gets it, whatever the variable says.
     def adapter_for(name)
-      return resolved_adapter if name.nil?
-
-      @adapter_override || named_adapter(name)
+      @adapter_override || (name.nil? ? resolved_adapter : named_adapter(name))
     end
 
     # The adapter configured under a name, whatever Squishling::Testing routes to. Raises ConfigurationError for a name
@@ -192,10 +216,18 @@ module Squishling
       end
     end
 
-    # The adapter requests go through: the configured one, else RubyLLM's (when its gem is available) built on first
-    # use. Raises ConfigurationError when there is neither.
+    # The adapter requests go through: the one SQUISHLING_ADAPTER names, else the configured one (the first usable of a
+    # list of candidates), else RubyLLM's (when its gem is available) built on first use. Raises ConfigurationError when
+    # there is none, naming why.
     def resolved_adapter
-      @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
+      override = Adapter::Override.requested
+      if override
+        adapters, current, detected = @adapter_lock.synchronize { [@adapters, @adapter, @detected_adapter] }
+        return @override.adapter(override, adapters:, current:, detected:)
+      end
+
+      chosen = @adapter_lock.synchronize { @adapter || (@detected_adapter ||= Adapter.detect) }
+      chosen.is_a?(Adapter::Candidates) ? chosen.select : chosen
     end
 
     def default_max_total_output_tokens=(tokens)
@@ -228,6 +260,10 @@ module Squishling
       @max_file_bytes = positive_or_nil(limit, "max_file_bytes")
     end
 
+    def max_total_file_bytes=(limit)
+      @max_total_file_bytes = positive_or_nil(limit, "max_total_file_bytes")
+    end
+
     def squawk_on=(on)
       @squawk_on = Squawk.validate_on(on, "Squishling.configure") || :all
     end
@@ -240,20 +276,19 @@ module Squishling
       @apprentice_runner = Apprentice.validate_runner(runner, "Squishling.configure:")
     end
 
-    def observer=(observer)
-      Observer.validate(observer, "Squishling.configure")
-      # A named observer is built now, so a missing gem fails at setup rather than on the first request.
-      Observer.resolve(observer) if observer.is_a?(Symbol)
-      @observer = observer
+    def outer_loop_agent=(agent)
+      agent = OuterLoopAgent.validate(agent, "Squishling.configure")
+      OuterLoopAgent.check_setup(agent)
+      @outer_loop_agent = agent
     end
 
     def default_params=(params)
       @default_params = Params.normalize(params, "default_params")
     end
 
-    # nil restores the default (true).
+    # nil restores the default (:system).
     def default_cache=(cache)
-      @default_cache = cache.nil? || Cache.normalize(cache, "default_cache")
+      @default_cache = cache.nil? ? DEFAULT_CACHE : Cache.normalize(cache, "default_cache")
     end
 
     # true or false; unlike default_cache=, nil is not accepted.
@@ -264,6 +299,16 @@ module Squishling
     # true or false.
     def apprentice_enabled=(enabled)
       @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
+    end
+
+    # true or false.
+    def experiments_enabled=(enabled)
+      @experiments_enabled = boolean!(:experiments_enabled, enabled)
+    end
+
+    # true or false.
+    def coolhand_rejection_feedback=(enabled)
+      @coolhand_rejection_feedback = boolean!(:coolhand_rejection_feedback, enabled)
     end
 
     def default_harness=(harness)
@@ -283,6 +328,15 @@ module Squishling
     end
 
     private
+
+    # What config.adapter= takes: nil, a list of candidates (or one built already), or one adapter.
+    def build_adapter(value)
+      case value
+      when nil, Adapter::Candidates then value
+      when Array then Adapter::Candidates.build(value, "Squishling.configure")
+      else Adapter.build(value, "Squishling.configure")
+      end
+    end
 
     # A limit: a positive Integer, or nil for none.
     def positive_or_nil(value, name)

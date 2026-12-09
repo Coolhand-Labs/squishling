@@ -80,7 +80,7 @@ RSpec.describe Squishling::Testing::Adapter do
 
   describe "provider failures by intent" do
     {
-      rate_limit: [Squishling::LLMError, /rate limited \(HTTP 429\)/],
+      rate_limit: [Squishling::RateLimitError, /rate limited \(HTTP 429\)/],
       server_error: [Squishling::LLMError, /server error \(HTTP 500\)/],
       timeout: [Squishling::LLMError, /timed out/],
       overloaded: [Squishling::LLMError, /overloaded/],
@@ -97,11 +97,21 @@ RSpec.describe Squishling::Testing::Adapter do
     end
 
     it "moves on to the next attempt after an LLMError, in a fresh conversation" do
-      fake = fake_squishling { |llm| llm.step(:any).fail(:rate_limit).reply(answer) }
+      fake = fake_squishling { |llm| llm.step(:any).fail(:server_error).reply(answer) }
 
       expect(klass.call(text: "x").score).to eq(3)
       expect(fake.requests.map(&:conversation)).to eq([0, 1])
       expect(fake.requests.map(&:model)).to eq(%w[flash flash])
+    end
+
+    it "carries retry_after on a scripted rate limit, and refuses it on any other failure" do
+      fake_squishling { |llm| llm.step(:any).fail(:rate_limit, retry_after: 12) }
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to eq(12) }
+      expect { fake_squishling { |llm| llm.step(:any).fail(:timeout, retry_after: 1) } }
+        .to raise_error(ArgumentError, /retry_after/)
+      expect { fake_squishling { |llm| llm.step(:any).fail(:rate_limit, retry_after: -1) } }
+        .to raise_error(ArgumentError, /retry_after/)
     end
 
     it "rejects an unknown intent" do
@@ -211,7 +221,7 @@ RSpec.describe Squishling::Testing::Adapter do
       request = fake.requests.first
 
       expect(request).to have_attributes(label: "Rater#call", type: :chat, role: nil, model: "flash",
-        provider: :vertexai, params: { temperature: 0 }, cache: {}, attempt: 1, attempts: 3,
+        provider: :vertexai, params: { temperature: 0 }, cache: { scope: :system }, attempt: 1, attempts: 3,
         conversation: 0)
       expect(request.arguments).to eq({ "text" => "hello" })
       expect(request.context).to eq({ "tenant" => "acme" })
@@ -249,7 +259,22 @@ RSpec.describe Squishling::Testing::Adapter do
     end
   end
 
-  describe "working without the observer" do
+  describe "an app outer-loop agent that takes rejected output" do
+    it "is still told of rejections once Testing is installed" do
+      told = []
+      agent = Object.new
+      agent.define_singleton_method(:around) { |_call, &block| block.call }
+      agent.define_singleton_method(:invalid_output) { |rejection| told << rejection }
+      Squishling.configure { |c| c.outer_loop_agent = agent }
+      fake_squishling { |llm| llm.step(:any).reply({ "label" => "ok", "score" => 9 }, answer) }
+
+      klass.call(text: "x")
+
+      expect(told.map(&:attempt)).to eq([1])
+    end
+  end
+
+  describe "working without the outer-loop agent" do
     it "still records the requests, inferring what it can" do
       adapter = described_class.new
       adapter.script.step(:any).reply(answer)

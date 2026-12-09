@@ -13,9 +13,26 @@ RSpec.describe Squishling::Cache do
       expect(options).to be_frozen
     end
 
+    it "turns :system into a system-scope Hash" do
+      expect(described_class.normalize(:system, "x")).to eq(scope: :system)
+      expect(described_class.normalize(:system, "x")).to be_frozen
+    end
+
+    it "keeps a scope: Hash, symbolizing the scope" do
+      expect(described_class.normalize({ "scope" => "system", ttl: "1h" }, "x")).to eq(scope: :system, ttl: "1h")
+      expect(described_class.normalize({ scope: :request }, "x")).to eq(scope: :request)
+    end
+
+    it "rejects an unknown scope" do
+      expect { described_class.normalize({ scope: :everything }, "x cache") }
+        .to raise_error(Squishling::ConfigurationError, /x cache: scope: must be one of .*:system.*:everything/)
+    end
+
     it "rejects anything else, and an explicit provider cache" do
       expect { described_class.normalize("yes", "x cache") }
-        .to raise_error(Squishling::ConfigurationError, /x cache must be true, false, or a Hash.*"yes"/)
+        .to raise_error(Squishling::ConfigurationError, /x cache must be true, false, :system, or a Hash.*"yes"/)
+      expect { described_class.normalize(:request, "x cache") }
+        .to raise_error(Squishling::ConfigurationError, /x cache must be true/)
       expect { described_class.normalize({ id: "cachedContents/1" }, "x cache") }
         .to raise_error(Squishling::ConfigurationError, /id: \(an explicit provider cache\) isn't supported/)
     end
@@ -34,6 +51,15 @@ RSpec.describe Squishling::Cache do
 
     it "is off when no level declares it" do
       expect(described_class.resolve(nil, nil)).to be(false)
+    end
+  end
+
+  describe ".scope and .provider_options" do
+    it "reads the scope, defaulting to :request, and drops it from the provider's options" do
+      expect(described_class.scope(false)).to eq(:request)
+      expect(described_class.scope({})).to eq(:request)
+      expect(described_class.scope({ scope: :system })).to eq(:system)
+      expect(described_class.provider_options({ scope: :system, ttl: "1h" })).to eq(ttl: "1h")
     end
   end
 
@@ -66,8 +92,14 @@ RSpec.describe Squishling::Cache do
       klass
     end
 
-    it "is on by default, with the provider's default options" do
-      expect(requested).to eq({})
+    it "is on by default, up to the end of the system prompt" do
+      expect(requested).to eq(scope: :system)
+    end
+
+    it "asks for the whole request with true, and for the system prompt with :system or a scope: Hash" do
+      expect(requested(classifier(cache: true))).to eq({})
+      expect(requested(classifier(cache: :system))).to eq(scope: :system)
+      expect(requested(classifier(cache: { scope: :system, ttl: "1h" }))).to eq(scope: :system, ttl: "1h")
     end
 
     it "is turned off by the configuration" do
@@ -86,12 +118,12 @@ RSpec.describe Squishling::Cache do
       Squishling.config.default_cache = false
       Squishling.config.default_cache = nil
 
-      expect(requested).to eq({})
+      expect(requested).to eq(scope: :system)
     end
 
     it "rejects a bad configured value" do
       expect { Squishling.config.default_cache = "always" }
-        .to raise_error(Squishling::ConfigurationError, /default_cache must be true, false, or a Hash/)
+        .to raise_error(Squishling::ConfigurationError, /default_cache must be true, false, :system, or a Hash/)
     end
 
     it "lets a class opt out, and a subclass inherit that or override it" do
@@ -132,12 +164,12 @@ RSpec.describe Squishling::Cache do
 
       klass.new.call(text: "hi")
 
-      expect(chats.map(&:cache)).to eq([false, {}])
+      expect(chats.map(&:cache)).to eq([false, { scope: :system }])
     end
 
     it "rejects a bad step value when the step is declared" do
       expect { classifier(escalation: [{ model: "a", cache: "yes" }]) }
-        .to raise_error(Squishling::ConfigurationError, /\(a\) cache must be true, false, or a Hash/)
+        .to raise_error(Squishling::ConfigurationError, /\(a\) cache must be true, false, :system, or a Hash/)
     end
 
     it "rejects a bad class, method or squish! value" do

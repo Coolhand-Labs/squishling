@@ -4,6 +4,7 @@
 # default) and Squishling for one small model, and runs a set of scenarios that exercise the gem end to end.
 
 require "optparse"
+require "tempfile"
 require "zlib"
 require "bundler/setup"
 require "squishling"
@@ -39,12 +40,36 @@ module LiveHarness
       config.validate_both_paths = true
     end
     @rejected_params = rejected_params
+    @ruby_llm = adapter == :ruby_llm
+    @model = options[:model]
 
     puts "Squishling live examples: #{provider} / #{options[:model]} / params #{params.inspect}\n\n"
     count_failures = -> { scenarios.count { |scenario| !run_scenario(scenario) } }
     failures = around ? around.call(&count_failures) : count_failures.call
     puts "\n#{scenarios.size - failures}/#{scenarios.size} passed"
     exit(failures.zero? ? 0 : 1)
+  end
+
+  # The providers a script can pick with --provider (see .provider_option), each with its key's env var, default model,
+  # and the generation params that model supports.
+  PROVIDERS = {
+    "openai" => { env_var: "OPENAI_API_KEY", default_model: "gpt-6-luna", params: { thinking: { effort: :low } } },
+    "anthropic" => { env_var: "ANTHROPIC_API_KEY", default_model: "claude-haiku-4-5-20251001",
+                     params: { temperature: 0 } }
+  }.freeze
+
+  # The provider a script was run with (--provider NAME or --provider=NAME, "openai" by default), taken out of ARGV
+  # so .run's option parser doesn't refuse it, with its PROVIDERS settings: [name, settings].
+  def provider_option(script)
+    inline = ARGV.index { |arg| arg.start_with?("--provider=") }
+    name = if inline
+      ARGV.delete_at(inline).delete_prefix("--provider=")
+    elsif (index = ARGV.index("--provider"))
+      ARGV.slice!(index, 2).last
+    end
+    name ||= "openai"
+    abort("#{script}: --provider must be #{PROVIDERS.keys.join(' or ')}") unless PROVIDERS.key?(name)
+    [name, PROVIDERS.fetch(name)]
   end
 
   def configure_adapter(adapter, provider, api_key)
@@ -81,8 +106,20 @@ module LiveHarness
 
   def rejected_params = @rejected_params
 
+  # The model the run tests (--model, or the script's default).
+  def model = @model
+
+  # Whether the run goes through the RubyLLM adapter, the one that acts on cache: (and refuses a cache_control param).
+  def ruby_llm? = @ruby_llm
+
   def check(condition, message)
     raise message unless condition
+  end
+
+  # The one item of list, checked to hold exactly one.
+  def sole(list, what)
+    check(list.size == 1, "expected one #{what}, got #{list.size}")
+    list.first
   end
 
   # Routes "hardened" vendors to Ruby and everything else to the LLM.
@@ -231,6 +268,89 @@ module LiveHarness
       chunk.call("IDAT", Zlib::Deflate.deflate(rows)) + chunk.call("IEND", "")
   end
 
+  # Files passed as they are (no Squishling::Image wrapper): a PNG read from a Pathname, and a PDF from a Tempfile.
+  class FileColorReader
+    include Squishling
+
+    purpose "Name the single dominant colour of the attached image."
+    output_schema { string :color, enum: %w[red green blue] }
+  end
+
+  class PdfReader
+    include Squishling
+
+    purpose "Read the attached PDF and return its invoice number and total due, in cents."
+    output_schema do
+      string :invoice_number
+      integer :total_cents
+    end
+  end
+
+  # A one-page PDF with a line of Helvetica text per entry, built in memory so the example needs no fixture.
+  def text_pdf(lines)
+    shown = lines.map { |line| "(#{line}) Tj T*" }.join(" ")
+    stream = "BT /F1 18 Tf 72 720 Td 24 TL #{shown} ET"
+    bodies = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+      "<< /Length #{stream.bytesize} >>\nstream\n#{stream}\nendstream",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    ]
+    pdf = +"%PDF-1.4\n"
+    offsets = bodies.each_with_index.map do |body, index|
+      pdf.bytesize.tap { pdf << "#{index + 1} 0 obj\n#{body}\nendobj\n" }
+    end
+    xref = pdf.bytesize
+    pdf << "xref\n0 #{bodies.size + 1}\n0000000000 65535 f \n"
+    offsets.each { |offset| pdf << format("%010d 00000 n \n", offset) }
+    pdf << "trailer\n<< /Size #{bodies.size + 1} /Root 1 0 R >>\nstartxref\n#{xref}\n%%EOF\n"
+    pdf.b
+  end
+
+  # An experiment: the challenger adds a sentence to the purpose for half the reviewers.
+  class ExperimentedSentiment
+    include Squishling
+
+    purpose "Classify the sentiment of the review."
+    output_schema { string :sentiment, enum: %w[positive negative neutral] }
+
+    squish_experiment :careful do
+      hypothesis "Asking for care doesn't change a clear answer", holds: :feedback
+      window ends_at: "2999-01-01"
+      split_by :reviewer
+      challenger traffic_percent: 50, append_to_purpose: "Read the whole review before you answer."
+    end
+  end
+
+  # Records experiment exposures, passing each request on to the outer-loop agent the script set up (if any).
+  # Records what Squishling tells an outer-loop agent about experiments: each request's Call, each exposure, and each
+  # window's end. Thread-safe, since samples make their requests on worker threads.
+  class ExposureRecorder
+    def initialize(previous = nil)
+      @previous = previous.respond_to?(:around) ? previous : nil
+      @records = { calls: [], exposures: [], endings: [] }
+      @lock = Mutex.new
+    end
+
+    def calls = read(:calls)
+    def exposures = read(:exposures)
+    def endings = read(:endings)
+
+    def around(call, &)
+      add(:calls, call)
+      @previous ? @previous.around(call, &) : yield
+    end
+
+    def experiment(exposure) = add(:exposures, exposure)
+    def experiment_ended(ending) = add(:endings, ending)
+
+    private
+
+    def read(kind) = @lock.synchronize { @records[kind].dup }
+    def add(kind, record) = @lock.synchronize { @records[kind] << record }
+  end
+
   # Fallback that must never run for a setup mistake.
   class Echo
     include Squishling
@@ -284,6 +404,25 @@ module LiveHarness
   TEXT
 
   SCENARIOS = [
+    # "cal" hashes to the champion and "ada" to the challenger: assignment is a fixed hash, the same in every run.
+    Scenario.new("an experiment serves both arms the same result type, and reports each exposure", lambda do
+      previous = Squishling.config.outer_loop_agent
+      recorder = ExposureRecorder.new(previous)
+      Squishling.config.outer_loop_agent = recorder
+      review = "Absolutely love it: fast shipping, great quality, works perfectly."
+      champion = ExperimentedSentiment.call(review:, reviewer: "cal")
+      challenger = ExperimentedSentiment.call(review:, reviewer: "ada")
+      check(champion.instance_of?(challenger.class), "#{champion.class} vs #{challenger.class}")
+      check([champion, challenger].all? { |result| result.sentiment == "positive" },
+        "sentiments were #{[champion, challenger].map(&:sentiment).inspect}")
+      arms = recorder.exposures.map(&:arm)
+      check(arms == %i[champion challenger], "exposures were #{arms.inspect}")
+      check(recorder.exposures.all? { |exposure| exposure.facts.squished && exposure.request_ids.one? },
+        "unexpected facts: #{recorder.exposures.map { |exposure| exposure.facts.to_h }.inspect}")
+      "champion and challenger both positive"
+    ensure
+      Squishling.config.outer_loop_agent = previous
+    end),
     Scenario.new("routing predicate sends unhardened input to the LLM", lambda {
       result = InvoiceParser.call(vendor: "globex", text: INVOICE_TEXT)
       check(result.squished?, "expected an LLM result")
@@ -406,6 +545,47 @@ module LiveHarness
       check(result.front_color == "red", "front_color was #{result.front_color.inspect}")
       check(result.back_color == "blue", "back_color was #{result.back_color.inspect}")
       "front #{result.front_color}, back #{result.back_color}"
+    }),
+    Scenario.new("the model reads a PNG passed as a Pathname, with no Image wrapper", lambda {
+      Tempfile.create(["swatch", ".png"], binmode: true) do |file|
+        file.write(solid_png(20, 200, 20))
+        file.flush
+        result = FileColorReader.call(image: Pathname.new(file.path))
+        check(result.color == "green", "color was #{result.color.inspect}")
+        result.color
+      end
+    }),
+    Scenario.new("the model reads a PDF passed as a Tempfile", lambda {
+      Tempfile.create(["invoice", ".pdf"], binmode: true) do |file|
+        file.write(text_pdf(["Invoice INV-2041", "Total due: $80.00"]))
+        file.flush
+        result = PdfReader.call(document: file)
+        check(result.invoice_number.include?("2041"), "invoice_number was #{result.invoice_number.inspect}")
+        check(result.total_cents == 8000, "total_cents was #{result.total_cents.inspect}")
+        "#{result.invoice_number}, #{result.total_cents} cents"
+      end
+    }),
+    Scenario.new("cache: :system (the default) and cache: true (the whole request) both answer", lambda {
+      declared = [[:default, nil], %i[system system], [:request, true]]
+      declared.each do |name, cache|
+        klass = Class.new(Echo)
+        klass.squishling(cache:) unless cache.nil?
+        result = klass.call
+        check(result.squished?, "#{name}: expected an LLM result, got #{result.to_h.inspect}")
+      end
+      "answered with the default, :system and true"
+    }),
+    Scenario.new("a cache_control param is refused by the RubyLLM adapter before any request", lambda {
+      next "not applicable: this adapter has no cache: and passes params on" unless LiveHarness.ruby_llm?
+
+      klass = Class.new(Echo) { squishling params: { cache_control: { type: "ephemeral" } } }
+      begin
+        klass.call
+      rescue Squishling::ConfigurationError => e
+        check(e.message.include?("cache_control can't be set through params"), "unexpected message: #{e.message}")
+        next "refused, pointing to cache:"
+      end
+      raise "expected ConfigurationError for cache_control"
     }),
     Scenario.new("params the model rejects raise ConfigurationError, not the fallback", lambda {
       klass = Class.new(Echo) { squishling params: LiveHarness.rejected_params }

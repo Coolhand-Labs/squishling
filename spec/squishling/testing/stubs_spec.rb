@@ -30,6 +30,31 @@ RSpec.describe Squishling::Testing::Stubs do
       expect(klass.new.call(text: "y")).to equal(result)
     end
 
+    it "stubs a result that is a bare value, false and nil included, for a boolean or nullable schema" do
+      boolean = Class.new do
+        include Squishling
+
+        purpose "Is it urgent?"
+        output_schema({ "type" => "boolean" })
+        def self.to_s = "Urgent"
+      end
+      nullable = Class.new do
+        include Squishling
+
+        purpose "A note, or nothing."
+        output_schema({ "type" => %w[string null] })
+        def self.to_s = "Noter"
+      end
+
+      stub_squishling_result(boolean, false)
+      stub_squishling_result(nullable, nil)
+
+      expect(boolean.call).to be(false)
+      expect(nullable.call).to be_nil
+      expect { stub_squishling_result(boolean, true, extra: 1) }
+        .to raise_error(ArgumentError, /one value, or a Hash and keywords/)
+    end
+
     it "stands in for a Ruby-path result with squished: false" do
       stub_squishling_result(klass, { regex: "x", score: 1 }, squished: false)
 
@@ -84,6 +109,16 @@ RSpec.describe Squishling::Testing::Stubs do
       }
     end
 
+    it "raises a RateLimitError with retry_after, naming the method" do
+      stub_squishling_error(klass, :rate_limit, retry_after: 30)
+
+      expect { klass.call }.to raise_error(Squishling::RateLimitError, /Proposer#call/) do |e|
+        expect(e.retry_after).to eq(30)
+      end
+      stub_squishling_error(klass, :rate_limit)
+      expect { klass.call }.to raise_error(Squishling::RateLimitError) { |e| expect(e.retry_after).to be_nil }
+    end
+
     it "raises an LLMError and a ConfigurationError naming the method" do
       stub_squishling_error(klass, :llm_error)
       expect { klass.call }.to raise_error(Squishling::LLMError, /Proposer#call/)
@@ -99,6 +134,15 @@ RSpec.describe Squishling::Testing::Stubs do
       expect { klass.call }.to raise_error(Squishling::DisagreementError) { |error|
         expect(error.candidates.map(&:regex)).to eq(%w[a b])
         expect(error).to have_attributes(verdict: :neither, reason: "unsure")
+      }
+    end
+
+    it "raises a DisagreementError for non-object output schemas" do
+      klass.output_schema({ "type" => "string", "enum" => %w[yes no] })
+      stub_squishling_error(klass, :disagreement, candidates: %w[yes no], verdict: :neither, reason: "unsure")
+
+      expect { klass.call }.to raise_error(Squishling::DisagreementError) { |error|
+        expect(error).to have_attributes(candidates: %w[yes no], raw: %w[yes no], verdict: :neither, reason: "unsure")
       }
     end
 
