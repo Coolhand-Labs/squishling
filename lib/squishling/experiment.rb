@@ -109,16 +109,17 @@ module Squishling
 
       # Each problem with a challenger's arguments: against the method it tests: a key naming an argument the method
       # doesn't have, or a transform whose shape doesn't accept the value and the inputs (like a field's validate:
-      # rule). Shared by the eager check (Experiment#check_argument_names, when the method's inputs are already
-      # known) and the deferred one (Verifier::ExperimentCheck#argument_messages, otherwise). [] when the method
-      # takes ** (open): neither can be known.
+      # rule). Shared by the eager check (Experiment#check_arguments, when the method's inputs are already known)
+      # and the deferred one (Verifier::ExperimentCheck#argument_messages, otherwise). The name check is skipped
+      # when the method takes ** (open): it could be anything. The shape check always runs: a transform's own
+      # callable shape is checked independent of which names exist, since open or not it is still called with the
+      # method's actual inputs.
       def argument_problems(definition, arguments)
         return [] if arguments.empty?
 
         names, open = definition.input_names
-        return [] if open
-
-        unknown_argument_messages(arguments.keys, names) + argument_shape_messages(arguments, names)
+        name_messages = open ? [] : unknown_argument_messages(arguments.keys, names)
+        name_messages + argument_shape_messages(arguments, names, open)
       end
 
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
@@ -156,9 +157,9 @@ module Squishling
          "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method (inputs: #{names.join(', ')})"]
       end
 
-      def argument_shape_messages(arguments, names)
+      def argument_shape_messages(arguments, names, open)
         arguments.flat_map do |name, transform|
-          Verifier::KeywordCheck.value_messages(transform, names, false)
+          Verifier::KeywordCheck.value_messages(transform, names, open)
             .map { |message| "challenger arguments: #{name.inspect} #{message}" }
         end
       end

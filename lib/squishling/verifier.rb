@@ -229,17 +229,26 @@ module Squishling
         "doesn't take the field's value as a positional argument"
       end
 
-      # A lambda with the value's slot filled still needs either a keyword parameter (so the inputs land there) or
-      # a second positional (opt or rest, which catches them as a trailing Hash): with only the value's own required
-      # slot and no keywords declared, any inputs at all raise ArgumentError, not just an unknown one. Moot when the
-      # method truly takes none (open: it might, so still checked then).
+      # Only the value is ever given positionally; a second required positional has nothing to fill it, with or
+      # without inputs (unlike missing_keyword_slot below, a rest or keyword parameter doesn't save this one).
+      def excess_value_positionals(callable, parameters)
+        return unless callable.lambda? && parameters.map(&:first).count(:req) > 1
+
+        "takes more than one required positional argument, but is called with only the field's value"
+      end
+
+      # A lambda with the value's one required slot filled still needs a keyword parameter (so the inputs land
+      # there), a rest positional (which absorbs anything), or a second req/opt positional (which catches the
+      # inputs as a trailing Hash, Ruby's fallback when a callable declares no keywords at all): with none of those,
+      # any inputs at all raise ArgumentError, not just an unknown one. Moot when the method truly takes none (open:
+      # it might, so still checked then).
       def missing_keyword_slot(callable, parameters, inputs, open)
         return unless callable.lambda? && (open || inputs.any?)
 
         types = parameters.map(&:first)
-        return if types.include?(:keyrest) || types.intersect?(Squawk::KEYWORD_TYPES)
+        return if types.include?(:rest) || types.include?(:keyrest) || types.intersect?(Squawk::KEYWORD_TYPES)
 
-        positional = %i[req opt rest]
+        positional = %i[req opt]
         return if types.count { |type| positional.include?(type) } > 1
 
         "doesn't accept the method's inputs as keywords (add **)"
@@ -251,6 +260,7 @@ module Squishling
       def value_messages(callable, inputs, open)
         parameters = callable.parameters
         message = missing_value_slot(callable, parameters) ||
+                  excess_value_positionals(callable, parameters) ||
                   missing_keyword_slot(callable, parameters, inputs, open) ||
                   (value_keyword_problem(callable, parameters, inputs) unless open)
         message ? [message] : []

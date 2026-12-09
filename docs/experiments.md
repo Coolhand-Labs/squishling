@@ -157,7 +157,13 @@ differs, the same way `params:`/`harness:` already vary how the call is made rat
 
 An `arguments:` key naming an argument the method doesn't have raises `ConfigurationError`, when the class loads (or,
 when the method is declared after the experiment, in [`Squishling.verify`](#verifying)) — the same as a bad
-`split_by`.
+`split_by`. That name check can't run on a pure LLM method, which takes any keyword as an input; a transform's own
+shape (its `instance_exec(value, **inputs, &transform)` calling convention, like a field's `validate:` rule) is
+always checked, even then.
+
+An exception the transform itself raises is your own code's: it propagates like any other error on the challenger's
+call, reverting to the champion only when it's one of the challenger's `revert_on:` (or a Squishling error worth a
+retry) — the same as an error from `squish!`'s own overrides.
 
 #### Why field types are frozen
 

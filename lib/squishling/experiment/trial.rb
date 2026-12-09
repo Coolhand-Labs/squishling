@@ -234,7 +234,7 @@ module Squishling
 
       def covers?(overrides)
         challenger = @experiment.challenger
-        return false if challenger.schema_override || challenger.settings.empty?
+        return false if challenger.schema_override || challenger.arguments.any? || challenger.settings.empty?
 
         challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
       end

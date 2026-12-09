@@ -388,17 +388,18 @@ RSpec.describe "Squishling experiments" do
           "Triage#call challenger arguments: :text doesn't accept the method's inputs as keywords (add **)")
       end
 
-      it "defers a transform's own shape problem to Squishling.verify when the method isn't declared yet" do
-        klass = triage_class do
-          hypothesis "x", lowers: :cost
-          window ends_at: "2999-01-01"
-          challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
-        end
-        klass.define_method(:call) { |text:| { priority: text } }
-
-        expect(Squishling.verify(klass).problems.map(&:message)).to include(
-          "challenger arguments: :text doesn't accept the method's inputs as keywords (add **)"
-        )
+      it "raises at class load for a bad transform shape even on a pure LLM method, whose inputs aren't known yet" do
+        # Unlike the unknown-argument-name check, the shape check doesn't need to know the method's input names: a
+        # transform's own callable shape is wrong (or not) independent of them, so it isn't deferred by open: (see
+        # Experiment.argument_problems).
+        expect do
+          triage_class do
+            hypothesis "x", lowers: :cost
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
+          end
+        end.to raise_error(Squishling::ConfigurationError,
+          "Triage#call challenger arguments: :text doesn't accept the method's inputs as keywords (add **)")
       end
     end
 
@@ -1240,6 +1241,15 @@ RSpec.describe "Squishling experiments" do
 
         expect(sole(chats).params).to include(temperature: 0.5, top_p: 0.9)
       end
+
+      it "is still an exposure with arguments:, even when squish! covers every other setting the challenger changes" do
+        chats, exposures = hand_off({ model: "opus" }, model: "haiku",
+          arguments: { text: ->(value, **) { value.upcase } })
+
+        expect(sole(exposures).facts.squished).to be(true)
+        expect(log.string).not_to include(covered_notice)
+        expect(JSON.parse(sole(chats).messages.first).dig("arguments", "text")).to eq("X")
+      end
     end
 
     it "runs a squish: rule, counting only the calls the two arms route differently" do
@@ -1355,6 +1365,29 @@ RSpec.describe "Squishling experiments" do
       expect(result.priority).to eq("champion x")
       expect(handle.accepted_request_id).to be_nil
       expect(sole(agent.exposures).loss_request_id).to eq("abc.1")
+    end
+
+    it "reverts to the champion when an arguments: transform raises a revert_on: error" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, revert_on: [ArgumentError],
+          arguments: { text: ->(value, **) { raise ArgumentError, "boom #{value}" } }
+      end
+      answer_by_model("sonnet" => { "priority" => "champion-answer" })
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("champion-answer")
+      expect(sole(agent.exposures).facts.to_h).to include(reverted: true, error: "ArgumentError")
+    end
+
+    it "propagates an arguments: transform's error like any other, when it isn't revert_on:" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { text: ->(value, **) { raise ArgumentError, "boom #{value}" } }
+      end
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(ArgumentError, "boom x")
     end
 
     it "gives the champion's error no cause from the challenger's" do
