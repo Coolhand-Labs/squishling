@@ -17,12 +17,13 @@ module Squishling
     # Ruby return rejected under both_paths sent the call to the LLM, and false when squish_when or a missing
     # implementation did. role is nil for an escalation attempt, :sample (with sample "a", "b", ...) or :judge, like
     # squawk's metadata. attempt and attempts count the (expanded) escalation path the request belongs to. request is
-    # :chat, or :judgment for a System One judge. adapter is the name of the configured adapter the step picked (nil for the default one). call_id
-    # identifies the squished call the request belongs to (shared by all its requests), and request_id this one request
-    # ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can name the request that
-    # produced it. apprentice is true for the requests of an apprentice's shadow run (see Apprentice). experiment, arm,
-    # and fingerprint name the experiment a request belongs to ("Class#method/name"), the arm that made it (:champion or
-    # :challenger), and the challenger's fingerprint (see Experiment), or are nil outside one.
+    # :chat, or :judgment for a System One judge. adapter is the name of the configured adapter the step picked (nil for
+    # the default one). call_id identifies the squished call the request belongs to (shared by all its requests), and
+    # request_id this one request ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can
+    # name the request that produced it. apprentice is true for the requests of an apprentice's shadow run (see
+    # Apprentice). experiment, arm, and fingerprint name the experiment a request belongs to ("Class#method/name"), the
+    # arm that made it (:champion or :challenger), and the challenger's fingerprint (see Experiment), or are nil outside
+    # one.
     Call = Data.define(:label, :purpose, :harness, :handed_off, :role, :sample, :attempt, :attempts, :model, :provider,
       :request, :adapter, :call_id, :request_id, :apprentice, :experiment, :arm, :fingerprint) do
       def initialize(adapter: nil, call_id: nil, request_id: nil, apprentice: false, experiment: nil, arm: nil,
