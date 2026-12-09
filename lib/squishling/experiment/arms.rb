@@ -46,6 +46,23 @@ module Squishling
         foreign ? schema : call_schema
       end
 
+      # The inputs to send for the call: as given, except on the challenger arm when its arguments: transforms are
+      # declared, which get a new Hash with just those argument's values replaced (instance_exec'd against the
+      # receiver, given the original value and the full inputs, like a field's validate: rule). Never mutates the
+      # given inputs: a reverted challenger's champion retry (see Experiment::Trial#challenge) runs on the same inputs
+      # object and must see the originals, not the challenger's transformed ones.
+      def resolved_inputs(inputs, receiver)
+        return inputs unless @arm == :challenger && @trial
+
+        transforms = @trial.experiment.challenger.arguments
+        return inputs if transforms.empty?
+
+        changed = transforms.to_h do |name, transform|
+          [name, receiver.instance_exec(inputs[name], **inputs, &transform)]
+        end
+        inputs.merge(changed)
+      end
+
       protected
 
       # Puts this definition in an experiment's call (see Experiment::Trial). Returns self.

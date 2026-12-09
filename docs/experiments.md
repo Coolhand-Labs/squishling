@@ -102,6 +102,7 @@ The challenger is a `squish!` you declare in advance, plus the keys that change 
 | `implementation:` | Which method runs when a call isn't squished |
 | `revert_on:` | Which of your own errors send the challenger's call to the champion (see [When the challenger fails](#when-the-challenger-fails)) |
 | `output_schema_override` (in the block) | A field's rules: its description, enum, format, range, or `validate:` (see [below](#redeclaring-fields-output_schema_override)) |
+| `arguments:` | One named argument's value, before the request is built (see [below](#transforming-an-argument-arguments)) |
 
 The challenger **cannot** change a field's type, add or remove a field, or change `squish_validate`,
 `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the sanitizers. These are the method's contract, and both
@@ -133,6 +134,30 @@ end
 - To crown the challenger, copy each declaration over the field's in `output_schema`.
 
 The block takes only `output_schema_override`. Every other change is a keyword on the `challenger` line.
+
+### Transforming an argument: `arguments:`
+
+Every other key changes how the call is made, after the caller has already built its arguments. `arguments:` changes
+one named argument's *value* instead, before the request is built — for testing how an argument was derived, not how
+the model is called. Give it a Hash of argument name => Proc: each Proc gets the argument's current value and the
+full inputs (`instance_exec`'d on the receiver, like a field's `validate:` rule), and its return replaces that
+argument's value, only on a call the challenger actually serves. The champion, and a reverted challenger's own retry
+on the champion, always see the original value.
+
+```ruby
+squish_experiment :stripped_html do
+  hypothesis "Markdown-preserving extraction reads pricing tables as well as flat text, for less", lowers: :cost
+  window ends_at: "2027-01-23"
+  challenger traffic_percent: 50, arguments: { pricing_page: ->(value, **inputs) { Markdownify.convert(value) } }
+end
+```
+
+Both arms still answer the same question with the same output type — only how `pricing_page:`'s value was built
+differs, the same way `params:`/`harness:` already vary how the call is made rather than what it asks.
+
+An `arguments:` key naming an argument the method doesn't have raises `ConfigurationError`, when the class loads (or,
+when the method is declared after the experiment, in [`Squishling.verify`](#verifying)) — the same as a bad
+`split_by`.
 
 #### Why field types are frozen
 

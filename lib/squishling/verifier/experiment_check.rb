@@ -60,7 +60,8 @@ module Squishling
         [*apprentice_messages(definition), *split_messages(definition, experiment.split),
          *squish_messages(definition, challenger),
          *implementation_messages(definition, challenger.implementation),
-         *override_messages(definition, experiment)]
+         *override_messages(definition, experiment),
+         *argument_messages(definition, challenger)]
       end
 
       def apprentice_messages(definition)
@@ -120,6 +121,21 @@ module Squishling
         own = Wrapper.implementation(@klass.instance_method(definition.name))&.parameters || []
         Parameters.new(@klass.instance_method(name).parameters, own).messages
           .map { |message| "challenger implementation: #{name} #{message}" }
+      end
+
+      # The arguments: keys against the method's inputs (same shape as split_by's own check), for an experiment whose
+      # method wasn't known yet when it was declared (Experiment#check_argument_names checks it otherwise).
+      def argument_messages(definition, challenger)
+        return [] if challenger.arguments.empty?
+
+        names, open = definition.input_names
+        return [] if open
+
+        unknown = challenger.arguments.keys - names
+        return [] if unknown.empty?
+
+        ["challenger arguments: names #{unknown.map(&:inspect).join(', ')}, which " \
+         "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method (inputs: #{names.join(', ')})"]
       end
 
       # The redeclared fields against the method's schema: each must exist and keep its type (Schema#with_overrides).
