@@ -8,6 +8,7 @@ module Squishling
     # already sent it to the LLM. supplied is the CallId::Handle that gave this call its id (see CallId), or nil.
     # rejected is the InvalidOutputError an inner call (a parent's implementation, reached through super) raised for a
     # Hash the schema rejected, which is this call's own rejected return when it comes out of the Ruby (see RubyPath).
+    # The first one is kept: a second inner rejection propagates as an ordinary error.
     Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied, :rejected) do
       def call_id = supplied&.call_id
     end

@@ -211,9 +211,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
   `forward_rejected: false`. A Ruby return rejected under `both_paths` is handed to the LLM with the draft (capped at
-  `Invoker::MAX_FORWARDED_CHARS`, and only when Ruby returned a Hash, an Array, or a result) and the schema or
-  `squish_validate` problems, plus the class's source only if the developer appended it. A judged harness sends the judge's provider the purpose, the call's full input, and both
-  candidate outputs, uncapped and with no opt-out, so a judge on another provider sees the input too (see
+  `Invoker::MAX_FORWARDED_CHARS`, and only when Ruby returned a Hash, an Array, or a result made of plain data all the way down) and the schema or
+  `squish_validate` problems, plus the class's source only if the developer appended it. A judged harness sends the
+  judge's provider the purpose, the call's full input, and both candidate outputs, uncapped and with no opt-out, so a
+  judge on another provider sees the input too (see
   `docs/harnesses.md`, "The judge").
 - **Params can't override what Squishling owns.** Provider-specific params are merged into the request alongside
   what the adapter builds (RubyLLM's `with_provider_options`; the OpenAI-compatible body, where Squishling's keys win), so `Params::RESERVED_KEYS` (model, messages, structured-output format, tools, streaming) stay rejected. A
@@ -239,7 +240,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   provider request (`LLMClient#ask`/`#judge`) on the thread that makes it, so a sample's observer runs on its worker
   thread. The `Observer::Call` it receives holds label, purpose (the fully rendered system prompt, so as sensitive as the
   prompt itself), harness, `handed_off` (whether `squish!`, a `squish_rescue`, or a
-  rejected Ruby return sent the call), role/sample, attempt/attempts, model/provider, and request type; the block's `yield` returns an
+  rejected Ruby return sent the call), role/sample, attempt/attempts, model/provider, and request type; the block's
+  `yield` returns an
   `Observer::Usage` (token counts and model). Never
   inputs, context, or output (except an id the caller chose, in `call_id`/`request_id`, which a `call_id:` declaration
   may derive from an input): the observer's return value is ignored and the real response goes to Squishling's own
@@ -295,18 +297,21 @@ adapter reads: `data`, `media_type`, `url`/`url?`, `detail`, `data_uri`, `filena
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
-`squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`), `squish_fallback`, `squish_rescue` (`as:` and the
+`squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`), `squish_fallback`,
+`squish_rescue` (`as:` and the
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `report:`) of `squishling` and
-`squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`, `apprentice_report`,
+`squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`,
+`apprentice_report`,
 `apprentice_runner`, `apprentice_enabled`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `observer`, `squawk_on`, and `squawk`, whose
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::Observer::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`),
-`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `Squishling::RubyPath::HANDOFF_NOTE`, result objects (`squished?`, `to_h`, `[]`), and the error classes
+`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `Squishling::RubyPath::HANDOFF_NOTE`, result objects (`squished?`,
+`to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and

@@ -262,6 +262,19 @@ RSpec.describe Squishling::RubyPath do
       expect(chats.first.messages.first).not_to include("sk-123")
     end
 
+    it "leaves out a draft with an object nested in it that isn't plain data" do
+      chats = stub_llm({ "name" => "Ada" })
+      account = Class.new { def to_json(*) = '{"token":"sk-123"}' }
+
+      parser do
+        squish_validate(both_paths: true)
+        define_method(:call) { |*| { name: 5, extra: account.new } }
+      end.call(record: "Ada")
+
+      expect(context_of(chats.first)).not_to have_key("ruby_draft")
+      expect(chats.first.messages.first).not_to include("sk-123")
+    end
+
     it "does not hand off what only looks like its own rejection: another squished object's" do
       inner = parser
       chats = stub_llm
@@ -271,6 +284,86 @@ RSpec.describe Squishling::RubyPath do
       end
 
       expect { outer.call(record: "no comma") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(chats).to be_empty
+    end
+  end
+
+  describe "what a hand-off goes through" do
+    let(:rejecting) do
+      parser do
+        squish_validate(both_paths: true)
+        squish_context :tier
+
+        def tier = "gold"
+      end
+    end
+
+    it "sends squish_context next to the draft, and everything through the sanitizer" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = Class.new(rejecting) do
+        squish_sanitize { |value:, **| value == "Ada" ? "[NAME]" : value }
+      end
+
+      klass.call(record: "Ada")
+
+      context = context_of(chats.first)
+      expect(context).to include("tier" => "gold", "ruby_draft" => { "nope" => "[NAME]" })
+      expect(chats.first.messages.first).not_to include('"Ada"')
+    end
+
+    it "tells an observer the call was handed off" do
+      stub_llm({ "name" => "Ada" })
+      handed_off = []
+      observer = Object.new
+      observer.define_singleton_method(:around) do |call, &request|
+        handed_off << call.handed_off
+        request.call
+      end
+      Squishling.config.observer = observer
+
+      rejecting.call(record: "Ada")
+
+      expect(handed_off).to eq([true])
+    end
+
+    it "logs the rejection without its content" do
+      logger = instance_double(Logger, debug: nil)
+      allow(logger).to receive(:warn)
+      Squishling.config.logger = logger
+      stub_llm({ "name" => "Ada" })
+
+      rejecting.call(record: "Ada")
+
+      expect(logger).to have_received(:warn).with(/ruby output rejected, handing off/)
+    end
+
+    it "does not run squish_validate on a class with no schema" do
+      calls = 0
+      klass = Class.new do
+        include Squishling
+
+        purpose "x"
+        squish_validate(both_paths: true) { |*| (calls += 1) && "never" }
+
+        def call(*) = { anything: 1 }
+      end
+
+      expect(klass.call).to eq(anything: 1)
+      expect(calls).to eq(0)
+    end
+
+    it "keeps a rejection from a class with no purpose as the InvalidOutputError" do
+      chats = stub_llm
+      klass = Class.new do
+        include Squishling
+
+        output_schema { string :name }
+        squish_validate(both_paths: true)
+
+        def call(*) = { nope: 1 }
+      end
+
+      expect { klass.call }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
       expect(chats).to be_empty
     end
   end

@@ -28,12 +28,12 @@ module Squishling
       typed, rejection = coerce(value)
       return reject(rejection, &) if rejection
 
-      both_paths? ? check(typed, &) : typed
+      both_paths? && @definition.schema ? check(typed, &) : typed
     end
 
-    # A rejected Ruby return: handed off under both_paths, raised otherwise. The handoff happens in the rescue, so the
-    # rejection is the cause of whatever the LLM path raises. Also called for a parent's rejected return, raised
-    # through super.
+    # A rejected Ruby return: handed off under both_paths, raised otherwise. The hand-off happens in the rescue, so the
+    # rejection is the cause of whatever the LLM path raises. The Router also calls it with a parent's rejected
+    # return, raised through super.
     def reject(error, &)
       raise error
     rescue InvalidOutputError
@@ -69,9 +69,10 @@ module Squishling
       [@definition.klass.squishling_both_paths, Squishling.config.validate_both_paths].find { |on| !on.nil? }
     end
 
-    # A hand-off needs something to say and a shape to answer in; a class without them only types Ruby's return.
+    # A hand-off needs something to say and a shape to answer in. Without a purpose a rejected return raises; without
+    # a schema there is no typed return, so squish_validate doesn't run (see #accept).
     def llm_capable?
-      !@definition.purpose(@frame.receiver).to_s.empty? && !@definition.schema.nil?
+      @definition.purpose_declared? && !@definition.schema.nil?
     end
 
     def hand_off(error)
@@ -86,21 +87,31 @@ module Squishling
     end
 
     def problems(error)
-      checker = OutputCheck.new(@definition, @frame.receiver, @frame.inputs)
-      checker.cap(error.error_details).map(&:message)
+      OutputCheck.cap(error.error_details).map(&:message)
     end
 
-    # The draft as JSON data, or its first characters when it is large. Only plain data is sent: an arbitrary
-    # object would be serialized by its own to_json, which the developer never named. nil otherwise, and when the
-    # draft can't be represented.
+    # The draft as JSON data, or its first characters when it is large. Only plain data is sent, all the way down: an
+    # arbitrary object would be serialized by its own to_json, which the developer never named. nil otherwise, and
+    # when the draft can't be represented.
     def draft(raw)
-      return unless [Hash, Array, Result::Instance].any? { |type| raw.is_a?(type) }
+      data = raw.is_a?(Result::Instance) ? raw.to_h : raw
+      return unless data.is_a?(Hash) || data.is_a?(Array)
+      return unless plain?(data)
 
-      json = JSON.generate(Result.deep_to_h(raw))
+      json = JSON.generate(data)
       limit = Invoker::MAX_FORWARDED_CHARS
       json.size > limit ? "#{json[0, limit]}..." : JSON.parse(json)
     rescue StandardError # best-effort context: a draft that can't be serialized is left out, not raised from here
       nil
+    end
+
+    def plain?(value)
+      case value
+      when Hash then value.all? { |key, item| plain?(key) && plain?(item) }
+      when Array then value.all? { |item| plain?(item) }
+      when String, Symbol, Numeric, true, false, nil then true
+      else false
+      end
     end
 
     def note

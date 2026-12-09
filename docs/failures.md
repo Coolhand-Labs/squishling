@@ -280,7 +280,7 @@ end
 | `Squishling::Error` | Base class for everything below. Raised directly for misuse at call time, e.g. `result` or `squish!` called outside a squished method |
 | `Squishling::ConfigurationError` | Missing purpose or schema, a non-strict schema, invalid or reserved params, an invalid `model:`/`escalation:` declaration, an invalid `append_to_purpose` item or unavailable source, bad credentials, an unknown model, a request the provider rejects (a 400 or other rejected 4xx, as `RequestRejectedError`, with `provider_status` and `provider_code`) |
 | `Squishling::InputRejectedError` | An input was refused before any request: a sanitizer's `reject`, a file over `max_files`/`max_file_bytes`, empty, unreadable, or of a type no adapter sends. `rejections` lists each problem with the input's `path`, never its value. Not a `ConfigurationError`: never retried, escalated, or absorbed by `squish_fallback`. See [Inputs](inputs.md) |
-| `Squishling::InvalidOutputError` | LLM output still invalid (schema or `squish_validate`) after every attempt in the escalation, or a deterministic/fallback return that doesn't match the schema |
+| `Squishling::InvalidOutputError` | LLM output still invalid (schema or `squish_validate`) after every attempt in the escalation, or a deterministic/fallback return that doesn't match the schema (a Ruby return goes to the LLM instead under [`both_paths`](#when-the-ruby-path-fails)) |
 | `Squishling::DisagreementError` | A subclass of `InvalidOutputError`: a [squishsum harness](harnesses.md#when-the-harness-fails)'s samples disagreed and no judge accepted either. `candidates`, `verdict`, and `reason` describe what happened |
 | `Squishling::BudgetExhaustedError` | A subclass of `InvalidOutputError`: the call used up its [token budget](#capping-a-calls-cost-token-budgets) before an attempt was accepted. `limit`, `max`, and `used` describe the budget |
 | `Squishling::LLMError` | The provider call failed on the last attempt in the escalation, after the adapter's own retries, including context-length errors (`cause` holds a [sanitized stand-in](#the-cause-of-a-provider-failure), when the adapter has one) |
@@ -318,7 +318,7 @@ all of them (`both_paths: false` keeps a class to the LLM whatever the config sa
 changes only the scope and keeps the check declared above). With it off, a return the schema rejects raises
 `InvalidOutputError` (source "Deterministic") and `squish_validate` doesn't run on Ruby.
 
-The LLM's context carries `ruby_draft` (what Ruby returned: a Hash, Array or result, cut at 4,000 characters) and
+The LLM's context carries `ruby_draft` (what Ruby returned, when it is a Hash, Array or result of plain data, cut at 4,000 characters) and
 `ruby_problems` (the schema or `squish_validate` messages, at most 20). The prompt gets a short note saying so
 (`Squishling::RubyPath::HANDOFF_NOTE`). The class's Ruby source is sent only if you appended it with
 `append_to_purpose ..., self`; the note says so when you did. The LLM's answer goes through the schema,
@@ -326,8 +326,9 @@ The LLM's context carries `ruby_draft` (what Ruby returned: a Hash, Array or res
 error is raised with the rejection as its `cause`. With a `logger`, each hand-off is a warning (`ruby output
 rejected`); `squished?` on the result tells you the Ruby hit rate.
 
-Not handed off: an error raised by your own `squish_validate`, a class with no purpose or schema (it only types Ruby's
-return), or a call where the method already used `squish!`. Errors the Ruby *raises* are
+Not handed off: an error raised by your own `squish_validate`, a class with no purpose (a rejected return raises
+`InvalidOutputError` there), a class with no schema (nothing to check), or a call where the method already used
+`squish!`. Errors the Ruby *raises* are
 [`squish_rescue`'s](routing.md#rescuing-declared-errors-with-squish_rescue), a separate declaration. The vocabulary, in
 the order a call runs:
 

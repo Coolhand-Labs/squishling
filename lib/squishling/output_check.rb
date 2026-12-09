@@ -8,6 +8,15 @@ module Squishling
     EMPTY = "response was empty"
     UNREPRESENTABLE = "response contained a value JSON can't represent (such as Infinity or invalid UTF-8)"
 
+    # A long output can fail the schema thousands of times over; every error goes into the retry message and
+    # the log, so only the first few are kept.
+    def self.cap(errors)
+      return errors if errors.size <= MAX_ERRORS
+
+      notice = "... and #{errors.size - MAX_ERRORS} more errors"
+      errors.first(MAX_ERRORS) + [InvalidOutputError::Detail.new(notice, :squishling)]
+    end
+
     def initialize(definition, receiver, inputs)
       @definition = definition
       @receiver = receiver
@@ -19,7 +28,7 @@ module Squishling
     def call(content, prompt)
       data, errors = parse(content)
       errors = InvalidOutputError::Detail.from(prompt.schema.validate(data), :schema) if errors.empty?
-      return [nil, cap(errors)] if errors.any?
+      return [nil, self.class.cap(errors)] if errors.any?
 
       result = prompt.schema.build(data, squished: true)
       [result, prompt.role == :judge ? [] : InvalidOutputError::Detail.from(validator_errors(result), :validator)]
@@ -41,15 +50,6 @@ module Squishling
         raise ConfigurationError, "#{@definition.label}: squish_validate must return nil, true, false, a String, " \
                                   "an Array of Strings, or a validation result, got #{value.class}"
       end
-    end
-
-    # A long output can fail the schema thousands of times over; every error goes into the retry message and
-    # the log, so only the first few are kept.
-    def cap(errors)
-      return errors if errors.size <= MAX_ERRORS
-
-      notice = "... and #{errors.size - MAX_ERRORS} more errors"
-      errors.first(MAX_ERRORS) + [InvalidOutputError::Detail.new(notice, :squishling)]
     end
 
     private

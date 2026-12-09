@@ -89,7 +89,7 @@ It runs only when the Ruby implementation answered the call, which means all of 
   recursive method is shadowed once.
 - `squish_when` didn't send the call to the LLM, and the method has an implementation.
 - The implementation returned normally (an exception propagates as always, with no shadow run).
-- It didn't hand the call over with `squish!`.
+- It didn't hand the call over with `squish!`, a `squish_rescue`, or a rejected return under `both_paths`.
 - Its return value passed the schema.
 
 ## Failures never reach the caller

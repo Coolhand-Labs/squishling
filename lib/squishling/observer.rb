@@ -11,8 +11,8 @@ module Squishling
     # What an observer is told about one provider request. handed_off is true when squish!, squish_rescue, or a
     # rejected Ruby return (squish_validate both_paths) sent the call to the LLM (typically from a rescue) and false
     # when squish_when or a missing implementation did. role is nil for an escalation attempt, :sample (with sample
-    # "a", "b", ...) or :judge, like squawk's metadata. attempt and
-    # attempts count the (expanded) escalation path the request belongs to. request is :chat, or :judgment for a
+    # "a", "b", ...) or :judge, like squawk's metadata. attempt and attempts count the (expanded) escalation path the
+    # request belongs to. request is :chat, or :judgment for a
     # System One judge. adapter is the name of the configured adapter the step picked (nil for the default one).
     # call_id identifies the squished call the request belongs to (shared by all its requests), and request_id this
     # one request ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can name the
