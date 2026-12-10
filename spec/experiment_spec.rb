@@ -981,6 +981,7 @@ RSpec.describe "Squishling experiments" do
       forced(klass) { klass.call(text: "x") }
 
       expect(JSON.parse(chats.first.messages.first)["arguments"]).to eq("text" => "x")
+      expect(agent.exposures).to be_empty
     end
 
     it "instance_execs the transform against the receiver, given the full inputs hash" do

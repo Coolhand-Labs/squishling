@@ -142,7 +142,8 @@ one named argument's *value* instead, before the request is built — for testin
 the model is called. Give it a Hash of argument name => Proc: each Proc gets the argument's current value and the
 full inputs (`instance_exec`'d on the receiver, like a field's `validate:` rule), and its return replaces that
 argument's value, only on a call the challenger actually serves. The champion, and a reverted challenger's own retry
-on the champion, always see the original value.
+on the champion, always see the original value. A transform runs only when the caller passed that argument; a call
+that left it out sends the champion's own request on either arm, and isn't reported as an exposure.
 
 ```ruby
 squish_experiment :stripped_html do

@@ -152,7 +152,7 @@ module Squishling
       end
 
       # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
-      def reached_llm!(differently = @experiment.challenger.settings_changed? && !@covered)
+      def reached_llm!(differently = default_differently?)
         @covered = false
         return @outer.reached_llm!(differently) if @outer
 
@@ -160,6 +160,17 @@ module Squishling
       end
 
       private
+
+      # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
+      # override, another squish! key) always does, once declared. An arguments: transform only does for a call that
+      # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
+      # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
+      # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
+      def default_differently?
+        challenger = @experiment.challenger
+        (challenger.settings.any? || !challenger.schema_override.nil? ||
+          challenger.arguments.keys.any? { |name| @inputs.key?(name) }) && !@covered
+      end
 
       # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
       # call is known to differ or not before it runs.
