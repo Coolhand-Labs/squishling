@@ -159,6 +159,56 @@ failure and never retries it, and Squishling doesn't either. With a [background 
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
 
+### Reporting what a person did
+
+The feedback above gives an agreement rate. When the Ruby and the apprentice differ it can't say **which answer was right**:
+only what a person does afterwards can, so report it with [`Squishling.record_outcome`](apprentice.md#reporting-what-a-person-did).
+Coolhand's `apprentice_comparisons` endpoint reads a paired comparison of the apprentice and the Ruby from this feedback, and
+trusts a person's action only when the feedback carries the answer they chose in `revised_output`. Feedback that only has
+wording is counted separately and never decides the verdict.
+
+```ruby
+Squishling.record_outcome(call_id: ticket.id.to_s, chosen: { priority: "low", team: nil }, person: current_user.id)
+# or, on the exact request, with what you kept from the report:
+Squishling.record_outcome(request_id: suggestion.request_id, chosen: { priority: "low", team: nil },
+  apprentice: suggestion.apprentice_result, person: current_user.id)
+```
+
+sends feedback on a `client_unique_id`:
+
+| Field | Value |
+|---|---|
+| `client_unique_id` | `request_id:`, the apprentice report's `metadata[:request_id]` (`"<call_id>.<n>"`; `.2` or higher after a retry), or the `call_id:` you gave the call, which Coolhand resolves to the apprentice's accepted request |
+| `creator_type` | `"human"` (the feedback above is `"agent"`, so Coolhand doesn't count it as a person's verdict) |
+| `revised_output` | `chosen:` as JSON, in the shape the method's `output_schema` describes, with `null` for "none of them" |
+| `original_output` | `apprentice:` as JSON, when given |
+| `creator_unique_id` | `person:`, when given |
+| `explanation` | a fixed note that a person chose the answer |
+
+There is no `sentiment`: whether the choice matched the Ruby or the apprentice is for Coolhand to work out from the outputs. It
+goes from the same background worker as [validation feedback](#validation-feedback), so the person's own request never waits
+on Coolhand, and a failure is logged by class and never raised (with `raise_errors: true` a failure on the calling thread
+is raised, as for other [feedback](#never-breaking-a-call)). It shares that worker's queue of 100 pending batches, so a burst
+of rejected responses can drop an outcome (logged as a warning): keep the outcome somewhere of your own if losing one
+matters. It needs what apprentice feedback needs (coolhand 0.12.0 or
+later and a server that matches by `client_unique_id`), and does nothing without them or when the Coolhand agent is off.
+
+**Report what the person chose, not which side it matched.** Wording such as "the user attached this, which is what the model
+picked" can only ever show the apprentice right, because the person is never shown the apprentice's answer and so can never
+confirm the Ruby's. A comparison built on it leans towards the apprentice whatever the truth. Send the answer the person
+actually chose; if they chose none of them, send `nil` fields.
+
+**Naming the call, or the request.** `client_unique_id` is the self-defined id Coolhand matches feedback to a log by, and
+Squishling builds it from your own `call_id` (see [Correlating with your own ids](#correlating-with-your-own-ids)): with a
+call id of `ticket-123`, its requests are `ticket-123.1`, `ticket-123.2`, and so on, since the suffix counts the requests a
+call made, so the accepted one is `.2` after a retry. With `call_id: "ticket-123"` you name the call as a whole and Coolhand
+works out the accepted request: it takes the request that carries Squishling's own [apprentice feedback](#apprentice-feedback),
+which is sent on the accepted request only (Coolhand-Labs/coolhand#2652; the matching is on Coolhand's side, so
+coolhand-ruby needs no change). The outcome then belongs to the call, which is what an apprentice comparison needs, not to
+one request. With `request_id:` you name that exact request, which needs the report hook's `metadata[:request_id]` kept.
+Squishling keeps no state between calls for either: a person acts later, often in another process, and a lookup held in
+memory would lose those outcomes exactly when the comparison needs them.
+
 ## Never breaking a call
 
 Coolhand is telemetry, so the Coolhand outer-loop agent never breaks a call or changes its result. Each coolhand gem
@@ -361,9 +411,10 @@ When a challenger that reverted had made requests, the agent also sends a `disli
 request before it reverted (the last of the challenger's `request_ids`: the one just before the champion's first, when
 the champion makes requests; found by `client_unique_id`), with the error's message as the explanation (just its class name for an error of your own), from the
 background worker. This puts the loss on that request's log, and it is the only loss signal from an app whose gem
-doesn't have `experiment_service` yet. Like every feedback Squishling sends (apprentice and validation feedback included), it
+doesn't have `experiment_service` yet. Like the feedback Squishling sends on its own (apprentice and validation feedback included), it
 is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling-experiment"`, the others with
 `"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts.
+Only a person's outcome, which your app reports with `record_outcome`, is marked `"human"`.
 `config.coolhand_rejection_feedback = false` stops it, and leaves `error_message` out of exposures (`null`), so no
 error message reaches Coolhand.
 

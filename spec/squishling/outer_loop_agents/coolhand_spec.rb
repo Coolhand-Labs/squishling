@@ -7,6 +7,14 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     list.first
   end
 
+  # Runs the block, then waits for the feedback worker to send what it was given (into a `feedback` Queue), so what was
+  # (not) sent can be asserted. A worker that didn't finish in time is a timeout here, not a mismatch of what was sent.
+  def settled
+    yield
+    expect(described_class.drain(timeout: 5)).to be(true)
+    Array.new(feedback.size) { feedback.pop }
+  end
+
   let(:klass) do
     Class.new do
       include Squishling
@@ -385,19 +393,73 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     end
   end
 
+  describe "what a person did with an apprentice call" do
+    let(:feedback) { Queue.new }
+    let(:log) { StringIO.new }
+
+    before do
+      stub_const("Coolhand", coolhand_with_ids)
+      Squishling.configure { |c| c.logger = Logger.new(log) }
+    end
+
+    it "sends the chosen answer as feedback from a person, with the apprentice's result as the original output" do
+      sent = settled do
+        Squishling.record_outcome(request_id: "ticket-123.2", chosen: { priority: "high", team: nil },
+          apprentice: low, person: "user-7")
+      end
+
+      expect(sent).to eq([{
+        client_unique_id: "ticket-123.2", creator_type: "human", creator_unique_id: "user-7",
+        explanation: "A person chose this answer (Squishling apprentice outcome)",
+        revised_output: '{"priority":"high","team":null}', original_output: '{"priority":"low","team":"api"}'
+      }])
+    end
+
+    it "names only the call when given a call id, so the server can resolve it to the accepted request" do
+      sent = settled { Squishling.record_outcome(call_id: "ticket-123", chosen: { priority: "low", team: nil }) }
+
+      expect(sole(sent)).to include(client_unique_id: "ticket-123", creator_type: "human",
+        revised_output: '{"priority":"low","team":null}')
+    end
+
+    it "sends no sentiment, and leaves out the original output and the person when they weren't given" do
+      sent = settled { Squishling.record_outcome(request_id: "ticket-123.1", chosen: { priority: "low", team: "api" }) }
+
+      expect(sole(sent).keys).to contain_exactly(:client_unique_id, :explanation, :revised_output, :creator_type)
+    end
+
+    it "sends nothing with a gem that can't tag logs with a client id" do
+      stub_const("Coolhand", coolhand)
+
+      expect(settled { Squishling.record_outcome(request_id: "ticket-123.1", chosen: { priority: "low" }) }).to be_empty
+    end
+
+    it "raises what Coolhand can't do on the caller's thread with raise_errors: true, as other feedback does" do
+      agent = described_class.new(raise_errors: true)
+      allow(agent).to receive(:send_in_background).and_raise(RuntimeError, "no thread")
+
+      expect do
+        agent.outcome(Squishling::OuterLoopAgent::Outcome.new(request_id: "a.1", call_id: nil, chosen: {},
+          apprentice: nil, person: nil))
+      end.to raise_error(RuntimeError, "no thread")
+    end
+
+    it "logs a failure by class and never raises it" do
+      failing = Object.new.tap { |service| service.define_singleton_method(:create_feedback) { |_| raise "boom" } }
+      coolhand_with_ids.define_singleton_method(:feedback_service) { failing }
+
+      expect { settled { Squishling.record_outcome(request_id: "ticket-123.1", chosen: { priority: "low" }) } }
+        .not_to raise_error
+      expect(log.string).to include("Coolhand feedback was not sent (RuntimeError)")
+      expect(log.string).not_to include("boom")
+    end
+  end
+
   describe "rejected output" do
     let(:feedback) { Queue.new }
     let(:good) { { "priority" => "high" } }
     let(:wrong) { { "priority" => 1 } }
     let(:log) { StringIO.new }
-
-    # Runs the block, then waits for the feedback worker to send what it was given, so what was (not) sent can be
-    # asserted. A worker that didn't finish in time is a timeout here, not a mismatch of what was sent.
-    def settled
-      yield
-      expect(described_class.drain(timeout: 5)).to be(true)
-      Array.new(feedback.size) { feedback.pop }
-    end
 
     def feedback_service(&create)
       Object.new.tap { |service| service.define_singleton_method(:create_feedback, &create) }

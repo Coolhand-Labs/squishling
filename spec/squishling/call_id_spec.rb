@@ -332,6 +332,16 @@ RSpec.describe Squishling::CallId do
     end
   end
 
+  describe ".validate_request_id" do
+    it "takes up to 255 characters, where a call id takes 250" do
+      expect(described_class.validate_request_id("a" * 255, "request_id:")).to eq("a" * 255)
+      expect { described_class.validate_request_id("a" * 256, "request_id:") }
+        .to raise_error(Squishling::ConfigurationError, /request_id: needs a String of 1-255 characters/)
+      expect { described_class.validate("a" * 251) }
+        .to raise_error(Squishling::ConfigurationError, /1-250 characters/)
+    end
+  end
+
   describe "a bad id" do
     it "raises ConfigurationError before anything runs" do
       bad = ["", "  ", " padded", "line\nbreak", "a\u2028b", "zero\u200Bwidth", "\xff", "caf\u00e9".b,

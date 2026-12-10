@@ -14,9 +14,11 @@ module Squishling
     # fingerprint (with a coolhand gem whose with_context takes experiment:), each exposure and the experiment's
     # registration go to Coolhand.experiment_service (when the gem has one), and a challenger that reverted is sent
     # as disliking feedback on its last request. Every feedback Squishling sends is marked creator_type: "agent", so
-    # Coolhand doesn't count it as a person's verdict. Used automatically when the coolhand gem is loaded and
-    # configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
+    # Coolhand doesn't count it as a person's verdict, except what a person did with an apprentice call
+    # (Squishling.record_outcome, see CoolhandOutcomes), which is theirs. Used automatically when the coolhand gem is
+    # loaded and configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
     class Coolhand
+      include CoolhandOutcomes
       include CoolhandExperiments
 
       REPORTER = "squishling"
@@ -37,10 +39,11 @@ module Squishling
       # A feedback's explanation is cut to this, since a validate: message can interpolate a long value.
       MAX_EXPLANATION_LENGTH = 1_000
 
-      # How many rejected responses' feedback can be waiting to be sent at once; one beyond that is dropped and logged.
+      # How many batches of feedback (rejections, outcomes) can wait to be sent at once; one beyond that is dropped and
+      # logged.
       MAX_PENDING_FEEDBACK = 100
 
-      # Marks every feedback Squishling sends as an agent's, not a person's.
+      # Marks Squishling's feedback as an agent's, not a person's (a person's outcome aside, see CoolhandOutcomes).
       CREATOR_TYPE = "agent"
       # Who sends the feedback for a challenger that reverted (counted by Coolhand from the exposure, not again here).
       EXPERIMENT_CREATOR = "squishling-experiment"
@@ -123,7 +126,7 @@ module Squishling
         Squishling.config.logger&.warn("[Squishling] #{message}") if first
       end
 
-      # The one background worker behind every Coolhand outer-loop agent's rejection feedback (OuterLoopAgent.resolve
+      # The one background worker behind every Coolhand outer-loop agent's feedback (OuterLoopAgent.resolve
       # builds an agent per request, so it can't be held by one): a single thread draining a bounded queue, started on
       # first use. A burst of rejections, or a slow Coolhand, queues up to MAX_PENDING_FEEDBACK batches and drops the
       # rest.
@@ -143,9 +146,7 @@ module Squishling
       end
 
       # Drops the shared worker, so the next feedback starts a fresh one. For tests, when a spec left it stuck.
-      def self.reset_feedback_runner!
-        FEEDBACK_LOCK.synchronize { @feedback_runner = nil }
-      end
+      def self.reset_feedback_runner! = FEEDBACK_LOCK.synchronize { @feedback_runner = nil }
 
       def self.load_library
         require "coolhand"

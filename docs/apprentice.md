@@ -175,7 +175,76 @@ Over time that gives you the model's agreement rate with your Ruby code, per wor
 0.12.0 or later, which tags each log with the request's id (`Coolhand.with_context(client_unique_id:)`), and a Coolhand
 server that matches feedback by that id (see [Apprentice feedback](coolhand.md#apprentice-feedback)). With an older gem
 the logs carry no id, so no feedback is sent and everything else works as before. From coolhand 0.13 the feedback also
-waits for its own log when it was queued in the same process.
+waits for its own log when it was queued in the same process. What a person did with the call goes there too (see
+[Reporting what a person did](#reporting-what-a-person-did)).
+
+## Reporting what a person did
+
+An agreement rate says how often the model matches your Ruby. It can't say **which answer was right** when they differ, and
+that decides whether an apprentice should replace its Ruby. Only what a person does afterwards can answer it: they accept
+the Ruby's suggestion, pick something else, or delete the item. `Squishling.record_outcome` reports that, against the
+call (or its shadow request), so a comparison of the apprentice and the Ruby can use it.
+
+There are two ways to say which call the outcome is about. Use one of them, never both.
+
+**By call id (simplest).** Give the call an id of your own, with [`with_call_id`](outer-loop-agents.md#supplying-your-own-call-id)
+or a [`call_id:` declaration](outer-loop-agents.md#declaring-the-call-id), and name that id when the person acts. There is
+nothing to store from the report hook:
+
+```ruby
+TicketTriage.call(ticket_text: text, ticket_id: ticket.id) # with `call_id: :ticket_id` declared on the method
+
+# later, in any process: the person was shown the Ruby's suggestion and picked something else (or nothing)
+Squishling.record_outcome(
+  call_id: ticket.id.to_s,                   # the id you gave the call
+  chosen: { priority: "low", team: nil },    # what the person actually chose
+  person: current_user.id                    # optional: your own id for them
+)
+```
+
+The outcome is attached to the call as a whole: Coolhand resolves the call id to the request the apprentice's answer came
+from (its accepted request, the one Squishling's own apprentice feedback is on). It needs a Coolhand server that does that
+(Coolhand-Labs/coolhand#2652) and, like the rest, an id that is unique to each call: an id reused across calls is ambiguous, and
+Coolhand uses the latest call at that time.
+
+**By request id.** Keep two things from the report hook, next to the row you already write: `metadata[:request_id]` (the
+shadow request whose output was accepted; after a retry it is `.2` or higher, so never build it from the call id by hand)
+and `llm:` (the apprentice's result). Use this when you don't control the call id, or want the outcome on that exact request:
+
+```ruby
+Squishling.configure do |config|
+  config.apprentice_report = ->(ruby:, llm:, metadata:, **) do
+    Suggestion.create!(label: metadata[:label], request_id: metadata[:request_id], apprentice_result: llm&.to_h)
+  end
+end
+
+# when the person acts
+Squishling.record_outcome(
+  request_id: suggestion.request_id,         # from the report, stored above
+  chosen: { priority: "low", team: nil },    # what the person actually chose
+  apprentice: suggestion.apprentice_result,  # optional: the apprentice's result, to compare it with
+  person: current_user.id                    # optional: your own id for them
+)
+```
+
+- `chosen:` is the answer **as the method's `output_schema` describes it**: a result, or a Hash with the same fields. Use
+  `nil` fields for "none of them". It is sent as plain JSON, so it compares with both the Ruby result and the apprentice's.
+- `apprentice:` is sent as the original output. It is optional, and the call is complete without it.
+- It is a no-op without an [outer-loop agent](outer-loop-agents.md#outcomes) that takes outcomes (the
+  [Coolhand one](coolhand.md#reporting-what-a-person-did) does), so it is safe to leave in place when Coolhand is off.
+- It raises `ConfigurationError` for naming neither or both of `request_id:` and `call_id:`, a `request_id` that isn't a String of
+  up to 255 characters (a `call_id`, 250) without control or invisible characters, a `nil` `chosen`, an answer JSON can't hold (`NaN`, text that isn't valid UTF-8), or a `person:` that isn't a
+  String or Integer: a mistake you can see, where an outcome silently dropped would skew the comparison. Pass plain data
+  (a result, or a Hash of the output's fields with plain values), not a model or a result nested in a Hash: the answers are
+  written as JSON, and the `person:` id is sent as a String (a blank one is left out).
+
+**Report what the person chose, not which side it matched.** Don't report "the user attached this, which is what the model
+picked". The person is never shown the apprentice's answer, so they can never confirm the Ruby's: wording like that can only
+ever show the apprentice right, and a comparison built on it leans towards the apprentice whatever the truth. Report the
+answer the person actually chose, and let the comparison decide which side it agrees with.
+
+A person acts later, often in another process or after a restart, so Squishling keeps no state between calls for this: the
+call id is yours, and the request id and the apprentice's result are yours to store if you use them.
 
 ## Turning it off
 

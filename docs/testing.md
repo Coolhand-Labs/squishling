@@ -229,6 +229,27 @@ report.error           # => nil, or what ended the shadow run
 llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has apprentice?)
 ```
 
+**Test what you report.** `Squishling.record_outcome` is told to the outer-loop agent you configure, so a test can give it a
+recording one (with an `outcome` method) and check what the person's choice was reported against. Take the request id from
+the capture's report, as your report hook does, and a retry that makes the accepted request `.2` is covered by scripting the
+shadow run's first reply to fail:
+
+```ruby
+agent = Class.new do
+  attr_reader :outcomes
+  def initialize = @outcomes = []
+  def around(_call) = yield
+  def outcome(outcome) = @outcomes << outcome
+end.new
+Squishling.configure { |config| config.outer_loop_agent = agent }
+
+fake_squishling { |script| script.apprentice.reply({ priority: 1 }, { priority: "low", team: "api" }) } # attempt 1 is off schema
+report = with_apprentice { TicketTriage.call(ticket_text: "Checkout is down") }.reports.first
+
+Squishling.record_outcome(request_id: report.metadata[:request_id], chosen: report.ruby, apprentice: report.llm)
+agent.outcomes.first.request_id # => ends with ".2"
+```
+
 ## Experiments
 
 An [experiment](experiments.md) sends real calls to two arms. Under `Squishling::Testing` that would make a test's

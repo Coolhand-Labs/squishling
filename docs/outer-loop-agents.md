@@ -180,6 +180,23 @@ output, which a request's `around` never does.
 The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
 request.
 
+## Outcomes
+
+An outer-loop agent that also responds to `outcome(outcome)` is told when the app calls
+[`Squishling.record_outcome`](apprentice.md#reporting-what-a-person-did) to report what a person did with an
+[apprentice](apprentice.md) call. The `Squishling::OuterLoopAgent::Outcome` (a `Data`) has:
+
+- `request_id`: the shadow request the choice is reported against, as the apprentice's report named it, or `nil` when the app
+  named the call instead.
+- `call_id`: the id the app gave the call, or `nil` when it named a request. Exactly one of the two is set.
+- `chosen`: the answer the person chose, as plain JSON data.
+- `apprentice`: the apprentice's result as plain JSON data, or `nil` when the app didn't pass it.
+- `person`: the app's own id for the person, as a String, or `nil`.
+
+These are values the app passed in on purpose: Squishling reads no model output for them. The call raises nothing for an agent
+without the method, and the agent's own exceptions propagate. The [Coolhand outer-loop agent](coolhand.md#reporting-what-a-person-did)
+uses `outcome` to send the choice as feedback from a person.
+
 ## Experiments
 
 An outer-loop agent that also responds to `experiment(exposure)` is told about each exposed call of an
@@ -306,7 +323,7 @@ wraps your requests should also get what came back.
 ## Optional hooks, and whose job they are
 
 `around` is the only method an outer-loop agent must define. Squishling calls each of the others (`apprentice`,
-`invalid_output`, `report`, `experiment`, `experiment_ended`, `experiment_running?`) only when the agent responds to it, and otherwise does
+`outcome`, `invalid_output`, `report`, `experiment`, `experiment_ended`, `experiment_running?`) only when the agent responds to it, and otherwise does
 nothing: an agent that doesn't care about experiments simply doesn't define `experiment`. What an agent does with what
 it is told, and what its backend can take, is the agent's job, not Squishling's. Squishling holds no rule of any one
 backend. The [Coolhand outer-loop agent](coolhand.md#never-breaking-a-call), for example, skips an experiment whose key

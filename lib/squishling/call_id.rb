@@ -11,6 +11,9 @@ module Squishling
     # Leaves room for ".<n>" under Coolhand's 255-character limit on a client id.
     MAX_LENGTH = 250
 
+    # Coolhand's limit on a client id, which a request id ("<call_id>.<n>") has to fit under.
+    MAX_REQUEST_ID_LENGTH = 255
+
     # Control and format characters (zero-width, bidi marks), and line and paragraph separators.
     INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/
 
@@ -117,13 +120,19 @@ module Squishling
     end
 
     # The id as a frozen UTF-8 String. Coolhand drops a client id that is blank, over 255 characters, or has control
-    # or invisible characters, so they are refused here, where the mistake can be seen.
-    def validate(id, what = "with_call_id")
+    # or invisible characters, so they are refused here, where the mistake can be seen. max is the longest id taken.
+    def validate(id, what = "with_call_id", max: MAX_LENGTH)
       text = utf8(id)
-      return text.freeze if text && acceptable?(text)
+      return text.freeze if text && acceptable?(text, max)
 
-      raise ConfigurationError, "#{what} needs a String of 1-#{MAX_LENGTH} characters with no surrounding " \
+      raise ConfigurationError, "#{what} needs a String of 1-#{max} characters with no surrounding " \
                                 "whitespace or control or invisible characters, got #{Appendices.describe(id)}"
+    end
+
+    # The request id as a frozen UTF-8 String ("<call_id>.<n>", as an apprentice's report names it), under the same
+    # rules as a call id except for the room left for the suffix. what names the argument in the error.
+    def validate_request_id(id, what)
+      validate(id, what, max: MAX_REQUEST_ID_LENGTH)
     end
 
     # Logs, once per method, that a declared id came up again: its request ids then repeat, which makes feedback sent
@@ -165,8 +174,8 @@ module Squishling
     end
     private_class_method :utf8
 
-    def acceptable?(text)
-      !text.empty? && text.length <= MAX_LENGTH && !text.match?(EDGE_SPACE) && !text.match?(INVISIBLE)
+    def acceptable?(text, max = MAX_LENGTH)
+      !text.empty? && text.length <= max && !text.match?(EDGE_SPACE) && !text.match?(INVISIBLE)
     end
     private_class_method :acceptable?
   end
