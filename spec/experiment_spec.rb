@@ -1254,6 +1254,15 @@ RSpec.describe "Squishling experiments" do
         expect(log.string).not_to include(covered_notice)
         expect(JSON.parse(sole(chats).messages.first).dig("arguments", "text")).to eq("X")
       end
+
+      it "is still covered by squish! when the call doesn't pass the argument an arguments: transform names" do
+        chats, exposures = hand_off({ model: "opus" }, model: "haiku",
+          arguments: { hint: ->(value, **) { value.upcase } })
+
+        expect(exposures).to be_empty
+        expect(log.string).to include(covered_notice)
+        expect(JSON.parse(sole(chats).messages.first)["arguments"]).to eq("text" => "x")
+      end
     end
 
     it "runs a squish: rule, counting only the calls the two arms route differently" do
