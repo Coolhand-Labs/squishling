@@ -288,16 +288,6 @@ RSpec.describe "Squishling experiments" do
     end
 
     describe "challenger arguments:" do
-      it "is accepted alone, without any other setting" do
-        expect do
-          triage_class do
-            hypothesis "x", lowers: :cost
-            window ends_at: "2999-01-01"
-            challenger traffic_percent: 50, arguments: { text: ->(value, **) { value.upcase } }
-          end
-        end.not_to raise_error
-      end
-
       it "coerces a String argument name to a Symbol" do
         klass = triage_class do
           hypothesis "x", lowers: :cost
@@ -978,6 +968,19 @@ RSpec.describe "Squishling experiments" do
       expect(sent).to eq(["X", "x"])
       expect(challenger.priority).to eq("low")
       expect(champion.priority).to eq("high")
+    end
+
+    it "doesn't send an argument the caller didn't pass, even when the challenger declares a transform for it" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { hint: ->(value, **) { value.upcase } }
+      end
+      chats = stub_llm({ "priority" => "low" })
+
+      forced(klass) { klass.call(text: "x") }
+
+      expect(JSON.parse(chats.first.messages.first)["arguments"]).to eq("text" => "x")
     end
 
     it "instance_execs the transform against the receiver, given the full inputs hash" do

@@ -159,7 +159,7 @@ module Squishling
 
       def argument_shape_messages(arguments, names, open)
         arguments.flat_map do |name, transform|
-          Verifier::KeywordCheck.value_messages(transform, names, open)
+          Verifier::KeywordCheck.value_messages(transform, names, open, noun: "argument's value")
             .map { |message| "challenger arguments: #{name.inspect} #{message}" }
         end
       end

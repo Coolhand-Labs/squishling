@@ -169,7 +169,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared
   once per method, frozen) tests one challenger against the method as declared (the champion). The challenger is a
   `squish!` declared in advance (`Definition#for_challenger`, layered by the same `Layering#overlay` as `for_call`),
-  plus `squish:`, `implementation:`, `revert_on:`, and an `output_schema_override` that redeclares top-level fields
+  plus `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
+  one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a call assigned to the
+  challenger's share and only when the caller actually passed that argument, via `Experiment::Arms#resolved_inputs`
+  just before the request is built — never mutating the caller's inputs, so a reverted challenger's champion retry
+  still sees the original value), and an `output_schema_override` that redeclares top-level fields
   with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
   `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
   sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
@@ -408,7 +412,7 @@ report hook's keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadat
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The experiment surface is public too: `squish_experiment` (`on:`) and its block (`hypothesis` with
 `lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with
-`traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, and
+`traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, `arguments:`, and
 `output_schema_override` with the schema DSL), `Experiment::Hypothesis`, an outer-loop agent's optional
 `experiment(exposure)`, `experiment_ended(ending)`, and `experiment_running?(key, fingerprint)` with
 `OuterLoopAgent::Exposure`/`ExposureFacts`/`ExperimentEnd`,

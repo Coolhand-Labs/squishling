@@ -291,6 +291,13 @@ RSpec.describe Squishling::FieldValidation do
         .to include(a_string_matching(/validate: rule of file doesn't accept the method's inputs as keywords/))
     end
 
+    it "passes a rule with no keyword parameter of its own, when the method's inputs fill its second positional" do
+      klass.output_schema { string :file, validate: ->(value, inputs) { "bad" unless inputs[:files] == value } }
+      klass.class_eval { def call(files:) = files }
+
+      expect(Squishling.verify(klass)).to be_ok
+    end
+
     it "passes a sound rule" do
       expect(Squishling.verify(klass)).to be_ok
     end
