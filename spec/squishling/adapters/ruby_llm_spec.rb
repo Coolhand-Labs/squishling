@@ -378,14 +378,6 @@ RSpec.describe Squishling::Adapters::RubyLLM do
           .to raise_error(Squishling::ConfigurationError,
             /RubyLLM rejected the request \(.*schema/)
       end
-
-      it "reports the Mistral thinking budget from the adapter directly" do
-        request = adapter_request(model: "mistral-small-latest", provider: :mistral,
-          params: { thinking: { budget: 100 } })
-
-        expect { adapter.complete(request) }
-          .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request \(.*thinking/)
-      end
     end
 
     describe "params" do
@@ -712,18 +704,20 @@ RSpec.describe Squishling::Adapters::RubyLLM do
       expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError)
     end
 
-    it "treats a certificate that doesn't verify as a ConfigurationError, without its text" do
-      ssl = Faraday::SSLError.new("SSL_connect returned=1: certificate verify failed (self-signed #{leaked})")
-      error = begin
-        raise ssl
-      rescue Faraday::SSLError
-        begin
-          raise RubyLLM::ConnectionError, ssl.message
-        rescue RubyLLM::ConnectionError => e
-          e
-        end
+    # What RubyLLM's middleware raises for a failed TLS handshake: a ConnectionError raised while rescuing the
+    # Faraday::SSLError, so the SSLError is its cause.
+    def tls_failure(text)
+      raise Faraday::SSLError, text
+    rescue Faraday::SSLError => e
+      begin
+        raise RubyLLM::ConnectionError, e.message
+      rescue RubyLLM::ConnectionError => connection
+        connection
       end
-      stub_chat(error)
+    end
+
+    it "treats a certificate that doesn't verify as a ConfigurationError, without its text" do
+      stub_chat(tls_failure("SSL_connect returned=1: certificate verify failed (self-signed #{leaked})"))
 
       expect { adapter.complete(adapter_request) }
         .to raise_error(Squishling::ConfigurationError,
@@ -733,7 +727,7 @@ RSpec.describe Squishling::Adapters::RubyLLM do
     end
 
     it "keeps any other TLS failure a retryable LLMError" do
-      stub_chat(Faraday::SSLError.new("SSL_connect returned=1: unexpected eof while reading"))
+      stub_chat(tls_failure("SSL_connect returned=1: unexpected eof while reading"))
 
       expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError)
     end

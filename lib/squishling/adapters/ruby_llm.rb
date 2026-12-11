@@ -221,7 +221,8 @@ module Squishling
       # response body, so #cause is a sanitized stand-in (class, HTTP status, backtrace); the original is there only
       # with keep_cause: true. RubyLLM's own ConfigurationError, and the errors #build_chat, #apply_params, and #judge
       # convert, are local (they name a missing setting or a bad param and hold no provider response), so they are
-      # raised as they are and Ruby sets the original as their #cause.
+      # raised as they are and Ruby sets the original as their #cause (as for the ArgumentError #ask converts). The
+      # setup errors in RubyLLMSetupErrors go through #failure_for like any other, with the same sanitized #cause.
       def guarded(request)
         yield
       rescue ::RubyLLM::ConfigurationError => e
