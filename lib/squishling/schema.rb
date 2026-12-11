@@ -117,7 +117,10 @@ module Squishling
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
     end
 
+    # The typed result of data that passed #validate, from either path. An integral Float where the schema says
+    # `integer` (which JSON Schema accepts) becomes an Integer first, so both paths type a field the same.
     def build(data, squished:)
+      data = IntegerValues.call(@validator, data)
       result_class ? result_class.from_h(data, squished:) : data
     end
 
@@ -201,9 +204,7 @@ module Squishling
     end
 
     # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
-    def validators_source_of(schema_class)
-      WeakRef.new(schema_class) if schema_class.respond_to?(:squishling_field_validators)
-    end
+    def validators_source_of(klass) = (WeakRef.new(klass) if klass.respond_to?(:squishling_field_validators))
 
     # The json_schemer validator, with every pattern checked (see Patterns) and every $ref resolved now, so one that
     # points nowhere (a remote URI, a missing $defs entry) fails at build and in Squishling.verify, not on the first
