@@ -137,7 +137,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   experiment exposure's `error_message`, set only when a challenger reverted (a Squishling error's message;
   for an error of the developer's own that `revert_on:` names, only its class name, never its message). An outer-loop agent's
   `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
-  that method on purpose (see the outer-loop agent bullet). Error
+  that method on purpose (see the outer-loop agent bullet). `Squishling.record_outcome` is the one other way: the
+  app hands it the answer a person chose and, if it likes, the apprentice's result it kept from a report, so Squishling
+  reads no output for it (see the outer-loop agent bullet). Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
   `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
@@ -321,7 +323,19 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   caller, so `around`'s `Call`/`Usage` never carry output, and output still leaves only through `InvalidOutputError#raw`,
   `squawk`, an agent's deliberate `report`, and an apprentice's `report:`. The
   `Call` also holds `call_id`/`request_id`/`apprentice`, and an outer-loop agent's optional `apprentice(review)` gets the Ruby
-  result (see the apprentice bullet), never the model's output. An optional `invalid_output(rejection)` gets an
+  result (see the apprentice bullet), never the model's output. An optional `outcome(outcome)` gets an
+  `OuterLoopAgent::Outcome` when the app calls `Squishling.record_outcome(chosen:, request_id:, call_id:, apprentice:, person:)`
+  (what a person did with an apprentice call: exactly one of the request an apprentice's report named or the call id
+  the app gave the call, the answer they chose, and
+  the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose; an invalid `request_id`
+  (not a String of 1-255 characters without surrounding whitespace or control or invisible characters; a `call_id` is
+  held to `CallId.validate`'s 1-250), naming neither or both, a nil
+  `chosen`, or a `person` that is not a String or Integer is a `ConfigurationError`, raised on the caller's thread, and
+  with no agent that defines `outcome` it is a no-op). Squishling keeps no state for it: the app keeps the id it names
+  the call by (its own `call_id`, or the report's `request_id`), since a person acts later, often in another process.
+  The Coolhand outer-loop agent sends it from its
+  background worker as `creator_type: "human"` feedback with `chosen` as `revised_output` and `apprentice` as
+  `original_output`, and no sentiment; `Testing::OuterLoopAgent` forwards it. An optional `invalid_output(rejection)` gets an
   `OuterLoopAgent::Rejection` for each response that failed the output check (request id, where it sat, and the
   `InvalidOutputError::Detail` messages that went back to the model, never the response; a `model_derived?` message
   can quote a key name the model chose, and a developer's own message whatever it interpolates); the Coolhand
@@ -340,7 +354,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   raised while the call is failing and an `experiment_ended` (or the squawk sinks of its end report): those are logged
   by class and never raised. With `outer_loop_agent` nil, the Coolhand outer-loop agent is used when
   the `coolhand` gem is loaded and configured (no gem dependency, and it must never break a call it can't declare).
-  Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `invalid_output`, `report`,
+  Responsibilities are split: core calls an agent's optional hooks (`apprentice`, `outcome`, `invalid_output`, `report`,
   `experiment`, `experiment_ended`, `experiment_running?`) only when it defines them, and holds no rule of any one agent's backend (an
   experiment key Coolhand can't take is the Coolhand agent's to skip, not a core error). The Coolhand outer-loop agent is
   failsafe: it feature-detects each coolhand gem feature before using it, and anything the gem raises outside the
@@ -418,7 +432,8 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `RateLimitError#retry_after`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and
 `VerificationError#report`/`problems`). The apprentice surface is public too: `Squishling::Apprentice.drain`, `Apprentice::ThreadRunner` (`size:`,
-`max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, the
+`max_queue:`, `name:`, `call`, `drain`, `pending`), `Apprentice::Review`, an outer-loop agent's optional `apprentice(review)`, `Squishling.record_outcome` (`chosen:`,
+`request_id:` or `call_id:`, `apprentice:`, `person:`) with an outer-loop agent's optional `outcome(outcome)` and `OuterLoopAgent::Outcome`, the
 report hook's keywords (`ruby:`, `llm:`, `match:`, `outcome:` with `Apprentice::OUTCOMES`, `error:`, `inputs:`, `metadata:`), and the squawk `metadata` keys
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The experiment surface is public too: `squish_experiment` (`on:`, `goal:`) and its block (`hypothesis` with

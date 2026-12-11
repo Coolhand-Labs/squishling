@@ -31,6 +31,7 @@ require_relative "squishling/keyword_hook"
 require_relative "squishling/squawk"
 require_relative "squishling/outer_loop_agent"
 require_relative "squishling/outer_loop_agents/coolhand_experiments"
+require_relative "squishling/outer_loop_agents/coolhand_outcomes"
 require_relative "squishling/outer_loop_agents/coolhand"
 require_relative "squishling/outer_loop_agents/coolhand_request"
 require_relative "squishling/outer_loop_agents/coolhand_status"
@@ -74,6 +75,7 @@ require_relative "squishling/apprentice"
 require_relative "squishling/apprentice/shadow"
 require_relative "squishling/apprentice/thread_runner"
 require_relative "squishling/call_id"
+require_relative "squishling/outcomes"
 require_relative "squishling/judge"
 require_relative "squishling/rescue"
 require_relative "squishling/router"
@@ -111,6 +113,21 @@ module Squishling
       raise ConfigurationError, "with_call_id needs a block" unless block_given?
 
       CallId.with(call_id, &)
+    end
+
+    # Reports what a person did with an apprentice call: the answer they chose (chosen:, a typed result or a Hash of
+    # the method's output fields, nil fields for "none of them"). Name the call by exactly one of request_id: (the
+    # shadow request that produced the apprentice's result, the apprentice report's metadata[:request_id]) or call_id:
+    # (the id you gave the call with with_call_id or a call_id: declaration, so there is nothing to store from the
+    # report; it attaches the outcome to the call as a whole, which needs a Coolhand server that resolves a call id).
+    # apprentice: is the report's llm:, if you kept it. The Coolhand outer-loop agent sends it as feedback from a person
+    # (creator_type "human") with chosen as the revised output, which a comparison of the apprentice and the Ruby
+    # trusts as the answer that was right. person: is your own id for them. Report what the person chose, not which
+    # side it matched. A no-op without an outer-loop agent that takes outcomes. Returns nil. Raises ConfigurationError
+    # for naming neither or both, an id Coolhand can't take, a nil chosen, an answer JSON can't hold, or a person that
+    # isn't a String or Integer. See docs/apprentice.md.
+    def record_outcome(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
+      Outcomes.record(chosen:, request_id:, call_id:, apprentice:, person:)
     end
 
     def reset_config!
