@@ -80,20 +80,13 @@ module Squishling
     end
 
     # A local reference's target is checked wherever it sits in the document, even outside the keywords walked above.
+    # It is visited under its canonical path, so a reference spelled with escapes and the walk reach it as one place.
     def follow(ref)
       return unless ref.is_a?(String) && ref.start_with?("#/")
 
-      target = pointer(ref)
-      visit(target, ref) if target
-    end
-
-    def pointer(ref)
-      ref.delete_prefix("#/").split("/", -1).reduce(@root) do |node, token|
-        node = step(node, unescape(token))
-        return nil if node.nil?
-
-        node
-      end
+      tokens = ref.delete_prefix("#/").split("/", -1).map { |token| unescape(token) }
+      target = tokens.reduce(@root) { |node, token| node && step(node, token) }
+      visit(target, join("#", *tokens))
     end
 
     def step(node, token)

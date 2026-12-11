@@ -131,6 +131,15 @@ RSpec.describe Squishling::SchemaStrictness do
         .to include("# doesn't list a in `required`", "# must set `additionalProperties: false`")
     end
 
+    it "reports an object once when a $ref spells its path with escapes" do
+      lax = strict_object.except("required")
+      raw = root_with({ "$ref" => "#/$defs/a~1b%20c" }).merge("$defs" => { "a/b c" => lax })
+      message = refusal_of(raw)
+
+      expect(message.scan("doesn't list a, n in `required`").size).to eq(1)
+      expect(message).to include("#/$defs/a~1b c doesn't list")
+    end
+
     it "ends on a schema that refers back to itself, reporting each object once" do
       raw = strict_object.except("additionalProperties").merge("$defs" => { "again" => { "$ref" => "#" } })
       raw["properties"] = { "a" => { "type" => "string" }, "n" => { "$ref" => "#/$defs/node" } }

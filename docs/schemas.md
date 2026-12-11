@@ -112,8 +112,10 @@ output_schema isn't strict: # doesn't list n in `required`; #/properties/home mu
 ```
 
 - **Where it looks:** the root, every nested property, array `items` (and `prefixItems`), `$defs`/`definitions`, every
-  `anyOf`/`oneOf`/`allOf` branch (the branch of an `optional` included), `not`, and every `$ref` target inside the
-  schema, wherever it is kept. A `$defs` entry that nothing refers to is checked too, because it is sent to the provider.
+  `anyOf`/`oneOf`/`allOf` branch (the branch of an `optional` included), and every `$ref` target inside the schema,
+  wherever it is kept. Any other place a schema can sit (`not`, `contains`, `propertyNames`, `additionalItems`) is checked
+  the same way, since it is sent to the provider as written. A `$defs` entry that nothing refers to is checked too, for
+  the same reason.
 - **What it accepts:** `additionalProperties: false` only. `true`, a schema, or no keyword at all are refused, and so is
   `patternProperties` next to `properties`, since both allow keys the result would drop.
 - **"Not provided":** make the field nullable instead of leaving it out: `type: ["string", "null"]`, or

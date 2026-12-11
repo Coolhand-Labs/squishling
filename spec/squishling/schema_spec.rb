@@ -279,17 +279,14 @@ RSpec.describe Squishling::Schema do
     end
 
     it "uses the first referenced schema with its own result fields" do
-      string = { "type" => "string" }
       alias_schema = {
-        "$ref" => "#/$defs/address", "type" => "object", "properties" => { "label" => string, "city" => string }
+        "$ref" => "#/$defs/address", "type" => "object", "properties" => { "label" => { "type" => "string" } }
       }
-      both = address.merge("properties" => { "city" => string, "label" => string }, "required" => %w[city label])
-      schema = { "$ref" => "#/$defs/alias", "$defs" => { "alias" => alias_schema, "address" => both } }
-      compiled = compile(schema)
+      schema = { "$ref" => "#/$defs/alias", "$defs" => { "alias" => alias_schema, "address" => address } }
+      # Each strict schema forbids the other's keys, so no output satisfies both; the result is typed, not validated.
       data = { "city" => "Oslo", "label" => "home" }
 
-      expect(compiled.validate(data)).to be_empty
-      expect(compiled.build(data, squished: true).to_h.keys).to eq(%i[label city])
+      expect(build(schema, data).to_h).to eq(label: "home")
     end
 
     # What a chain is typed as when a $ref has fields of its own next to it. These already had a type, so they keep it.
