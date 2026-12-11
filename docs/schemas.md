@@ -203,7 +203,8 @@ never a line, so `^[a-z0-9-]+$` refuses `"ok\nrm -rf /"` and `"ok\n"`. (Ruby's o
 break, which would let a model smuggle text after a newline past the check.)
 
 Ruby-only syntax isn't ECMA-262: `\A`, `\z`, `\Z`, `\h`, POSIX classes such as `[[:alpha:]]`, inline flags such as
-`(?i)`, atomic groups, possessive quantifiers, and `(?#...)` comments. A schema that uses one raises a
+`(?i)` and `(?i:...)`, atomic groups, possessive quantifiers, `(?#...)` comments, and `\G`, `\R`, and `\X`. (Lookahead,
+lookbehind, and named groups are fine.) A schema that uses one raises a
 `ConfigurationError` that names the pattern and its place in the schema (for example
 `#/properties/slug/pattern`) when it is built, so it also shows up in `Squishling.verify`, never on a call. Write the
 ECMA-262 form instead: `^`/`$` for `\A`/`\z`, `[0-9a-fA-F]` for `\h`, `\p{L}` or `[A-Za-z]` for `[[:alpha:]]`.

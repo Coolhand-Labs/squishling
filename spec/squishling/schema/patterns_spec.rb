@@ -140,6 +140,15 @@ RSpec.describe Squishling::Schema::Patterns do
       end
     end
 
+    it "reads a field named pattern in a dependency map as a name, not a keyword" do
+      required = { "type" => "object", "properties" => { "pattern" => { "type" => "string" } },
+                   "dependentRequired" => { "pattern" => ["flags"] }, "dependencies" => { "pattern" => ["flags"] } }
+      schemas = { "dependentSchemas" => { "pattern" => { "required" => ["flags"] } } }
+
+      expect { Squishling::Schema::Patterns.check!(required) }.not_to raise_error
+      expect { Squishling::Schema::Patterns.check!(schemas) }.not_to raise_error
+    end
+
     it "raises a ConfigurationError for a pattern that isn't a String" do
       [5, nil, ["a"]].each do |pattern|
         expect { schema_for(with_property({ "type" => "string", "pattern" => pattern })) }

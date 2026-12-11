@@ -8,8 +8,9 @@ module Squishling
     # the first reply), so the whole tree is walked here: an unsupported pattern fails when the schema is built, and in
     # Squishling.verify, never on a call.
     module Patterns
-      # Keywords whose value is a map of names to schemas: a name in it is data, never a keyword.
-      SCHEMA_MAPS = (Schema::SCHEMA_MAPS + %w[dependentSchemas]).freeze
+      # Keywords whose value is a map of names to schemas (or, in dependentRequired and the older dependencies, to lists
+      # of names): a name in it is data, never a keyword, so a field called `pattern` is no pattern.
+      SCHEMA_MAPS = (Schema::SCHEMA_MAPS + %w[dependentSchemas dependentRequired dependencies]).freeze
       # Keywords whose value is literal data, never a schema.
       DATA_KEYWORDS = Schema::DATA_KEYWORDS
 
@@ -58,7 +59,7 @@ module Squishling
       rescue JSONSchemer::InvalidEcmaRegexp, RegexpError => e
         raise ConfigurationError,
           "output_schema pattern #{pattern.inspect} at #{path} isn't a valid ECMA-262 regular expression " \
-          "(#{e.message}); JSON Schema patterns can't use Ruby-only syntax such as (?i), lookbehind, \\h, or " \
+          "(#{e.message}); JSON Schema patterns can't use Ruby-only syntax such as (?i), \\A, \\h, or " \
           "atomic groups"
       end
     end
