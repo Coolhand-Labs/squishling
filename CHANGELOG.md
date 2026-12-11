@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-11
+
+Apprentice mode grows up. A shadow run is now tagged as an arm of its own, can classify how the two answers disagree,
+reaches Coolhand as a paired exposure with latency, tokens and both answers, can state the goal it serves, and can learn
+from what a person actually chose (`Squishling.record_outcome`). Experiments gain `goal:` and a challenger can transform
+one argument's value for its share of traffic. Read **Changed** before upgrading: with the Coolhand agent, an apprentice
+now sends the Ruby result (`baseline_output`) on every shadow run by default, and a custom harness's judgment judge can no
+longer set `state` or `questions`.
+
+### Added
+
+- `Squishling.record_outcome(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)` reports what a person
+  did with an apprentice call. An agreement rate can't say which answer was right; what a person chose can. Exactly one of
+  `request_id:` (from the report's `metadata[:request_id]`) or `call_id:` (the id you gave the call) names the call. An
+  outer-loop agent receives it through an optional `outcome(outcome)` hook (`OuterLoopAgent::Outcome`), and it does nothing
+  when no agent defines one. Bad arguments raise `ConfigurationError` on the caller's thread with messages that never echo
+  a value. The Coolhand agent sends it from its background worker as `creator_type: "human"` feedback (`chosen` as
+  `revised_output`, `apprentice` as `original_output`, `client_unique_id` set to the request or call id). The `call_id:`
+  form relies on Coolhand's server resolving a call id to the apprentice's accepted request; `request_id:` works on any
+  server. `Testing::OuterLoopAgent` forwards it. Squishling keeps no state, so keep whichever id you use. See
+  [Apprentice mode](docs/apprentice.md#reporting-what-a-person-did) and [Coolhand](docs/coolhand.md#reporting-what-a-person-did). (#220)
+- `apprentice_mode:` takes an optional `key:`, a Proc that extracts the answer from a typed result, and each shadow run
+  then gets an `outcome` from `Squishling::Apprentice::OUTCOMES`: `:same`, `:both_empty`, `:baseline_only`,
+  `:apprentice_only`, `:different` or `:apprentice_error`. "The model found an answer where Ruby found none" is a coverage
+  gain and "they picked different answers" is an error, and the two call for different actions. Without `compare:`, `key:`
+  decides `match:`; with both, `compare:` decides `match:` and `key:` only the outcome. The report hook gets an `outcome:`
+  keyword (hooks get only the keywords they declare), and `Testing::ApprenticeCapture::Report` an `outcome`. A raising
+  `key:` is absorbed like a raising `compare:`: it goes to `error:` and the caller still gets the Ruby result.
+  `Squishling.verify` checks the shape of `key:`. (#211)
+- The Coolhand agent reports each apprentice shadow run as a paired exposure of a shadow test, with a coolhand gem that has
+  `Coolhand.experiment_service`: one `experiment.registered` per process and fingerprint (`traffic_mode: "shadow"`, a
+  code baseline, the apprentice's settings) and one `experiment.exposure` per shadow run, carrying `match`, `outcome`,
+  `latency_ms`, `baseline_latency_ms`, the class (never the message) of any `error`, `tokens` and `attempts`. A failed run is
+  sent with `match: null`; a `when:` skip sends nothing, and the like/dislike feedback is still sent, so an older server keeps
+  working. `Apprentice::Review` gains `outcome`, `experiment`, `fingerprint`, `settings`, `request_ids`, `latency_ms`,
+  `baseline_latency_ms`, `tokens`, `occurred_at` and `report_baseline_output`, all defaulted. `config.apprentice_report_baseline_output = false`,
+  or `apprentice_mode: { report_baseline_output: false }` on a class or method, keeps the Ruby result in the process. See
+  [Coolhand](docs/coolhand.md#shadow-tests-paired-exposures). (#212)
+- An apprentice's shadow requests are tagged like an experiment arm of their own: experiment `"Class#method:apprentice"`,
+  arm `:apprentice`, and a 12-hex fingerprint of what the shadow run sends and how its output is checked. A served call of
+  the same method carries no tag, so a workload's served and shadow traffic can finally be told apart. The tags reach
+  `Call#experiment`/`arm`/`fingerprint`, `squawk` metadata, `Testing::Request#arm` (which can now be `:apprentice`) and the
+  Coolhand agent's `with_context`; the `(apprentice)` workload description stays for older servers. (#210)
+- `goal:` on `apprentice_mode:` and on `squish_experiment name, on:, goal:` states, in a sentence or two, what decision a
+  test informs and what a mistake costs. It is checked when the class loads (valid text, not blank, at most 2,000
+  characters), carried to outer-loop agents on `Exposure#goal` and `Apprentice::Review#goal`, and sent by the Coolhand agent
+  as a top-level `goal` of `experiment.registered` for both split and shadow tests. It is not part of any fingerprint, so
+  rewording it doesn't start a new test, and it goes to Coolhand's experiment advisor, so keep secrets out of it. (#215)
+- A challenger takes `arguments:`, a Hash of argument name => Proc: on a call the challenger actually serves, each named
+  argument's value is replaced by the Proc's return just before the request is built. It tests how an argument was derived
+  upstream (say, a different text-extraction strategy for a scraped page) rather than how the call is made. The Proc is run
+  on the receiver with the value and the inputs, like a field's `validate:` rule; the champion, and a reverted challenger's
+  retry on the champion, see the original values. A key that names no argument of the method is a `ConfigurationError`
+  when the class loads, or a `Squishling.verify` problem when the method isn't declared yet. It counts as a change for the
+  "challenger changes nothing" guard and is part of the fingerprint. See [Experiments](docs/experiments.md). (#219)
+
+### Changed
+
+- **Behavior change:** with the Coolhand outer-loop agent and a coolhand gem that has `experiment_service`, every apprentice
+  shadow run sends the Ruby result to Coolhand as the exposure's top-level `baseline_output`, matches included (over 64KB
+  serialized it is dropped and `baseline_output_truncated: true` is sent instead). Before, the Ruby result left the
+  process only as `revised_output` on a mismatch's feedback. Coolhand needs both paths' results to compare them, so this is
+  on by default; the result is your method's output, which can be your users' data. To keep it in the process, set
+  `config.apprentice_report_baseline_output = false`, or `apprentice_mode: { report_baseline_output: false }` on a class or
+  method (a method's setting wins over its class's, and either over the config's). Where it is `false`, no exposure has
+  `baseline_output`, a mismatch's feedback has no `revised_output`, and no outer-loop agent's review carries it. (#212)
+- **Behavior change:** `run.judge` refuses `state` and `questions` in a `:judgment` judge's `params` when it resolves the
+  judge, with the check a `:judged_squishsum` declaration already makes. A custom harness whose judgment judge set one of
+  them worked as far as Squishling and RubyLLM were concerned and is now refused; remove the key, since Squishling sends the
+  judgment's input itself. Chat judges are not limited by it. See [Harnesses](docs/harnesses.md). (#178, thanks @yorzi)
+
+### Internal
+
+- Dependency bumps: webmock 4.3 (#206) and `ruby/setup-ruby` 1.348.0 (#205).
+
+### Thanks
+
+- Thank you to @yorzi for #178 (a custom harness's judgment judge can no longer set the reserved `state` and `questions` params).
+
 ## [0.9.0] - 2026-12-07
 
 Experiments: `squish_experiment` tests one change to a squished method (a model, a prompt, a harness, or which code

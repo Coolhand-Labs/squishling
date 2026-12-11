@@ -243,19 +243,19 @@
 </header>
 
 <aside class="release" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.9.0 · <time datetime="2026-12-07">December 7, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.9.0 lets you test a
-  change to a squished method on a slice of live traffic, and closes a few gaps in what provider params and arguments
-  can do.</p>
+  <p class="kicker">Latest release · v0.10.0 · <time datetime="2026-12-11">December 11, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.10.0 makes apprentice
+  mode a real way to retire Ruby code: it shows how the model and your code disagree, what it costs, and which of them a
+  person actually chose.</p>
   <ul>
-    <li>🧪 <strong>Test a change on live traffic:</strong> <code>squish_experiment</code> runs a challenger (another model, prompt, harness, or Ruby code) against your method for a set window, tags every request with its arm, and reverts to the champion if the challenger fails</li>
-    <li>🛑 <strong>Stop an experiment early:</strong> an outer-loop agent can end one before its window closes, and the Coolhand agent does so when Coolhand concludes or cancels it</li>
-    <li>🔒 <strong>Reserved params, any letter case:</strong> <code>Tools</code> or <code>Response_Format</code> can no longer sneak past the check, and more request-owning keys are reserved (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🎯 <strong>Arguments bound as Ruby binds them:</strong> a required parameter after an optional or a splat now gets its own value in the provider input and hooks (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>✅ <strong>Smarter verification:</strong> <code>Squishling.verify</code> accepts a Ruby challenger for a pure LLM method (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> a param that used a reserved name in another letter case, or <code>conversation</code>, <code>previous_response_id</code>, <code>prompt</code> or <code>output_format</code>, now raises, and an OpenAI-compatible timeout over 24 hours is refused</li>
+    <li>🧑‍⚖️ <strong>Learn what a person chose:</strong> <code>Squishling.record_outcome</code> reports which answer a person picked, so a comparison can say who was right, not just how often the two agreed</li>
+    <li>🔍 <strong>See how they disagree:</strong> an optional <code>key:</code> classifies each shadow run as same, both empty, Ruby only, model only, different, or failed</li>
+    <li>📊 <strong>Paired shadow tests in Coolhand:</strong> each shadow run reports both answers, latency, tokens and failures, and shadow requests carry an arm of their own</li>
+    <li>🎯 <strong>State the goal:</strong> <code>goal:</code> on <code>apprentice_mode</code> and <code>squish_experiment</code> says what decision a test informs and what a mistake costs</li>
+    <li>🧪 <strong>Test how an argument is derived:</strong> a challenger's <code>arguments:</code> transforms one argument's value for its share of traffic</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> the Coolhand agent now sends the Ruby result (<code>baseline_output</code>) on every shadow run unless you set <code>report_baseline_output: false</code>, and a custom harness's judgment judge can no longer set <code>state</code> or <code>questions</code> (<a href="https://github.com/yorzi">@yorzi</a>)</li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.9.0">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.10.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 
