@@ -161,6 +161,14 @@ RSpec.describe Squishling::Schema::Patterns do
       slug = { "type" => "string", "pattern" => "\\h" }
       raw = with_property({ "$ref" => "#/x-defs/slug" }, "x-defs" => { "slug" => slug })
 
+      expect { schema_for(raw) }
+        .to raise_error(Squishling::ConfigurationError, /has a pattern that can't be used.*\\h.*ECMA-262/)
+    end
+
+    it "refuses a pattern in a default that a $ref leads into" do
+      raw = with_property({ "$ref" => "#/properties/w/default" })
+      raw["properties"]["w"] = { "default" => { "type" => "string", "pattern" => "\\h" } }
+
       expect { schema_for(raw) }.to raise_error(Squishling::ConfigurationError, /ECMA-262/)
     end
 
