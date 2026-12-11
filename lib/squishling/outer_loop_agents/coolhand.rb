@@ -231,16 +231,16 @@ module Squishling
         return if review.request_id.nil? || review.match.nil?
         return unless self.class.client_ids? && ::Coolhand.respond_to?(:feedback_service)
 
-        revised = !review.match && review.report_baseline_output
+        revised, oversized = ExperimentPayloads.revision(review)
         ::Coolhand.feedback_service.create_feedback({
           client_unique_id: review.request_id,
           sentiment: review.match ? "like" : "dislike",
           explanation: "#{review.label}'s Ruby implementation " \
-                       "#{review.match ? 'returned the same result' : 'returned the revised output'} " \
-                       "(Squishling apprentice)",
+                       "#{review.match ? 'returned the same result' : 'returned the revised output'}" \
+                       "#{' (too large to include)' if oversized} (Squishling apprentice)",
           creator_unique_id: REPORTER,
           creator_type: CREATOR_TYPE,
-          revised_output: (JSON.generate(review.ruby) if revised)
+          revised_output: revised
         }.compact)
       end
       private :send_review

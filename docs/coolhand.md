@@ -138,7 +138,7 @@ accepted:
 | Shadow run | Feedback |
 |---|---|
 | The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures)) |
+| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, which the explanation then notes as "too large to include") |
 | The shadow run failed, or `compare:` or `key:` raised | none |
 
 "Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
@@ -292,10 +292,13 @@ sends feedback on a `client_unique_id`:
 |---|---|
 | `client_unique_id` | `request_id:`, the apprentice report's `metadata[:request_id]` (`"<call_id>.<n>"`; `.2` or higher after a retry), or the `call_id:` you gave the call, which Coolhand resolves to the apprentice's accepted request |
 | `creator_type` | `"human"` (the feedback above is `"agent"`, so Coolhand doesn't count it as a person's verdict) |
-| `revised_output` | `chosen:` as JSON, in the shape the method's `output_schema` describes, with `null` for "none of them" |
+| `revised_output` | `chosen:` as JSON, in the shape the method's `output_schema` describes, with `null` for "none of them" (plain data, at most 64KB, or `record_outcome` raises) |
 | `original_output` | `apprentice:` as JSON, when given |
 | `creator_unique_id` | `person:`, when given |
 | `explanation` | a fixed note that a person chose the answer |
+
+`chosen:` is what your app passes in, so [`report_baseline_output: false`](#shadow-tests-paired-exposures) doesn't hold it back
+(see [Reporting what a person did](apprentice.md#reporting-what-a-person-did)): pass only what you mean to share.
 
 There is no `sentiment`: whether the choice matched the Ruby or the apprentice is for Coolhand to work out from the outputs. It
 goes from the same background worker as [validation feedback](#validation-feedback), so the person's own request never waits

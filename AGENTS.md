@@ -139,7 +139,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
   that method on purpose (see the outer-loop agent bullet). `Squishling.record_outcome` is the one other way: the
   app hands it the answer a person chose and, if it likes, the apprentice's result it kept from a report, so Squishling
-  reads no output for it (see the outer-loop agent bullet). Error
+  reads no output for it (see the outer-loop agent bullet). That is the app's own disclosure and is never gated by
+  `report_baseline_output:`/`config.apprentice_report_baseline_output` (the call names no definition, and where the
+  person kept the Ruby answer `chosen` is that answer), so an app that opted a method out passes `record_outcome` only
+  what it means to share. Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
   `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
@@ -327,10 +330,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `OuterLoopAgent::Outcome` when the app calls `Squishling.record_outcome(chosen:, request_id:, call_id:, apprentice:, person:)`
   (what a person did with an apprentice call: exactly one of the request an apprentice's report named or the call id
   the app gave the call, the answer they chose, and
-  the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose; an invalid `request_id`
+  the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose, read the way any named
+  input is (`Payload.jsonify`, no sanitizers: `to_squishling` is honoured, a non-plain object, a file, a cycle, or
+  nesting past 100 levels is refused, and each is held to `OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES`, 64KB of JSON, the
+  same cap an exposure's `baseline_output` has; a mismatch's feedback `revised_output` over it is left out, with
+  "(too large to include)" in the explanation); an invalid `request_id`
   (not a String of 1-255 characters without surrounding whitespace or control or invisible characters; a `call_id` is
   held to `CallId.validate`'s 1-250), naming neither or both, a nil
-  `chosen`, or a `person` that is not a String or Integer is a `ConfigurationError`, raised on the caller's thread, and
+  `chosen`, an answer that fails the checks above, or a `person` that is not a String or Integer is a `ConfigurationError`
+  (never echoing a value), raised on the caller's thread, and
   with no agent that defines `outcome` it is a no-op). Squishling keeps no state for it: the app keeps the id it names
   the call by (its own `call_id`, or the report's `request_id`), since a person acts later, often in another process.
   The Coolhand outer-loop agent sends it from its

@@ -327,6 +327,33 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       }])
     end
 
+    it "leaves a mismatch's revised output out when it is over 64KB, and says so, rather than cut it" do
+      klass.class_eval { def call(**) = { priority: "high", team: "x" * (64 * 1024) } }
+      stub_const("Coolhand", coolhand_with_ids)
+      stub_llm(low)
+
+      klass.call(text: "site down")
+
+      expect(sole(feedback)).to include(sentiment: "dislike")
+      expect(sole(feedback)).not_to have_key(:revised_output)
+      expect(sole(feedback)[:explanation]).to eq(
+        "TicketTriage#call's Ruby implementation returned the revised output (too large to include) " \
+        "(Squishling apprentice)"
+      )
+    end
+
+    it "sends a revised output that is exactly 64KB" do
+      stub_const("Coolhand", coolhand_with_ids)
+      stub_llm(low)
+      max = Squishling::OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
+      size = max - '{"priority":"high","team":""}'.bytesize
+      klass.class_eval { define_method(:call) { |**| { priority: "high", team: "x" * size } } }
+
+      klass.call(text: "site down")
+
+      expect(sole(feedback)[:revised_output].bytesize).to eq(max)
+    end
+
     it "keeps feedback linked when the workload, or just its template, can't be declared" do
       stub_const("Coolhand", coolhand_with_ids)
       ["A" * 300, "A" * 245, "Doubled//Slash"].each do |name|
@@ -413,6 +440,25 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
         explanation: "A person chose this answer (Squishling apprentice outcome)",
         revised_output: '{"priority":"high","team":null}', original_output: '{"priority":"low","team":"api"}'
       }])
+    end
+
+    it "sends chosen: even where the Ruby result is kept in the process, since the app passed it on purpose" do
+      Squishling.configure { |c| c.apprentice_report_baseline_output = false }
+
+      sent = settled { Squishling.record_outcome(call_id: "ticket-123", chosen: { priority: "low", team: nil }) }
+
+      expect(sole(sent)).to include(revised_output: '{"priority":"low","team":null}')
+    end
+
+    it "sends nothing for an answer that is refused" do
+      sent = settled do
+        expect { Squishling.record_outcome(call_id: "t", chosen: Object.new) }
+          .to raise_error(Squishling::ConfigurationError, /Object can't be sent as JSON/)
+        expect { Squishling.record_outcome(call_id: "t", chosen: { team: "x" * (64 * 1024) }) }
+          .to raise_error(Squishling::ConfigurationError, /chosen: is over 65536 bytes/)
+      end
+
+      expect(sent).to be_empty
     end
 
     it "names only the call when given a call id, so the server can resolve it to the accepted request" do
