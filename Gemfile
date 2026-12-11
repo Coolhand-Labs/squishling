@@ -7,7 +7,7 @@ gemspec
 
 group :development, :test do
   gem "bundler-audit", "~> 0.9", require: false
-  gem "coolhand", "~> 0.14", require: false # examples/coolhand_example.rb and the declarable? parity spec
+  gem "coolhand", "~> 0.15", require: false # examples/coolhand_example.rb and the declarable? parity spec
   gem "exhale", "~> 0.2", require: false
   gem "ostruct", "~> 0.6", require: false # the OpenStruct argument spec; no longer a default gem on Ruby 4.0
   gem "simplecov", require: false

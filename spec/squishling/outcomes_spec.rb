@@ -274,6 +274,13 @@ RSpec.describe Squishling::Outcomes do
       expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: Object.new) }
         .to raise_error(Squishling::ConfigurationError, /person: must be a String or Integer/)
     end
+
+    it "refuses a person that is not text a client id can hold, without echoing it" do
+      ["\xFF", "a\nb", "zero\u200Bwidth", "x" * 251].each do |person|
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person:) }
+          .to raise_error(Squishling::ConfigurationError, /person: must be valid text of at most 250 characters/)
+      end
+    end
   end
 
   describe "without an outer-loop agent that takes outcomes" do

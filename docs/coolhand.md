@@ -200,7 +200,7 @@ end date.
   "baseline": { "type": "code", "label": "TicketTriage#call" },
   "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
   "window": { "starts_at": "2026-12-08T09:14:02.000Z" },
-  "squishling_version": "0.9.0",
+  "squishling_version": "0.10.0",
   "sent_at": "2026-12-08T09:14:02.000Z"
 }
 ```
@@ -441,7 +441,7 @@ requests use the champion's templates, so the fingerprint, not a template, names
   "traffic_percent": 20.0,
   "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
   "squawk_on_end": false,
-  "squishling_version": "0.9.0",
+  "squishling_version": "0.10.0",
   "sent_at": "2026-12-01T09:14:02.000Z"
 }
 ```

@@ -132,6 +132,24 @@ RSpec.describe "Squishling apprentice mode" do
       expect(reports.map { |report| report[:inputs] }).to eq([{ text: "shadow: site down" }])
     end
 
+    it "returns the Ruby result and still reports when it is data JSON can't hold" do
+      reported = []
+      nan = Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: { report: ->(**report) { reported << report } }
+        purpose "Measure the ticket."
+
+        def self.to_s = "Measure"
+
+        def call(text:) = text.empty? ? 0.0 : Float::NAN
+      end
+      stub_llm(low)
+
+      expect(nan.call(text: "site down")).to be_nan
+      expect(reported.size).to eq(1)
+    end
+
     it "gets the reports the hook names, and only those" do
       seen = []
       klass.squishling(apprentice_mode: { report: ->(match:, metadata:) { seen << [match, metadata[:label]] } })
