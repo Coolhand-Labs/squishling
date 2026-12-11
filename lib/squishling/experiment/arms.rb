@@ -24,8 +24,10 @@ module Squishling
       end
 
       # What squawk metadata says about the experiment the call is part of (an outer-loop agent's Call gets all but
-      # rescued:), or nothing outside one. rescued: is true when the champion answers after the challenger failed.
+      # rescued:), or nothing outside one. rescued: is true when the champion answers after the challenger failed. An
+      # apprentice's shadow run is tagged as its own arm (see Definition#apprentice_tags).
       def experiment_tags
+        return apprentice_tags if apprentice_run
         return {} unless @trial
 
         { experiment: @trial.key, arm: @arm, fingerprint: @trial.fingerprint,

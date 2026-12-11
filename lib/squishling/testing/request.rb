@@ -15,7 +15,8 @@ module Squishling
     # escalation a new one. adapter is the name the step picked (nil for the default adapter). reply is the
     # Adapter::Response, or the error raised instead. cache is the prompt caching
     # asked for: false, or a Hash of options. apprentice is true for the requests of an apprentice's shadow run. arm is
-    # the experiment arm that made the request (:champion or :challenger), nil outside an experiment.
+    # the experiment arm that made the request (:champion or :challenger, or :apprentice for a shadow run's), nil
+    # otherwise.
     Request = Data.define(:label, :type, :role, :sample, :attempt, :attempts, :model, :provider, :params,
       :system_prompt, :output_schema, :messages, :conversation, :payload, :reply, :cache, :adapter, :apprentice,
       :arm) do

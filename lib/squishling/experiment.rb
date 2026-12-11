@@ -104,6 +104,10 @@ module Squishling
         end
       end
 
+      # A short, stable digest of a treatment (plain data, see .plain): the same settings give the same fingerprint in
+      # every process. Used for a challenger and for an apprentice (see Definition#apprentice_tags).
+      def fingerprint(source) = Digest::SHA256.hexdigest(JSON.generate(plain(source)))[0, 12]
+
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
       # offset.
       def time(value, where)
@@ -170,7 +174,7 @@ module Squishling
       @split = split
       @challenger = challenger
       check_challenger(target || owner.squishling_experiment_target)
-      @fingerprint = Digest::SHA256.hexdigest(JSON.generate(fingerprint_source))[0, 12]
+      @fingerprint = self.class.fingerprint(fingerprint_source)
       freeze
     end
 
@@ -279,9 +283,7 @@ module Squishling
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent
     # (a ramp is the same treatment on more units) or the hypothesis.
-    def fingerprint_source
-      self.class.plain({ challenger: challenger.changes, split: unit })
-    end
+    def fingerprint_source = { challenger: challenger.changes, split: unit }
 
     # The squish_experiment block (instance_eval'd): hypothesis, runs, split, and one challenger.
     class Builder

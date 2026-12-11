@@ -13,9 +13,10 @@ module Squishling
     # on its request too. Under an experiment (see Experiment), each log is tagged with the experiment, arm, and
     # fingerprint (with a coolhand gem whose with_context takes experiment:), each exposure and the experiment's
     # registration go to Coolhand.experiment_service (when the gem has one), and a challenger that reverted is sent
-    # as disliking feedback on its last request. Every feedback Squishling sends is marked creator_type: "agent", so
-    # Coolhand doesn't count it as a person's verdict. Used automatically when the coolhand gem is loaded and
-    # configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
+    # as disliking feedback on its last request. An apprentice's shadow requests are tagged the same way, as
+    # "Class#method:apprentice" on the "apprentice" arm (see Definition#apprentice_tags). Every feedback Squishling
+    # sends is marked creator_type: "agent", so Coolhand doesn't count it as a person's verdict. Used automatically
+    # when the coolhand gem is loaded and configured (see OuterLoopAgent.resolve). See docs/coolhand.md.
     class Coolhand
       include CoolhandExperiments
 

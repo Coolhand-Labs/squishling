@@ -17,6 +17,8 @@ module Squishling
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
     REPORT_KEYWORDS = %i[ruby llm match error inputs metadata].freeze
     RUNNERS = %i[inline thread].freeze
+    # The arm an apprentice's requests are tagged with (see #experiment_key).
+    ARM = :apprentice
 
     # What an outer-loop agent's apprentice(review) is told: the call's result from the Ruby path (as plain JSON data),
     # whether the LLM's matched it (nil when the LLM failed or compare: raised), the class of the error that ended the
@@ -32,6 +34,11 @@ module Squishling
     private_constant :LOCK
 
     module_function
+
+    # The experiment key an apprentice's requests are tagged with, beside ARM and its fingerprint (see
+    # Definition#apprentice_tags): "Class#method:apprentice", so an outer-loop agent can keep shadow traffic apart from
+    # the method's served calls and from any squish_experiment ("Class#method/name").
+    def experiment_key(label) = "#{label}:#{ARM}"
 
     # An apprentice_mode: setting, or nil to inherit: false (off), true (on, with the defaults), or a Hash of when:
     # (a Proc, evaluated against the instance with the inputs as keywords; truthy runs the LLM alongside),

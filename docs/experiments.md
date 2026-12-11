@@ -472,6 +472,10 @@ experiment.
 | `CallId::Handle` | `experiment`, `arm` |
 | [Coolhand](coolhand.md#experiments) | Tags on each log, the experiment's registration, each exposure, and the loss feedback |
 
+An [apprentice's](apprentice.md#tags) shadow run fills the same `Call` and `squawk` fields, as
+`"Class#method:apprentice"` on the `:apprentice` arm, so a third `arm` value can appear beside `:champion` and
+`:challenger`.
+
 The hypothesis, the experiment's name, and the arm never go to the provider.
 
 ## Verifying

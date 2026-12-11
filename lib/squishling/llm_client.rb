@@ -17,7 +17,8 @@ module Squishling
     # shadow run) are only told to the outer-loop agent. call_id names the call; each request gets its own id under it
     # (see OuterLoopAgent::Call). budget (see Budget) caps the tokens the requests of this client may use between them.
     # trial is the call's Experiment::Trial, which numbers the requests of both arms and counts their tokens, and
-    # experiment the tags its requests carry (experiment:, arm:, fingerprint:), when an experiment assigned the call.
+    # experiment the tags its requests carry (experiment:, arm:, fingerprint:), when an experiment assigned the call, or
+    # for an apprentice's shadow run.
     def initialize(label, purpose:, harness:, handed_off:, budget: {}, call_id: nil, apprentice: false, trial: nil,
       experiment: {})
       @label = label

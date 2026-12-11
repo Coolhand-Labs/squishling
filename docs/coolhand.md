@@ -159,6 +159,18 @@ failure and never retries it, and Squishling doesn't either. With a [background 
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
 
+A server keeps a workload's description only from the request that created it, so the description alone can't tell
+shadow traffic from served traffic. With a coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and
+`fingerprint:` (see [Tags on each log](#tags-on-each-log)), every apprentice request is also tagged as an arm of its own:
+
+- `experiment_key`: `"Class#method:apprentice"`
+- `arm`: `"apprentice"`
+- `fingerprint`: the [apprentice's fingerprint](apprentice.md#tags)
+
+A served request of the same method carries no tag. A key Coolhand can't take (a label with characters it refuses) is
+left untagged, with a warning logged once, as an experiment's is; under [`raise_errors: true`](#raise_errors-for-development)
+it raises instead, which ends that shadow run (reported to the hook's `error:`, never to the caller).
+
 ## Never breaking a call
 
 Coolhand is telemetry, so the Coolhand outer-loop agent never breaks a call or changes its result. Each coolhand gem
@@ -236,6 +248,9 @@ the template marker, as:
 - `experiment_key`: `"Class#method/name"`
 - `arm`: `"champion"` or `"challenger"`
 - `fingerprint`: the challenger's fingerprint
+
+An [apprentice's](#apprentice-feedback) shadow run is tagged the same way, as `"Class#method:apprentice"` and arm
+`"apprentice"`.
 
 An older server ignores the tag, and an invalid one is dropped with a warning; neither ever rejects the log. Filter a
 template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's requests apart.

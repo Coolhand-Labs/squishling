@@ -5,6 +5,7 @@ module Squishling
   # `for_call` layers one call's `squish!` overrides on top.
   class Definition
     include Layering
+    include ApprenticeTags
     include Experiment::Arms
 
     # Matches the keys a squish! context: Hash may use.
@@ -53,12 +54,6 @@ module Squishling
       # handed_off: only squish! builds a definition this way; it is not part of a declared one.
       overlay("squish!", { purpose:, append_to_purpose:, model:, escalation:, provider:, params:, cache:, harness:,
                            max_total_output_tokens:, max_total_input_tokens: }, context:, handed_off: true)
-    end
-
-    # This definition for an apprentice's shadow run of a call: the same settings, its requests marked as the
-    # apprentice's (see OuterLoopAgent::Call#apprentice).
-    def for_apprentice
-      dup.tap { |copy| copy.instance_variable_set(:@apprentice_run, true) }
     end
 
     def label = "#{klass}##{name}"

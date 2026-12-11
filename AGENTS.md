@@ -163,7 +163,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   the receiver are shared live), so the job's `compare:`/`squish_validate`/`include_when:`/report never see what the
   caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
   it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
-  waiting on them and holds no share for them. An outer-loop agent that
+  waiting on them and holds no share for them. Its requests are tagged like an experiment arm's (`Definition#apprentice_tags`,
+  through `experiment_tags`): `"Class#method:apprentice"`, `:apprentice`, and a fingerprint of what it sends and how its output
+  is checked (`Definition#apprentice_fingerprint`, digested by `Experiment.fingerprint` as a challenger's is; built inside
+  the shadow run, so a skipped call never pays for it), in `squawk` metadata and an outer-loop agent's `Call`; a
+  served call of the method has none. An outer-loop agent that
   responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data, the verdict, and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one.
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared

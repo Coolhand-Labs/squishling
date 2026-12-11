@@ -22,7 +22,8 @@ module Squishling
     # ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can name the request that
     # produced it. apprentice is true for the requests of an apprentice's shadow run (see Apprentice). experiment, arm,
     # and fingerprint name the experiment a request belongs to ("Class#method/name"), the arm that made it (:champion or
-    # :challenger), and the challenger's fingerprint (see Experiment), or are nil outside one.
+    # :challenger), and the challenger's fingerprint (see Experiment); for an apprentice's shadow run they are
+    # "Class#method:apprentice", :apprentice, and its fingerprint (see Definition#apprentice_tags); nil otherwise.
     Call = Data.define(:label, :purpose, :harness, :handed_off, :role, :sample, :attempt, :attempts, :model, :provider,
       :request, :adapter, :call_id, :request_id, :apprentice, :experiment, :arm, :fingerprint) do
       def initialize(adapter: nil, call_id: nil, request_id: nil, apprentice: false, experiment: nil, arm: nil,

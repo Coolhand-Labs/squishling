@@ -44,7 +44,7 @@ module Squishling
       end
 
       # The requests of a role and sample; apprentice: true keeps only an apprentice's shadow run's, false the rest;
-      # arm: only those of one arm of an experiment's call.
+      # arm: only those of one arm of an experiment's call (or :apprentice, a shadow run's).
       def requests_for(role: nil, sample: nil, apprentice: nil, arm: nil)
         requests.select do |request|
           (role.nil? || request.role == role) && (sample.nil? || request.sample == sample.to_s) &&
