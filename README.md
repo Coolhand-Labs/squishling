@@ -211,7 +211,8 @@ sees it right where the value goes, and the purpose stays short and about the go
     machinery (samples, judges, `squawk`, `squish_fallback`)
 - **[Experiments](docs/experiments.md)**: `squish_experiment` tests one change (a model, a prompt, a harness, or which
   code runs) against the method as declared on a share of live traffic, for a set window, and tags every request
-  with its arm so your outer-loop agent can judge it. A failing challenger reverts to the champion.
+  with its arm so your outer-loop agent can judge it (against the `goal:` you state, if you give one). A failing
+  challenger reverts to the champion.
 - **Cost caps**: `max_total_output_tokens:` and `max_total_input_tokens:` stop a call that keeps failing from
   spending without limit (see [Capping a call's cost](docs/failures.md#capping-a-calls-cost-token-budgets)).
 - **Output contracts**: beyond the strict schema, conditional rules (`given`) and Ruby checks (`squish_validate`)

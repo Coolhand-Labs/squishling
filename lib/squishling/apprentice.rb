@@ -13,7 +13,7 @@ module Squishling
   # when:, compare:, key: or squish_validate) are reported as the hook's error:, never raised, and squish_fallback is
   # not used. Only the report hook's (and an outer-loop agent's) own exceptions propagate, on the inline runner.
   module Apprentice
-    KEYS = %i[when compare key report report_baseline_output].freeze
+    KEYS = %i[when compare key report report_baseline_output goal].freeze
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
     REPORT_KEYWORDS = %i[ruby llm match outcome error inputs metadata].freeze
     # What a shadow run's answer was next to the Ruby one's, when key: names the answer (see .outcome); a run that
@@ -36,13 +36,14 @@ module Squishling
     # with, as plain data, see Definition#apprentice_settings), the ids of every request it made, latency_ms (the
     # shadow run; nil when it never started) and baseline_latency_ms (the Ruby path), tokens by kind (see TokenCount;
     # nil when it made no request), when it ended (occurred_at), and whether the Ruby result may leave the process
-    # (report_baseline_output). Never the model's output. The later members default, so a Review built with the first
-    # seven alone (as before they were added) still builds.
+    # (report_baseline_output), and the apprentice's stated goal (goal: a String, or nil). Never the model's output.
+    # The later members default, so a Review built with the first seven alone (as before they were added) still builds.
     Review = Data.define(:label, :call_id, :request_id, :model, :ruby, :match, :error, :outcome, :experiment,
       :fingerprint, :settings, :request_ids, :latency_ms, :baseline_latency_ms, :tokens, :occurred_at,
-      :report_baseline_output) do
+      :report_baseline_output, :goal) do
       def initialize(outcome: nil, experiment: nil, fingerprint: nil, settings: nil, request_ids: [], latency_ms: nil,
-        baseline_latency_ms: nil, tokens: nil, occurred_at: nil, report_baseline_output: true, **attributes)
+        baseline_latency_ms: nil, tokens: nil, occurred_at: nil, report_baseline_output: true, goal: nil,
+        **attributes)
         super
       end
     end
@@ -65,9 +66,10 @@ module Squishling
     # compare: (a Proc, evaluated against the instance with the Ruby and LLM results and the inputs as keywords;
     # truthy for a match), key: (a Proc, evaluated against the instance with one result, giving its answer, which
     # classifies the run, see .outcome), report: (a callable taking keywords, see REPORT_KEYWORDS; false silences
-    # an inherited one) and report_baseline_output: (true, or false to keep the Ruby result from every outer-loop
-    # agent, see Review#ruby; config.apprentice_report_baseline_output when left out). A nil value is the same as
-    # leaving the key out.
+    # an inherited one), report_baseline_output: (true, or false to keep the Ruby result from every outer-loop
+    # agent, see Review#ruby; config.apprentice_report_baseline_output when left out) and goal: (what decision the
+    # shadow test informs, in prose, see Experiment.normalize_goal; sent to the outer-loop agent, never part of the
+    # fingerprint). A nil value is the same as leaving the key out.
     def normalize(value, where)
       return value if value.nil? || value == false
       return {}.freeze if value == true
@@ -81,6 +83,8 @@ module Squishling
       %i[when compare key].each { |key| check_proc(settings[key], "#{where} apprentice_mode #{key}:") }
       validate_report(settings[:report], "#{where} apprentice_mode")
       check_boolean(settings[:report_baseline_output], "#{where} apprentice_mode report_baseline_output:")
+      goal = Experiment.normalize_goal(settings[:goal], "#{where} apprentice_mode goal:")
+      settings[:goal] = goal if goal
       settings.freeze
     end
 

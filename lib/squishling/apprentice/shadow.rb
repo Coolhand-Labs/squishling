@@ -185,7 +185,7 @@ module Squishling
         Squishling.config.apprentice_listener&.call(**report)
         review(Review.new(label: @definition.label, call_id:, request_id: origin&.request_id, model: origin&.model,
           match:, error: error&.class, outcome:, **identity, **measures(invoker, llm_seconds, finished_at),
-          **baseline))
+          **baseline, goal: @settings[:goal]))
       end
 
       # The outer-loop agent hears the review when it takes them (see OuterLoopAgent.review).

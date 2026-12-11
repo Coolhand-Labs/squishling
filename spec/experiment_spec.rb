@@ -97,6 +97,59 @@ RSpec.describe "Squishling experiments" do
       expect(fingerprint.call(10, "haiku")).not_to eq(fingerprint.call(10, "opus"))
     end
 
+    # The experiment haiku_only declares, with goal: given (or left out when nil).
+    def with_goal(goal)
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+
+        def self.to_s = "Triage"
+      end
+      klass.squish_experiment(:haiku, **{ goal: }.compact, &haiku_only)
+      klass.squishling_experiment(:call)
+    end
+
+    it "keeps a goal: as stripped, frozen text, and has none without one" do
+      experiment = with_goal("  Move triage to Haiku only if it misroutes no more tickets.\n")
+
+      expect(experiment.goal).to eq("Move triage to Haiku only if it misroutes no more tickets.")
+      expect(experiment.goal).to be_frozen
+      expect(experiment.details("Triage#call")).to include(goal: experiment.goal)
+      expect(with_goal(nil).goal).to be_nil
+      expect(with_goal("x" * 2_000).goal.length).to eq(2_000)
+      expect(with_goal("Caf\u00e9 receipts".b).goal).to eq("Café receipts") # binary bytes that are valid UTF-8
+      expect(with_goal("Caf\u00e9".encode(Encoding::ISO_8859_1)).goal).to eq("Café")
+      expect(with_goal("\u00A0Decide.\u3000").goal).to eq("Decide.")
+    end
+
+    it "leaves the goal out of the fingerprint, so editing it doesn't start a new test" do
+      fingerprint = with_goal(nil).fingerprint
+
+      expect(with_goal("Decide whether Haiku is enough").fingerprint).to eq(fingerprint)
+      expect(with_goal("A different goal, reworded after the test started").fingerprint).to eq(fingerprint)
+    end
+
+    {
+      "a goal: that isn't a String" => [:cheap, "Triage squish_experiment :haiku goal: must be a String, got :cheap"],
+      "a blank goal:" => [" \n", "Triage squish_experiment :haiku goal: is blank; leave it out instead"],
+      "a goal: of only Unicode spaces" => [
+        "\u00A0\u3000", "Triage squish_experiment :haiku goal: is blank; leave it out instead"
+      ],
+      "a goal: over 2,000 characters" => [
+        "x" * 2_001, "Triage squish_experiment :haiku goal: must be at most 2000 characters, got 2001"
+      ],
+      "a goal: that isn't valid text" => [
+        (+"\xFF").force_encoding(Encoding::UTF_8), "Triage squish_experiment :haiku goal: must be valid text"
+      ]
+    }.each do |what, (goal, message)|
+      it "refuses #{what} when the class loads" do
+        expect { with_goal(goal) }.to raise_error(Squishling::ConfigurationError, message)
+      end
+    end
+
     it "is inherited by subclasses" do
       klass = triage_class(&haiku_only)
 

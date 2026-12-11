@@ -5,7 +5,8 @@ module Squishling
     # What the Coolhand outer-loop agent sends Coolhand.experiment_service about an experiment (see Experiment and
     # docs/coolhand.md#experiments): its registration, each exposure, and the end of its window. Plain JSON data, times
     # in ISO 8601 UTC; never a call's inputs, the model's output, or a unit's value. An apprentice's shadow exposure
-    # carries the Ruby result, unless withheld (see shadow_exposure).
+    # carries the Ruby result, unless withheld (see shadow_exposure). A registration carries the declared goal, when
+    # there is one, at the top level; it isn't part of the fingerprint, so a later registration restates it.
     module ExperimentPayloads
       module_function
 
@@ -13,7 +14,7 @@ module Squishling
         signals = exposure.hypothesis.to_h.except(:text).transform_values { |names| names.map(&:to_s) }
         {
           type: "experiment.registered", experiment_key: exposure.experiment, name: exposure.name.to_s,
-          workload: exposure.label, fingerprint: exposure.fingerprint,
+          workload: exposure.label, fingerprint: exposure.fingerprint, **goal(exposure.goal),
           hypothesis: { text: exposure.hypothesis.text, **signals },
           window: { starts_at: iso(exposure.starts_at), ends_at: iso(exposure.ends_at) }, unit: exposure.unit,
           traffic_percent: exposure.traffic_percent, challenger: exposure.challenger,
@@ -43,7 +44,7 @@ module Squishling
       def shadow_registration(review)
         {
           type: "experiment.registered", traffic_mode: "shadow", experiment_key: review.experiment,
-          name: Apprentice::ARM.to_s, workload: review.label, fingerprint: review.fingerprint,
+          name: Apprentice::ARM.to_s, workload: review.label, fingerprint: review.fingerprint, **goal(review.goal),
           baseline: { type: "code", label: review.label },
           challenger: { changed: review.settings.keys, settings: review.settings },
           window: { starts_at: iso(review.occurred_at) }, squishling_version: VERSION, sent_at: iso(Time.now)
@@ -79,6 +80,9 @@ module Squishling
 
         { baseline_output: review.ruby }
       end
+
+      # The goal as a registration's field: left out when none was declared.
+      def goal(goal) = goal ? { goal: } : {}
 
       def ending(ending)
         { type: "experiment.ended", experiment_key: ending.experiment, fingerprint: ending.fingerprint,

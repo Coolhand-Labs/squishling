@@ -183,6 +183,7 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
 - `occurred_at`: when the run ended, before the report hook ran (UTC).
 - `report_baseline_output`: `false` when the apprentice withholds the Ruby result.
+- `goal`: the apprentice's [`goal:`](apprentice.md#stating-the-goal), or `nil`.
 
 It never carries the model's output. Because it does carry the Ruby result (unless withheld), a reviewing outer-loop
 agent sees the method's output, which a request's `around` never does. A `Review` built with only the first seven
@@ -204,6 +205,7 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
 - `fingerprint`: a short hash of what the challenger changes and how calls are split. It changes when someone edits
   the challenger, not when `traffic_percent` is ramped.
 - `hypothesis`: an `Experiment::Hypothesis` (`text`, `lowers`, `raises`, `holds`, each a list of signal Symbols).
+- `goal`: the experiment's [`goal:`](experiments.md#the-goal), or `nil`. An `Exposure` built without it still builds.
 - `starts_at`, `ends_at`: the window (`starts_at` is `nil` when it has no start).
 - `traffic_percent`: the challenger's share when the call was assigned.
 - `unit`: how calls are grouped: `{ kind: "call" }`, `{ kind: "input", name: "account_id" }`, or

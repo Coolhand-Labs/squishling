@@ -8,15 +8,16 @@ module Squishling
       # Tests one change to a squished method on live traffic: the method as declared (the champion) against one
       # challenger, each call served by one of them, until the window's end (see Experiment and docs/experiments.md).
       # on: names the method; it may be left out when the class has one squished method. A method runs one experiment
-      # at a time.
-      #   squish_experiment :haiku_is_enough do
+      # at a time. goal: says, in prose, what decision the test informs and what a mistake costs; it is sent to the
+      # outer-loop agent with the experiment, and is not part of its fingerprint (see Experiment.normalize_goal).
+      #   squish_experiment :haiku_is_enough, goal: "Move triage to Haiku if it misroutes no more tickets" do
       #     hypothesis "Haiku triages as well as Sonnet, for less", lowers: :cost, holds: [:feedback, :failures]
       #     window starts_at: "2026-12-01", ends_at: "2026-12-21"
       #     split_by :account_id
       #     challenger traffic_percent: 20, model: "claude-haiku-4-5"
       #   end
-      def squish_experiment(name, on: nil, &)
-        experiment = Experiment.declare(self, name, on, &)
+      def squish_experiment(name, on: nil, goal: nil, &)
+        experiment = Experiment.declare(self, name, on, goal:, &)
         experiments = (@squishling_experiments ||= {})
         if experiments.key?(experiment.target)
           raise ConfigurationError, "#{self} squish_experiment #{name.inspect}: " \
