@@ -92,6 +92,10 @@ module Squishling
       @run&.origin(result)
     end
 
+    # The ids of the requests #call made (none before it started), and their tokens by kind (nil before it started).
+    def request_ids = @run ? @run.request_ids : []
+    def tokens = @run&.tokens
+
     private
 
     def call_harness(harness, run)

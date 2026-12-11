@@ -80,6 +80,11 @@ module Squishling
     # responds to call(job) and runs the job eventually, e.g. ->(job) { pool.post(&job) }.
     attr_reader :apprentice_runner
 
+    # Whether an apprentice's Ruby result goes to the outer-loop agent (see Apprentice::Review#ruby, which the Coolhand
+    # agent sends as baseline_output and revised_output): true (the default), or false to keep it in the process for
+    # every apprentice that doesn't declare its own report_baseline_output:.
+    attr_reader :apprentice_report_baseline_output
+
     # Whether apprentice mode runs at all: true (the default), or false to stop every shadow run, whatever the classes
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
     attr_reader :apprentice_enabled
@@ -150,6 +155,7 @@ module Squishling
       @max_total_file_bytes = 100_000_000
       @apprentice_report = nil
       @apprentice_runner = :inline
+      @apprentice_report_baseline_output = true
       @apprentice_enabled = true
       @experiments_enabled = true
       @coolhand_rejection_feedback = true
@@ -281,24 +287,10 @@ module Squishling
       @default_cache = cache.nil? ? DEFAULT_CACHE : Cache.normalize(cache, "default_cache")
     end
 
-    # true or false; unlike default_cache=, nil is not accepted.
-    def budget_counts_cache_reads=(counts)
-      @budget_counts_cache_reads = boolean!(:budget_counts_cache_reads, counts)
-    end
-
-    # true or false.
-    def apprentice_enabled=(enabled)
-      @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
-    end
-
-    # true or false.
-    def experiments_enabled=(enabled)
-      @experiments_enabled = boolean!(:experiments_enabled, enabled)
-    end
-
-    # true or false.
-    def coolhand_rejection_feedback=(enabled)
-      @coolhand_rejection_feedback = boolean!(:coolhand_rejection_feedback, enabled)
+    # The options that take true or false; unlike default_cache=, nil is not accepted.
+    %i[budget_counts_cache_reads apprentice_report_baseline_output apprentice_enabled experiments_enabled
+       coolhand_rejection_feedback].each do |name|
+      define_method(:"#{name}=") { |value| instance_variable_set(:"@#{name}", boolean!(name, value)) }
     end
 
     def default_harness=(harness)

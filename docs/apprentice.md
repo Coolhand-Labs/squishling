@@ -41,7 +41,7 @@ serves a share of real calls, judged on its own feedback. A method uses apprenti
 | Value | Meaning |
 |---|---|
 | `true` | On, with the defaults: every call, exact comparison, the configured `apprentice_report` |
-| a Hash | On, with any of `when:`, `compare:`, `key:`, `report:` (below) |
+| a Hash | On, with any of `when:`, `compare:`, `key:`, `report:`, `report_baseline_output:` (below) |
 | `false` | Off, for a method or subclass that would otherwise inherit it |
 
 A method's Hash is merged over the class's key by key, so a class can set the `report:` and one method its own `when:`.
@@ -52,6 +52,7 @@ A method's Hash is merged over the class's key by key, so a class can set the `r
 | `compare:` | the Ruby result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | with `key:`, the two answers [agree](#classifying-disagreements); otherwise the two results hold exactly the same data |
 | `key:` | one result, evaluated against the instance; returns the result's answer (see [Classifying disagreements](#classifying-disagreements)) | none: no `outcome` |
 | `report:` | keywords (below); it gets only those it declares, or all with `**`. `false` silences an inherited one. | `config.apprentice_report` |
+| `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
 
 ```ruby
 squish :categorize,
@@ -220,6 +221,26 @@ Over time that gives you the model's agreement rate with your Ruby code, per wor
 server that matches feedback by that id (see [Apprentice feedback](coolhand.md#apprentice-feedback)). With an older gem
 the logs carry no id, so no feedback is sent and everything else works as before. From coolhand 0.13 the feedback also
 waits for its own log when it was queued in the same process.
+
+With a coolhand gem that has `Coolhand.experiment_service`, each shadow run is also reported as a **shadow test**: a
+registration once per [fingerprint](#tags), then a paired exposure per run, with whether it matched, its
+[`outcome`](#classifying-disagreements), both paths' latency, its tokens and error class, and the Ruby result as
+`baseline_output` (see [Shadow tests](coolhand.md#shadow-tests-paired-exposures)). A failed shadow run is reported too.
+
+The Ruby result leaves your process this way (and in a mismatch's feedback). To keep it in, set
+`report_baseline_output: false`, for every apprentice or for one class or method:
+
+```ruby
+Squishling.configure { |config| config.apprentice_report_baseline_output = false } # every apprentice
+
+squishling apprentice_mode: { key: ->(result) { result.ticket_id }, report_baseline_output: false } # this class
+squish :summarize, apprentice_mode: { report_baseline_output: true } # this method shares it again
+```
+
+The method's setting wins over the class's, and the class's over the config's, so a method can share its result when
+the rest are kept in, or the reverse. A subclass that declares its own `apprentice_mode:` replaces its parent's whole
+Hash rather than merging with it, so it must repeat `report_baseline_output: false` to keep the parent's opt-out. Where it is `false`, no outer-loop agent is given the result: the exposure has no
+`baseline_output`, and a mismatch's feedback no `revised_output`.
 
 ## Turning it off
 

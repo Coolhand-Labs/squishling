@@ -169,16 +169,27 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `call_id`: the shadow run's call, `nil` when it ended before it started (`when:` or building the request raised).
 - `request_id`: the request whose output was accepted, `nil` when none was.
 - `model`.
-- `ruby`: the Ruby result, as plain JSON data.
+- `ruby`: the Ruby result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
+  (declared on the method or class, or `config.apprentice_report_baseline_output`).
 - `match`: `true`, `false`, or `nil` when there was nothing to compare.
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
   `InvalidOutputError` carries the model's output.
+- `outcome`: the run's [classification by `key:`](apprentice.md#classifying-disagreements), or `nil` without one.
+- `experiment`, `fingerprint`: the apprentice's [tags](apprentice.md#tags) (`nil` when they couldn't be built), and
+  `settings`: what it sends its requests with, as plain data (the model or escalation, and the provider, harness and
+  params when set).
+- `request_ids`: every request the run made (`[]` when it made none).
+- `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the Ruby implementation).
+- `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
+- `occurred_at`: when the run ended, before the report hook ran (UTC).
+- `report_baseline_output`: `false` when the apprentice withholds the Ruby result.
 
-It never carries the model's output. Because it does carry the Ruby result, a reviewing outer-loop agent sees the method's
-output, which a request's `around` never does.
+It never carries the model's output. Because it does carry the Ruby result (unless withheld), a reviewing outer-loop
+agent sees the method's output, which a request's `around` never does. A `Review` built with only the first seven
+members still builds: the rest default.
 
 The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
-request.
+request, and the run as a [shadow test's exposure](coolhand.md#shadow-tests-paired-exposures).
 
 ## Experiments
 
