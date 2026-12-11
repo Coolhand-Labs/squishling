@@ -3,6 +3,7 @@
 require "date"
 require "digest"
 require "time"
+require_relative "experiment/argument_problems"
 
 module Squishling
   # A champion/challenger test of one squished method (see ClassMethods#squish_experiment and docs/experiments.md): the
@@ -62,6 +63,8 @@ module Squishling
     private_constant :FORCED
 
     class << self
+      include ArgumentProblems
+
       # Builds an experiment from a squish_experiment block. Raises ConfigurationError for any mistake in it.
       def declare(owner, name, on, goal: nil, &block)
         where = "#{owner} squish_experiment #{name.inspect}"
@@ -133,21 +136,6 @@ module Squishling
       # every process. Used for a challenger and for an apprentice (see Definition#apprentice_tags).
       def fingerprint(source) = Digest::SHA256.hexdigest(JSON.generate(plain(source)))[0, 12]
 
-      # Each problem with a challenger's arguments: against the method it tests: a key naming an argument the method
-      # doesn't have, or a transform whose shape doesn't accept the value and the inputs (like a field's validate:
-      # rule). Shared by the eager check (Experiment#check_arguments, when the method's inputs are already known)
-      # and the deferred one (Verifier::ExperimentCheck#argument_messages, otherwise). The name check is skipped
-      # when the method takes ** (open): it could be anything. The shape check always runs: a transform's own
-      # callable shape is checked independent of which names exist, since open or not it is still called with the
-      # method's actual inputs.
-      def argument_problems(definition, arguments)
-        return [] if arguments.empty?
-
-        names, open = definition.input_names
-        name_messages = open ? [] : unknown_argument_messages(arguments.keys, names)
-        name_messages + argument_shape_messages(arguments, names, open)
-      end
-
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
       # offset.
       def time(value, where)
@@ -186,21 +174,6 @@ module Squishling
         return on.to_sym if on.is_a?(Symbol) || on.is_a?(String)
 
         raise ConfigurationError, "#{where} on: must name a squished method, got #{on.inspect}"
-      end
-
-      def unknown_argument_messages(keys, names)
-        unknown = keys - names
-        return [] if unknown.empty?
-
-        ["challenger arguments: names #{unknown.map(&:inspect).join(', ')}, which " \
-         "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method (inputs: #{names.join(', ')})"]
-      end
-
-      def argument_shape_messages(arguments, names, open)
-        arguments.flat_map do |name, transform|
-          Verifier::KeywordCheck.value_messages(transform, names, open, noun: "argument's value")
-            .map { |message| "challenger arguments: #{name.inspect} #{message}" }
-        end
       end
 
       def zone
