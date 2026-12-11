@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Apprentice mode grows up. A shadow run is now tagged as an arm of its own, can classify how the two answers disagree,
 reaches Coolhand as a paired exposure with latency, tokens and both answers, can state the goal it serves, and can learn
 from what a person actually chose (`Squishling.record_outcome`). Experiments gain `goal:` and a challenger can transform
-one argument's value for its share of traffic. Read **Changed** before upgrading: with the Coolhand agent, an apprentice
-now sends the Ruby result (`baseline_output`) on every shadow run by default, and a custom harness's judgment judge can no
-longer set `state` or `questions`.
+one argument's value for its traffic share. Output validation gets stricter: `pattern` now anchors the whole string, raw
+Hash schemas must be strict, and an `integer` field is an Integer. Read **Changed** before upgrading: those three can
+refuse a schema or a reply that worked before, an apprentice now sends the Ruby result (`baseline_output`) on every shadow
+run by default, `record_outcome`'s answers are checked and capped, a custom harness's judgment judge can no longer set
+`state` or `questions`, and the RubyLLM adapter classifies more local failures as `ConfigurationError`.
 
 ### Added
 
@@ -78,8 +80,43 @@ longer set `state` or `questions`.
   them worked as far as Squishling and RubyLLM were concerned and is now refused; remove the key, since Squishling sends the
   judgment's input itself. Chat judges are not limited by it. See [Harnesses](docs/harnesses.md). (#178, thanks @yorzi)
 
+- **Behavior change:** a schema's `pattern` is validated as JSON Schema specifies, with ECMA-262 syntax, so `^` and `$`
+  anchor the whole string and not each line. Before, Ruby's line anchors let a reply such as `"ok\nrm -rf /"` pass
+  `^[a-z0-9-]+$` and reach your code as a typed result. A pattern that uses Ruby-only syntax (`\A`, `\z`, `\h`, inline
+  flags like `(?i)`, possessive or atomic groups) is now a `ConfigurationError` when the schema is built, and a
+  `Squishling.verify` problem, instead of failing on the first reply: write `^`/`$` for `\A`/`\z` and `[0-9a-fA-F]` for
+  `\h`. Squishling applies no regex timeout, so keep patterns free of backreferences. See [Schemas](docs/schemas.md). (#233)
+- **Behavior change:** a raw Hash `output_schema` must be strict, as the DSL's already is: every object schema that declares
+  `properties` lists all of them in `required` and sets `additionalProperties: false`, at every level, including `$defs`,
+  `items` and union branches. Before, a schema without them was accepted, `{}` and extra keys validated, and the typed
+  result held `nil` in a field typed `integer`. It is now a `ConfigurationError` naming the JSON path, at declaration and
+  in `Squishling.verify`. Add `required` and `additionalProperties: false`, and mark a field nullable instead of leaving it
+  out of `required`. A bare `type: "object"` with no `properties` is still accepted. See [Schemas](docs/schemas.md). (#236)
+- **Behavior change:** an `integer` field holds a Ruby `Integer` even when the reply or your Ruby method returns an integral
+  Float (`3.0`, which JSON Schema accepts as an integer), on the LLM path, the Ruby path, `squish_fallback`, and an
+  apprentice's shadow run. Before, `result.n` was `3.0`, which breaks array indexing, `even?`, database integer casts and
+  serialization. A `number` field is unchanged, and a non-integral value is still invalid output. (#232)
+- **Behavior change:** `Squishling.record_outcome` reads `chosen:` and `apprentice:` like any named input: `to_squishling`
+  is honoured, and a non-plain object, a cycle, nesting past 100 levels, a file, `NaN` or text that isn't valid UTF-8 is a
+  `ConfigurationError` that names the argument and never a value (before, `Object.new` became `"#<Object:0x...>"` and a
+  deep or cyclic Array raised `SystemStackError`). Each is capped at 64 KB of JSON, and a larger answer is refused. A
+  mismatch's feedback now leaves out a `revised_output` over the same 64 KB and says so in its explanation, as the
+  exposure's `baseline_output` already did. `chosen:` and `apprentice:` are the app's own disclosure and are not withheld
+  by `report_baseline_output: false`: do not pass what you would not send to Coolhand. See [Apprentice mode](docs/apprentice.md#reporting-what-a-person-did). (#231)
+- **Behavior change:** the RubyLLM adapter raises `ConfigurationError`, never retried and never absorbed by
+  `squish_fallback`, for what RubyLLM refuses while building a request: `UnsupportedAttachmentError` and
+  `UnsupportedServerToolError` (no response), any `ArgumentError` RubyLLM raises (a Mistral `thinking: { budget: }`, a
+  schema DeepSeek's chat can't enforce), and a certificate that doesn't verify, as the OpenAI-compatible adapter already
+  did. Before, the first two were retryable `LLMError`s that a fallback could hide, and the third escaped as a bare
+  `ArgumentError`. An `ArgumentError` from your own code still propagates unchanged. See [Failures](docs/failures.md). (#235)
+
 ### Fixed
 
+- A challenger's `arguments:` transform can no longer fail a call the champion would have answered: when the input
+  pipeline refuses the transformed value (a sanitizer's `InputRejectedError`, a non-plain object, nesting too deep) but
+  accepts the original, the challenger reverts to the champion like any failing challenger, and an error the champion hits
+  too still raises. The transform is given a copy of its argument, so `upcase!` or `<<` can't change the caller's object
+  or the champion's retry. See [Experiments](docs/experiments.md). (#234)
 - A shadow run no longer raises to the caller when the Ruby result is data JSON can't hold (a `NaN` from a method with no
   `output_schema`): the result is left out of the report instead. The caller still gets the Ruby result.
 - `Squishling.record_outcome` holds `person:` to valid UTF-8 text of at most 250 characters with no control or invisible
@@ -91,7 +128,8 @@ longer set `state` or `questions`.
 
 ### Internal
 
-- Dependency bumps: webmock 4.3 (#206) and `ruby/setup-ruby` 1.348.0 (#205).
+- Dependency bumps: webmock 4.3 (#206), `ruby/setup-ruby` 1.348.0 (#205) and the `coolhand` development dependency to
+  `~> 0.15`, which the Coolhand specs and live examples run against.
 
 ### Thanks
 

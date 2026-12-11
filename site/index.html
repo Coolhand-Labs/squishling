@@ -246,14 +246,15 @@
   <p class="kicker">Latest release · v0.10.0 · <time datetime="2026-12-11">December 11, 2026</time></p>
   <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.10.0 makes apprentice
   mode a real way to retire Ruby code: it shows how the model and your code disagree, what it costs, and which of them a
-  person actually chose.</p>
+  person actually chose, and it tightens what counts as valid model output.</p>
   <ul>
     <li>🧑‍⚖️ <strong>Learn what a person chose:</strong> <code>Squishling.record_outcome</code> reports which answer a person picked, so a comparison can say who was right, not just how often the two agreed</li>
     <li>🔍 <strong>See how they disagree:</strong> an optional <code>key:</code> classifies each shadow run as same, both empty, Ruby only, model only, different, or failed</li>
     <li>📊 <strong>Paired shadow tests in Coolhand:</strong> each shadow run reports both answers, latency, tokens and failures, and shadow requests carry an arm of their own</li>
     <li>🎯 <strong>State the goal:</strong> <code>goal:</code> on <code>apprentice_mode</code> and <code>squish_experiment</code> says what decision a test informs and what a mistake costs</li>
-    <li>🧪 <strong>Test how an argument is derived:</strong> a challenger's <code>arguments:</code> transforms one argument's value for its share of traffic</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> the Coolhand agent now sends the Ruby result (<code>baseline_output</code>) on every shadow run unless you set <code>report_baseline_output: false</code>, and a custom harness's judgment judge can no longer set <code>state</code> or <code>questions</code> (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>🧪 <strong>Test how an argument is derived:</strong> a challenger's <code>arguments:</code> transforms one argument's value for its share of traffic, and falls back to the champion if the result is refused</li>
+    <li>🔒 <strong>Stricter validation:</strong> <code>pattern</code> now anchors the whole string (a reply can't smuggle a second line past <code>^[a-z0-9-]+$</code>), raw Hash schemas must be strict, and an <code>integer</code> field is always an Integer</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> a <code>pattern</code> with Ruby-only syntax (<code>\A</code>, <code>\z</code>, <code>\h</code>) or a raw schema without <code>required</code> and <code>additionalProperties: false</code> is now refused when the schema is built; the Coolhand agent sends the Ruby result (<code>baseline_output</code>) on every shadow run unless you set <code>report_baseline_output: false</code>; and a custom harness's judgment judge can no longer set <code>state</code> or <code>questions</code> (<a href="https://github.com/yorzi">@yorzi</a>)</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.10.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
