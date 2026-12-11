@@ -3,6 +3,7 @@
 require "date"
 require "digest"
 require "time"
+require_relative "experiment/argument_problems"
 
 module Squishling
   # A champion/challenger test of one squished method (see ClassMethods#squish_experiment and docs/experiments.md): the
@@ -17,6 +18,8 @@ module Squishling
     CONTRACT = %i[output_schema schema validate fallback sanitize when squish_when squawk squawk_on apprentice_mode
                   call_id].freeze
     NAME = /\A[A-Za-z_][A-Za-z0-9_]*\z/
+    # The longest goal: an experiment's or an apprentice's (see .normalize_goal).
+    MAX_GOAL_LENGTH = 2_000
     # A challenger's squish: when it declares none (the champion's squish_when decides).
     UNSET = Object.new.tap { |unset| def unset.inspect = "UNSET" }.freeze
 
@@ -28,12 +31,14 @@ module Squishling
 
     # The one challenger: its share of the units (traffic_percent), the squish! settings it changes, how it routes
     # (squish: true, false, a Proc, or UNSET), the method it runs instead (implementation), the errors of your own that
-    # send its call back to the champion (revert_on), and the fields it redeclares (schema_override: a schema class of
-    # those fields, same names and types as the champion's, other rules; or nil).
-    Challenger = Data.define(:traffic_percent, :settings, :squish, :implementation, :revert_on, :schema_override) do
-      # Whether it changes what the model is sent or held to (a setting or a field's rules), as opposed to only which
-      # code runs.
-      def settings_changed? = settings.any? || !schema_override.nil?
+    # send its call back to the champion (revert_on), the fields it redeclares (schema_override: a schema class of
+    # those fields, same names and types as the champion's, other rules; or nil), and the named arguments it transforms
+    # before the request is built (arguments: a Hash of argument name => Proc).
+    Challenger = Data.define(:traffic_percent, :settings, :squish, :implementation, :revert_on, :schema_override,
+      :arguments) do
+      # Whether it changes what the model is sent or held to (a setting, a field's rules, or an argument's value), as
+      # opposed to only which code runs.
+      def settings_changed? = settings.any? || !schema_override.nil? || arguments.any?
 
       # The settings as Definition#for_call takes them: model: with adapter: becomes a one-step escalation.
       def definition_settings
@@ -49,6 +54,7 @@ module Squishling
         code = { squish: (squish unless squish.equal?(UNSET)), implementation: }.compact
         code[:revert_on] = revert_on if revert_on.any?
         code[:output_schema_override] = Experiment.schema_summary(schema_override) if schema_override
+        code[:arguments] = arguments if arguments.any?
         settings.merge(code)
       end
     end
@@ -57,14 +63,36 @@ module Squishling
     private_constant :FORCED
 
     class << self
+      include ArgumentProblems
+
       # Builds an experiment from a squish_experiment block. Raises ConfigurationError for any mistake in it.
-      def declare(owner, name, on, &block)
+      def declare(owner, name, on, goal: nil, &block)
         where = "#{owner} squish_experiment #{name.inspect}"
         raise ConfigurationError, "#{where} needs a block" unless block
 
+        goal = normalize_goal(goal, "#{where} goal:")
         builder = Builder.new(where)
         builder.instance_eval(&block)
-        builder.build(owner:, name: check_name(name, where), target: check_on(on, where))
+        builder.build(owner:, name: check_name(name, where), target: check_on(on, where), goal:)
+      end
+
+      # A goal: what decision the test informs, and what a mistake costs, in prose, for the outer-loop agent (an
+      # experiment's or an apprentice's). nil when none is given; otherwise stripped, as UTF-8, frozen. Raises
+      # ConfigurationError, named by what, for anything but non-blank text of at most MAX_GOAL_LENGTH characters.
+      # Shared with Apprentice.normalize; not public API.
+      def normalize_goal(value, what)
+        return if value.nil?
+        unless value.is_a?(String)
+          raise ConfigurationError, "#{what} must be a String, got #{Appendices.describe(value)}"
+        end
+
+        text = utf8(value)&.gsub(/\A[[:space:]]+|[[:space:]]+\z/, "")
+        raise ConfigurationError, "#{what} must be valid text" unless text
+
+        raise ConfigurationError, "#{what} is blank; leave it out instead" if text.empty?
+        return text.freeze if text.length <= MAX_GOAL_LENGTH
+
+        raise ConfigurationError, "#{what} must be at most #{MAX_GOAL_LENGTH} characters, got #{text.length}"
       end
 
       # Runs the block with every call of the class's (and its subclasses') experiment on the given arm, whatever its
@@ -104,6 +132,10 @@ module Squishling
         end
       end
 
+      # A short, stable digest of a treatment (plain data, see .plain): the same settings give the same fingerprint in
+      # every process. Used for a challenger and for an apprentice (see Definition#apprentice_tags).
+      def fingerprint(source) = Digest::SHA256.hexdigest(JSON.generate(plain(source)))[0, 12]
+
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
       # offset.
       def time(value, where)
@@ -114,6 +146,19 @@ module Squishling
         when String then parse_time(value, where)
         else raise ConfigurationError, "#{where} must be a Time, a Date, or a date String, got #{value.class}"
         end
+      end
+
+      # A String as valid UTF-8 text, or nil when it isn't valid text: one of another encoding is converted, and
+      # binary bytes that are valid UTF-8 are read as it. For a unit and a goal; not public API.
+      def utf8(text)
+        converted = case text.encoding
+                    when Encoding::UTF_8 then text
+                    when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
+                    else text.encode(Encoding::UTF_8)
+        end
+        converted if converted.valid_encoding?
+      rescue EncodingError
+        nil
       end
 
       private
@@ -156,13 +201,15 @@ module Squishling
       end
     end
 
-    attr_reader :owner, :name, :target, :hypothesis, :starts_at, :ends_at, :squawk_on_end, :split, :challenger,
-      :fingerprint
+    attr_reader :owner, :name, :target, :goal, :hypothesis, :starts_at, :ends_at, :squawk_on_end, :split,
+      :challenger, :fingerprint
 
-    def initialize(owner:, name:, target:, hypothesis:, starts_at:, ends_at:, squawk_on_end:, split:, challenger:)
+    def initialize(owner:, name:, target:, hypothesis:, starts_at:, ends_at:, squawk_on_end:, split:, challenger:,
+      goal: nil)
       @owner = owner
       @name = name
       @target = target
+      @goal = goal
       @hypothesis = hypothesis
       @starts_at = starts_at
       @ends_at = ends_at
@@ -170,7 +217,7 @@ module Squishling
       @split = split
       @challenger = challenger
       check_challenger(target || owner.squishling_experiment_target)
-      @fingerprint = Digest::SHA256.hexdigest(JSON.generate(fingerprint_source))[0, 12]
+      @fingerprint = self.class.fingerprint(fingerprint_source)
       freeze
     end
 
@@ -228,7 +275,7 @@ module Squishling
 
     # The fields an Exposure takes from the experiment, for the method labelled label.
     def details(label)
-      { experiment: key(label), name:, label:, fingerprint:, hypothesis:, starts_at:, ends_at:,
+      { experiment: key(label), name:, label:, fingerprint:, goal:, hypothesis:, starts_at:, ends_at:,
         traffic_percent: challenger.traffic_percent, unit:, challenger: challenger_summary, squawk_on_end: }
     end
 
@@ -252,36 +299,28 @@ module Squishling
       return value.to_s if value.is_a?(Integer)
       return unless value.is_a?(String) || value.is_a?(Symbol)
 
-      text = value.to_s
-      text = utf8(text)
-      text.valid_encoding? ? text : nil
-    rescue EncodingError
-      nil
+      Experiment.utf8(value.to_s)
     end
 
-    def utf8(text)
-      case text.encoding
-      when Encoding::UTF_8 then text
-      when Encoding::BINARY then text.dup.force_encoding(Encoding::UTF_8)
-      else text.encode(Encoding::UTF_8)
-      end
-    end
-
-    # Checks the challenger's settings exactly as squish! would, and its redeclared fields against the schema of the
-    # method it tests when that is known and declared already (verify checks it otherwise), so a mistake fails here,
-    # not on a call.
+    # Checks the challenger's settings exactly as squish! would, its redeclared fields against the schema of the
+    # method it tests, and its arguments: keys and transforms against the method's inputs, all when the method is
+    # known and declared already (verify checks them otherwise), so a mistake fails here, not on a call.
     def check_challenger(method)
       declared = method && owner.squished_methods.key?(method)
       base = declared ? owner.squishling_definition(method) : Definition.new(klass: owner, name: method || :call)
       challenger = base.for_challenger(nil, self)
       challenger.call_schema if declared && challenger.schema
+      check_arguments(base) if declared
+    end
+
+    def check_arguments(definition)
+      message = Experiment.argument_problems(definition, @challenger.arguments).first
+      raise ConfigurationError, "#{definition.label} #{message}" if message
     end
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent
-    # (a ramp is the same treatment on more units) or the hypothesis.
-    def fingerprint_source
-      self.class.plain({ challenger: challenger.changes, split: unit })
-    end
+    # (a ramp is the same treatment on more units), the hypothesis, or the goal (editing either restates the same test).
+    def fingerprint_source = { challenger: challenger.changes, split: unit }
 
     # The squish_experiment block (instance_eval'd): hypothesis, runs, split, and one challenger.
     class Builder
@@ -336,28 +375,30 @@ module Squishling
         end
       end
 
-      # The challenger: traffic_percent: (above 0, below 100), and the one thing it changes. The block may hold an
-      # output_schema_override.
-      def challenger(traffic_percent: nil, squish: UNSET, implementation: nil, revert_on: nil, **settings, &block)
+      # The challenger: traffic_percent: (above 0, below 100), and the one thing it changes. arguments: transforms a
+      # named caller-supplied argument's value, only for calls the challenger actually serves, before the request is
+      # built. The block may hold an output_schema_override.
+      def challenger(traffic_percent: nil, squish: UNSET, implementation: nil, revert_on: nil, arguments: {},
+        **settings, &block)
         once!(:@challenger, "challenger")
         check_keys!(settings)
         @challenger = Challenger.new(
           traffic_percent: percent(traffic_percent), settings: settings.freeze, squish: route(squish),
           implementation: implementation_name(implementation), revert_on: errors(revert_on),
-          schema_override: block && Overrides.collect(@where, &block)
+          schema_override: block && Overrides.collect(@where, &block), arguments: argument_transforms(arguments)
         )
         return if @challenger.settings_changed? || !@challenger.changes.except(:revert_on).empty?
 
         raise ConfigurationError, "#{@where} challenger changes nothing; give it the one thing it tests"
       end
 
-      def build(owner:, name:, target:)
+      def build(owner:, name:, target:, goal:)
         raise ConfigurationError, "#{@where} needs a hypothesis" unless @hypothesis
         raise ConfigurationError, "#{@where} needs a window with ends_at:" unless @ends_at
         raise ConfigurationError, "#{@where} needs a challenger" unless @challenger
 
-        Experiment.new(owner:, name:, target:, hypothesis: @hypothesis, starts_at: @starts_at, ends_at: @ends_at,
-          squawk_on_end: @squawk_on_end, split: @split, challenger: @challenger)
+        Experiment.new(owner:, name:, target:, goal:, hypothesis: @hypothesis, starts_at: @starts_at,
+          ends_at: @ends_at, squawk_on_end: @squawk_on_end, split: @split, challenger: @challenger)
       end
 
       private
@@ -417,6 +458,32 @@ module Squishling
 
         raise ConfigurationError,
           "#{@where} challenger implementation: must name an instance method, got #{name.inspect}"
+      end
+
+      # arguments: as a frozen Hash of argument name (Symbol) => Proc, which transforms that argument's value on a
+      # call the challenger answers, before the request is built.
+      def argument_transforms(value)
+        unless value.is_a?(Hash)
+          raise ConfigurationError,
+            "#{@where} challenger arguments: needs a Hash of argument name => Proc, got #{value.class}"
+        end
+
+        value.to_h { |name, transform| [argument_name(name), argument_transform(name, transform)] }.freeze
+      end
+
+      def argument_name(name)
+        return name if name.is_a?(Symbol)
+        return name.to_sym if name.is_a?(String) && !name.empty?
+
+        raise ConfigurationError,
+          "#{@where} challenger arguments: needs a Hash of argument name => Proc, got #{name.inspect} as a key"
+      end
+
+      def argument_transform(name, transform)
+        return transform if transform.is_a?(Proc)
+
+        raise ConfigurationError,
+          "#{@where} challenger arguments: #{name.inspect} needs a Proc, got #{transform.class}"
       end
 
       def errors(classes)

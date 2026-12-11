@@ -127,7 +127,8 @@ module Squishling
         previous = frame.phase
         frame.phase = :llm
         frame.trial&.reached_llm!
-        definition.invoke_llm(frame.receiver, frame.inputs, call_id: frame.call_id, supplied: frame.supplied)
+        inputs = definition.resolved_inputs(frame.inputs, frame.receiver)
+        definition.invoke_llm(frame.receiver, inputs, call_id: frame.call_id, supplied: frame.supplied)
       ensure
         frame.phase = previous
       end

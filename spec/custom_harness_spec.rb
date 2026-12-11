@@ -979,6 +979,8 @@ RSpec.describe "Squishling custom harnesses" do
         [{ model: "x", type: 5 }, /judge type: must be one of chat, judgment, got 5/],
         [{ model: "x", type: false }, /judge type: must be one of chat, judgment, got false/],
         [{ model: "x", type: :judgment, min_confidence: 2 }, /judge min_confidence: must be a number from 0 to 1/],
+        [{ model: "x", type: :judgment, params: { state: {} } }, /state can't be set through params/],
+        [{ model: "x", type: "judgment", params: { "questions" => [] } }, /questions can't be set through params/],
         [{ model: "x", bogus: 1 }, /unknown step option\(s\) bogus/],
         [{ model: "x", priority: 1 }, /a judge is one step, so it takes no priority:, rotate:, or include_when:/],
         [{ model: "x", rotate: false }, /a judge is one step, so it takes no priority:, rotate:, or include_when:/],
@@ -998,6 +1000,18 @@ RSpec.describe "Squishling custom harnesses" do
       with_harness { |run| run.judge(instructions: " ") }
       expect { klass.call(text: "x") }
         .to raise_error(Squishling::ConfigurationError, /judge instructions must be a non-blank String or a Proc/)
+    end
+
+    it "lets a chat judge set params only a judgment's protocol owns" do
+      with_harness do |run|
+        judge = run.judge(judge: { model: "judge-model", params: { state: "x", questions: [] } })
+        first, second = run.samples([run.stages.first] * 2)
+        judge.verdict(first, second).choice == :b ? second : first
+      end
+      chats = stub_llm_chats([high], [low], [{ "verdict" => "b", "reason" => "ok" }])
+
+      expect(klass.call(text: "x").priority).to eq("low")
+      expect(chats.last.model).to eq("judge-model")
     end
 
     it "runs a System One judgment step given straight to run.judge, with the default min_confidence" do

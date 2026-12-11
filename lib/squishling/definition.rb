@@ -5,6 +5,7 @@ module Squishling
   # `for_call` layers one call's `squish!` overrides on top.
   class Definition
     include Layering
+    include ApprenticeTags
     include Experiment::Arms
 
     # Matches the keys a squish! context: Hash may use.
@@ -12,6 +13,8 @@ module Squishling
 
     # One attempt on RubyLLM's default model, when no level declares a model.
     DEFAULT_STEP = { model: nil, attempts: 1, forward_rejected: true }.freeze
+    # The path when no level declares a model: one attempt on the adapter's default model.
+    DEFAULT_PATH = [DEFAULT_STEP].freeze
 
     # apprentice_run is true for the definition an apprentice's shadow run uses (see #for_apprentice).
     attr_reader :klass, :name, :call_context, :handed_off, :apprentice_run
@@ -53,12 +56,6 @@ module Squishling
       # handed_off: only squish! builds a definition this way; it is not part of a declared one.
       overlay("squish!", { purpose:, append_to_purpose:, model:, escalation:, provider:, params:, cache:, harness:,
                            max_total_output_tokens:, max_total_input_tokens: }, context:, handed_off: true)
-    end
-
-    # This definition for an apprentice's shadow run of a call: the same settings, its requests marked as the
-    # apprentice's (see OuterLoopAgent::Call#apprentice).
-    def for_apprentice
-      dup.tap { |copy| copy.instance_variable_set(:@apprentice_run, true) }
     end
 
     def label = "#{klass}##{name}"
@@ -116,7 +113,7 @@ module Squishling
       config = Squishling.config
       entries, provider = [[@model, @provider], [klass.squishling_model_path, klass.squishling_provider],
                            [config.default_model_path, config.default_provider]].find(&:first)
-      [entries || [DEFAULT_STEP], provider]
+      [entries || DEFAULT_PATH, provider]
     end
 
     # Whether a purpose is declared for this method or its class (a Proc one can't be evaluated without a receiver).

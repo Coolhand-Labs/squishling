@@ -86,7 +86,7 @@ Anything else raises `ConfigurationError` when you assign it.
 | `call_id` | The squished call this request belongs to (a UUID, or your own id from [`with_call_id`](#supplying-your-own-call-id) or a [`call_id:` declaration](#declaring-the-call-id), shared by all its requests) |
 | `request_id` | This request: `"<call_id>.<n>"`, numbered in the order the call's requests start |
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
-| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. `nil` otherwise |
+| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. For an [apprentice's](apprentice.md#tags) shadow run: `"Class#method:apprentice"`, `:apprentice`, and the apprentice's fingerprint. `nil` otherwise |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
 `around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through
@@ -169,16 +169,28 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `call_id`: the shadow run's call, `nil` when it ended before it started (`when:` or building the request raised).
 - `request_id`: the request whose output was accepted, `nil` when none was.
 - `model`.
-- `ruby`: the Ruby result, as plain JSON data.
+- `ruby`: the Ruby result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
+  (declared on the method or class, or `config.apprentice_report_baseline_output`).
 - `match`: `true`, `false`, or `nil` when there was nothing to compare.
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
   `InvalidOutputError` carries the model's output.
+- `outcome`: the run's [classification by `key:`](apprentice.md#classifying-disagreements), or `nil` without one.
+- `experiment`, `fingerprint`: the apprentice's [tags](apprentice.md#tags) (`nil` when they couldn't be built), and
+  `settings`: what it sends its requests with, as plain data (the model or escalation, and the provider, harness and
+  params when set).
+- `request_ids`: every request the run made (`[]` when it made none).
+- `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the Ruby implementation).
+- `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
+- `occurred_at`: when the run ended, before the report hook ran (UTC).
+- `report_baseline_output`: `false` when the apprentice withholds the Ruby result.
+- `goal`: the apprentice's [`goal:`](apprentice.md#stating-the-goal), or `nil`.
 
-It never carries the model's output. Because it does carry the Ruby result, a reviewing outer-loop agent sees the method's
-output, which a request's `around` never does.
+It never carries the model's output. Because it does carry the Ruby result (unless withheld), a reviewing outer-loop
+agent sees the method's output, which a request's `around` never does. A `Review` built with only the first seven
+members still builds: the rest default.
 
 The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
-request.
+request, and the run as a [shadow test's exposure](coolhand.md#shadow-tests-paired-exposures).
 
 ## Outcomes
 
@@ -210,6 +222,7 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
 - `fingerprint`: a short hash of what the challenger changes and how calls are split. It changes when someone edits
   the challenger, not when `traffic_percent` is ramped.
 - `hypothesis`: an `Experiment::Hypothesis` (`text`, `lowers`, `raises`, `holds`, each a list of signal Symbols).
+- `goal`: the experiment's [`goal:`](experiments.md#the-goal), or `nil`. An `Exposure` built without it still builds.
 - `starts_at`, `ends_at`: the window (`starts_at` is `nil` when it has no start).
 - `traffic_percent`: the challenger's share when the call was assigned.
 - `unit`: how calls are grouped: `{ kind: "call" }`, `{ kind: "input", name: "account_id" }`, or

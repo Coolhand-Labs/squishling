@@ -22,7 +22,8 @@ module Squishling
     # ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can name the request that
     # produced it. apprentice is true for the requests of an apprentice's shadow run (see Apprentice). experiment, arm,
     # and fingerprint name the experiment a request belongs to ("Class#method/name"), the arm that made it (:champion or
-    # :challenger), and the challenger's fingerprint (see Experiment), or are nil outside one.
+    # :challenger), and the challenger's fingerprint (see Experiment); for an apprentice's shadow run they are
+    # "Class#method:apprentice", :apprentice, and its fingerprint (see Definition#apprentice_tags); nil otherwise.
     Call = Data.define(:label, :purpose, :harness, :handed_off, :role, :sample, :attempt, :attempts, :model, :provider,
       :request, :adapter, :call_id, :request_id, :apprentice, :experiment, :arm, :fingerprint) do
       def initialize(adapter: nil, call_id: nil, request_id: nil, apprentice: false, experiment: nil, arm: nil,
@@ -68,16 +69,21 @@ module Squishling
     # What an outer-loop agent that responds to experiment is told about each exposed call of an experiment: a call the
     # champion and the challenger would answer differently, on either arm, once the call is done. experiment is
     # "Class#method/name" and name the experiment's own; arm is :champion or :challenger (the one assigned, also when
-    # the champion answered after the challenger failed); fingerprint names the challenger's settings; hypothesis is an
+    # the champion answered after the challenger failed); fingerprint names the challenger's settings; goal is the
+    # experiment's stated goal (a String, or nil; see Experiment.normalize_goal); hypothesis is an
     # Experiment::Hypothesis; unit says how calls are grouped ({ kind: "call" | "input" | "rule", name: }) and
     # unit_bucket which of the 10,000 assignment buckets the call's unit fell in (never the unit's value);
     # traffic_percent the challenger's share when the call was assigned; challenger what it changes ({ changed:,
     # settings: }). call_id and request_ids join it to the call's requests, accepted_request_id is the one whose output
     # was accepted (nil when an implementation answered), and loss_request_id the challenger's last request before it
-    # reverted. Never the call's inputs or output.
+    # reverted. Never the call's inputs or output. goal defaults to nil, so an Exposure built without it still builds.
     Exposure = Data.define(:experiment, :name, :label, :arm, :fingerprint, :hypothesis, :starts_at, :ends_at,
       :traffic_percent, :unit, :unit_bucket, :challenger, :squawk_on_end, :call_id, :request_ids,
-      :accepted_request_id, :loss_request_id, :facts, :occurred_at)
+      :accepted_request_id, :loss_request_id, :facts, :occurred_at, :goal) do
+      def initialize(goal: nil, **attributes)
+        super
+      end
+    end
 
     # What an outer-loop agent that responds to experiment_ended is told, once per process, after an experiment's
     # window has closed: from then on every call gets the champion.

@@ -135,11 +135,14 @@ Other outer-loop agents that respond to [`invalid_output`](outer-loop-agents.md#
 With [apprentice mode](apprentice.md), every shadow run also becomes feedback in Coolhand on the request whose output was
 accepted:
 
-| Outcome | Feedback |
+| Shadow run | Feedback |
 |---|---|
 | The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` |
-| The shadow run failed, or `compare:` raised | none |
+| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures)) |
+| The shadow run failed, or `compare:` or `key:` raised | none |
+
+"Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
+the answers, so `:same` and `:both_empty` are liked.
 
 The feedback finds its log by `client_unique_id`, the request's `request_id`. So it needs:
 
@@ -158,6 +161,115 @@ the Coolhand server, which matches the two by `client_unique_id`. Coolhand's `cr
 failure and never retries it, and Squishling doesn't either. With a [background runner](apprentice.md#running-it-in-the-background),
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
+
+A server keeps a workload's description only from the request that created it, so the description alone can't tell
+shadow traffic from served traffic. With a coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and
+`fingerprint:` (see [Tags on each log](#tags-on-each-log)), every apprentice request is also tagged as an arm of its own:
+
+- `experiment_key`: `"Class#method:apprentice"`
+- `arm`: `"apprentice"`
+- `fingerprint`: the [apprentice's fingerprint](apprentice.md#tags)
+
+A served request of the same method carries no tag. A key Coolhand can't take (a label with characters it refuses) is
+left untagged, with a warning logged once, as an experiment's is; under [`raise_errors: true`](#raise_errors-for-development)
+it raises instead, which ends that shadow run (reported to the hook's `error:`, never to the caller).
+
+### Shadow tests: paired exposures
+
+Feedback gives an agreement rate, but not a comparison: it says nothing on a match about what both paths returned,
+nothing about latency, and nothing at all for a failed shadow run. With a coolhand gem that has
+`Coolhand.experiment_service`, the agent also reports each shadow run as a **paired exposure** of a shadow test: one
+call, both arms ran, the Ruby baseline served. It uses the same `register` and `expose` as an
+[experiment](#registration-exposures-and-endings), from the shadow run's job, and the feedback above is still sent, so
+an older server keeps working.
+
+**`experiment.registered`** is sent by each process the first time it reports a shadow run of an apprentice at a
+fingerprint; a new [fingerprint](apprentice.md#tags) (you changed the model or the prompt) registers again. There is
+no hypothesis, window end, unit, or `traffic_percent`: `when:` is a predicate, not a share, and an apprentice has no
+end date.
+
+```json
+{
+  "type": "experiment.registered",
+  "traffic_mode": "shadow",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "name": "apprentice",
+  "workload": "TicketTriage#call",
+  "fingerprint": "8c41d07a9e2b",
+  "goal": "Replace Ruby triage only if the model agrees on urgent tickets.",
+  "baseline": { "type": "code", "label": "TicketTriage#call" },
+  "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
+  "window": { "starts_at": "2026-12-08T09:14:02.000Z" },
+  "squishling_version": "0.9.0",
+  "sent_at": "2026-12-08T09:14:02.000Z"
+}
+```
+
+- `challenger.settings` is what the apprentice sends its requests with: `model` (or `escalation`, when there is more
+  to it than one attempt on one model), and `provider`, `harness` (unless it is the default) and `params` when set.
+  `changed` lists its keys.
+- `window.starts_at` is when this process first reported a shadow run at the fingerprint. Every process registers on
+  its own, so a restart or another worker sends the same fingerprint again with a later `starts_at`.
+- `goal` is the apprentice's [`goal:`](apprentice.md#stating-the-goal), left out when none is declared. It isn't part
+  of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint, from a process
+  started after the change (during a rolling deploy, old and new processes can send both versions). Coolhand's
+  experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key ignores it.
+
+**`experiment.exposure`** is sent once per shadow run, after the report hook, whether the run matched, differed, or
+failed. A call `when:` skips sends nothing.
+
+```json
+{
+  "type": "experiment.exposure",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "fingerprint": "8c41d07a9e2b",
+  "arm": "apprentice",
+  "unit_bucket": null,
+  "traffic_percent": null,
+  "call_id": "0b6f…",
+  "request_ids": ["0b6f….1"],
+  "accepted_request_id": "0b6f….1",
+  "occurred_at": "2026-12-08T09:14:04.000Z",
+  "facts": {
+    "match": false,
+    "outcome": "different",
+    "latency_ms": 2810,
+    "baseline_latency_ms": 4,
+    "error": null,
+    "tokens": { "input": 812, "output": 64, "cache_read": 0, "cache_write": 0 },
+    "attempts": 1
+  },
+  "baseline_output": { "priority": "high", "team": "api" }
+}
+```
+
+- `match` is the report's `match:`: `true`, `false`, or `null` when the shadow run failed (or `compare:` or `key:`
+  raised).
+- `outcome` is the [classification](apprentice.md#classifying-disagreements) by `key:`, as a String, and is left out
+  when the class declares no `key:`.
+- `latency_ms` is the shadow run (`null` when it ended before it started) and `baseline_latency_ms` the Ruby
+  implementation, in whole milliseconds.
+- `error` is the class of the error that ended the shadow run, or `null`; never its message.
+- `tokens` (by kind, as an experiment's exposure has them) and `attempts` (one per request) count the shadow run's
+  requests; `tokens` is left out when it made none. `request_ids` are their logs' `client_unique_id`s, and
+  `accepted_request_id` the one whose output was accepted (`null` when none was).
+- A shadow run that ended before it had a call id (`when:` or building the request raised) gets a fresh UUID as its
+  `call_id`, since Coolhand dedupes on it.
+- **`baseline_output` is the Ruby result**, as plain JSON data, on a match too, so Coolhand can show what both paths
+  returned. It is top-level, not in `facts`, which Coolhand caps at 8KB. A result over 64KB serialized is left out,
+  and the exposure has `"baseline_output_truncated": true` instead.
+
+The Ruby result is your method's output, which can be your users' data. To keep it in the process, set
+`config.apprentice_report_baseline_output = false` for every apprentice, or declare
+`apprentice_mode: { report_baseline_output: false }` on a class or method (a method's setting wins over its class's,
+and either over the config's, so `true` there shares one method's result again; a subclass's own `apprentice_mode:`
+replaces its parent's, so repeat the `false` there). Where it is `false`, the exposure has
+no `baseline_output`, a mismatch's feedback has no `revised_output`, and no outer-loop agent's
+[review](outer-loop-agents.md#apprentice-reviews) carries it. Everything else is still sent.
+
+A key Coolhand can't take, or a fingerprint that couldn't be built (the error that stopped it is the shadow run's
+own), sends no registration or exposure. A service that raises is logged, never raised into the call (unless
+[`raise_errors: true`](#raise_errors-for-development)).
 
 ### Reporting what a person did
 
@@ -221,7 +333,7 @@ never raised:
 | A gem without `Coolhand.with_context` | No outer-loop agent runs. With `outer_loop_agent = :coolhand`, assigning it raises `ConfigurationError` at boot, since the app asked for Coolhand by name |
 | A gem whose `with_context` lacks `client_unique_id:` (before 0.12) | Logs carry no request id, and no feedback is sent |
 | A gem whose `with_context` lacks `experiment_key:`, `arm:`, `fingerprint:` | Logs aren't tagged with the experiment |
-| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent |
+| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent, an apprentice's [shadow test](#shadow-tests-paired-exposures) included |
 | A gem without `feedback_service` | No feedback is sent |
 | `Coolhand.with_context` raises before the request | The request is made without the declaration, and a warning is logged once |
 | `Coolhand.with_context` raises after the request | The response is kept, and a warning is logged once |
@@ -287,6 +399,9 @@ the template marker, as:
 - `arm`: `"champion"` or `"challenger"`
 - `fingerprint`: the challenger's fingerprint
 
+An [apprentice's](#apprentice-feedback) shadow run is tagged the same way, as `"Class#method:apprentice"` and arm
+`"apprentice"`.
+
 An older server ignores the tag, and an invalid one is dropped with a warning; neither ever rejects the log. Filter a
 template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's requests apart.
 With an older gem, logs aren't tagged; each exposure's `request_ids` still join them to their arm.
@@ -315,6 +430,7 @@ requests use the champion's templates, so the fingerprint, not a template, names
   "name": "haiku_is_enough",
   "workload": "TicketTriage#call",
   "fingerprint": "3f9a1c2b4d5e",
+  "goal": "Move triage to Haiku to cut cost; a misrouted ticket costs a day, so only switch if it misroutes no more.",
   "hypothesis": { "text": "Haiku triages as well as Sonnet, for less",
                   "lowers": ["cost"], "raises": [], "holds": ["feedback", "failures"] },
   "window": { "starts_at": "2026-12-01T00:00:00.000Z", "ends_at": "2026-12-21T00:00:00.000Z" },
@@ -335,6 +451,11 @@ requests use the champion's templates, so the fingerprint, not a template, names
   names.
 - `window.starts_at` is `null` when the experiment has no start. Both are sent in UTC, whatever zone the app read a
   date-only String in (see [Declaring it](experiments.md#declaring-it)).
+- `goal` is the experiment's [`goal:`](experiments.md#the-goal), left out when none is declared. Like the hypothesis,
+  it isn't part of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint,
+  from a process started after the change (during a rolling deploy, old and new processes can send both versions).
+  Coolhand's experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key
+  ignores it.
 
 **`experiment.exposure`** is sent once per exposed call, on either arm, after its result is final. Coolhand dedupes on
 `(experiment_key, call_id)`. An exposure may arrive before its registration, so Coolhand keeps it and links it later.

@@ -132,7 +132,8 @@ Squishling asks one `choice` question (`a`, `b`, or `neither`), with the judge p
 operation's purpose, input, output schema, and candidates as the judgment input. A pick of `a` or `b` is
 accepted only when its probability is at least `min_confidence:` (default `0.8`). Otherwise, as with `neither`,
 `DisagreementError` is raised with the choice and its probability in its `reason`. A judgment judge sends only its own
-`params:` (as RubyLLM `provider_options:`). `attempts:` retries a failed request (not a rate limit, which raises
+`params:` (as RubyLLM `provider_options:`); `state` and `questions`, which Squishling sets, raise `ConfigurationError`
+there, when the judge is declared or resolved. `attempts:` retries a failed request (not a rate limit, which raises
 `RateLimitError` at once). Judgments are a RubyLLM feature, so they need the `:ruby_llm` adapter, with the provider's
 credentials configured in RubyLLM as usual.
 

@@ -5,8 +5,8 @@ module Squishling
     # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
     # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
-    # requests, validation, compare:, the report) runs as a job on the configured runner. The receiver is the
-    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, and
+    # requests, validation, compare:, key:, the report) runs as a job on the configured runner. The receiver is the
+    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, key:, and
     # squish_validate).
     class Shadow
       # What a shadow run absorbs and reports: errors, and a NotImplementedError (a ScriptError) from the developer's
@@ -42,7 +42,9 @@ module Squishling
         rescue *ABSORBED => e
           raise if Apprentice.unabsorbable?(e)
 
-          return dispatch { deliver(llm: nil, match: nil, error: e, invoker: nil, llm_seconds: nil) }
+          return dispatch do
+            deliver(llm: nil, match: nil, outcome: failed_outcome, error: e, invoker: nil, llm_seconds: nil)
+          end
         ensure
           @frame.phase = previous
         end
@@ -128,31 +130,47 @@ module Squishling
 
       def perform(invoker, built)
         started = Apprentice.clock
-        llm, match, error = run(invoker, built)
-        deliver(llm:, match:, error:, invoker:, llm_seconds: Apprentice.clock - started)
+        llm, match, outcome, error = run(invoker, built)
+        deliver(llm:, match:, outcome:, error:, invoker:, llm_seconds: Apprentice.clock - started)
       end
 
-      # [the LLM's result, whether it matched, nil], or [what it got to, nil, the error that ended it].
+      # [the LLM's result, whether it matched, its outcome, nil], or [what it got to, nil, its outcome, the error that
+      # ended it].
       def run(invoker, built)
         llm = nil
         Router.within(@receiver, @definition, @inputs) do
           llm = invoker.call(built)
-          [llm, compare(llm), nil]
+          outcome = classify(llm)
+          [llm, compare(llm, outcome), outcome, nil]
         end
       rescue *ABSORBED => e
         raise if Apprentice.unabsorbable?(e)
 
-        [llm, nil, e]
+        [llm, nil, failed_outcome, e]
       end
 
-      def compare(llm)
+      # The run's outcome by key: (see Apprentice.outcome), or nil when there is no key:.
+      def classify(llm)
+        key = @settings[:key]
+        key && Apprentice.outcome(@receiver.instance_exec(@ruby, &key), @receiver.instance_exec(llm, &key))
+      end
+
+      def failed_outcome = (:apprentice_error if @settings[:key])
+
+      # compare: decides, else the outcome (when key: names the answer), else the two results' data.
+      def compare(llm, outcome)
         compare = @settings[:compare]
-        return Schema.same?(@ruby, llm) unless compare
-
-        @receiver.instance_exec(@ruby, llm, **@inputs, &compare) ? true : false
+        if compare
+          !!@receiver.instance_exec(@ruby, llm, **@inputs, &compare)
+        elsif outcome
+          AGREED.include?(outcome)
+        else
+          Schema.same?(@ruby, llm)
+        end
       end
 
-      def deliver(llm:, match:, error:, invoker:, llm_seconds:)
+      def deliver(llm:, match:, outcome:, error:, invoker:, llm_seconds:)
+        finished_at = Time.now.utc
         # A nil `llm` is a result too (a nullable schema) when the run succeeded, and has an origin; after a failure it
         # is just "none", and an earlier sample's request id would mislead.
         origin = invoker&.origin(llm) unless error && llm.nil?
@@ -161,18 +179,46 @@ module Squishling
         log(match, error)
         metadata = { label: @definition.label, call_id:, request_id: origin&.request_id, model: origin&.model,
                      ruby_seconds: @ruby_seconds, llm_seconds: }
-        report = { ruby: @ruby, llm:, match:, error:, inputs: @inputs, metadata: }
+        report = { ruby: @ruby, llm:, match:, outcome:, error:, inputs: @inputs, metadata: }
         hook = @settings.fetch(:report) { Squishling.config.apprentice_report }
         KeywordHook.call(hook, **report) if hook
         Squishling.config.apprentice_listener&.call(**report)
         review(Review.new(label: @definition.label, call_id:, request_id: origin&.request_id, model: origin&.model,
-          ruby: Schema.plain(@ruby), match:, error: error&.class))
+          match:, error: error&.class, outcome:, **identity, **measures(invoker, llm_seconds, finished_at),
+          **baseline, goal: @settings[:goal]))
       end
 
       # The outer-loop agent hears the review when it takes them (see OuterLoopAgent.review).
       def review(review)
         OuterLoopAgent.review(review)
       end
+
+      # The apprentice's experiment key, fingerprint, and settings, or nils when they can't be built (the settings come
+      # from the same declarations as the fingerprint). A run that reached its request built the tags there (see
+      # Definition#apprentice_tags), so what stops them was its reported error; a run that ended before that (when: or
+      # preparing the request raised) drops them without a log here, and its next run to reach a request reports it.
+      def identity
+        tags = @definition.apprentice_tags
+        { experiment: tags[:experiment], fingerprint: tags[:fingerprint], settings: @definition.apprentice_settings }
+      rescue *ABSORBED
+        { experiment: nil, fingerprint: nil, settings: nil }
+      end
+
+      # What the run cost: its requests, how long each path took, and its tokens (none before it made a request).
+      def measures(invoker, llm_seconds, finished_at)
+        request_ids = invoker ? invoker.request_ids : []
+        { request_ids:, latency_ms: milliseconds(llm_seconds), baseline_latency_ms: milliseconds(@ruby_seconds),
+          tokens: (invoker.tokens if request_ids.any?), occurred_at: finished_at }
+      end
+
+      # The Ruby result as plain data, unless report_baseline_output: false (the method's, else the class's, else
+      # config.apprentice_report_baseline_output) keeps it in the process.
+      def baseline
+        shared = @settings.fetch(:report_baseline_output) { Squishling.config.apprentice_report_baseline_output }
+        { ruby: (Schema.plain(@ruby) if shared), report_baseline_output: shared }
+      end
+
+      def milliseconds(seconds) = seconds && (seconds * 1000).round
 
       def log(match, error)
         logger = Squishling.config.logger

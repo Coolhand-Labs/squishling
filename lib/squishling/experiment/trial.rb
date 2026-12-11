@@ -63,7 +63,7 @@ module Squishling
         @challenger = frame.definition.for_challenger(self, experiment)
         @lock = Mutex.new
         @request_ids = []
-        @tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+        @tokens = TokenCount.new
       end
 
       def fingerprint = experiment.fingerprint
@@ -121,14 +121,7 @@ module Squishling
       def add_usage(response)
         return @outer.add_usage(response) if @outer
 
-        usage = OuterLoopAgent.usage(response)
-        @lock.synchronize do
-          { input: usage.input_tokens, output: usage.output_tokens, cache_read: usage.cache_read_tokens,
-            cache_write: usage.cache_write_tokens }.each do |kind, count|
-            @tokens[kind] += count if count.is_a?(Integer) && count.positive?
-          end
-        end
-        response
+        @tokens.add(response)
       end
 
       # The request whose output the call accepted. A nested call's answer isn't the outer call's.
@@ -152,7 +145,7 @@ module Squishling
       end
 
       # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
-      def reached_llm!(differently = @experiment.challenger.settings_changed? && !@covered)
+      def reached_llm!(differently = default_differently?)
         @covered = false
         return @outer.reached_llm!(differently) if @outer
 
@@ -160,6 +153,23 @@ module Squishling
       end
 
       private
+
+      # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
+      # override, another squish! key) always does, once declared. An arguments: transform only does for a call that
+      # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
+      # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
+      # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
+      def default_differently?
+        challenger = @experiment.challenger
+        (challenger.settings.any? || !challenger.schema_override.nil? || arguments_apply?) && !@covered
+      end
+
+      # Whether this call's own inputs have any of the challenger's arguments: transforms to apply — the same check
+      # Arms#resolved_inputs makes before building the request. Shared by #default_differently? and #covers?, so a
+      # squish! hand-off that covers every other setting still isn't "covered" when a transform would still run.
+      def arguments_apply?
+        @experiment.challenger.arguments.keys.any? { |name| @inputs.key?(name) }
+      end
 
       # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
       # call is known to differ or not before it runs.
@@ -234,7 +244,7 @@ module Squishling
 
       def covers?(overrides)
         challenger = @experiment.challenger
-        return false if challenger.schema_override || challenger.settings.empty?
+        return false if challenger.schema_override || arguments_apply? || challenger.settings.empty?
 
         challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
       end
@@ -267,7 +277,7 @@ module Squishling
       def facts
         error = @loss || @error
         OuterLoopAgent::ExposureFacts.new(
-          squished: !@accepted_request_id.nil?, tokens: @tokens.dup.freeze,
+          squished: !@accepted_request_id.nil?, tokens: @tokens.to_h,
           latency_ms: ((Apprentice.clock - @started) * 1000).round, attempts: @request_ids.size,
           fallback: @fallback ? true : false, reverted: reverted?, error: error&.class&.name,
           error_message: loss_message

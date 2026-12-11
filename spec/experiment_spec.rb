@@ -97,6 +97,59 @@ RSpec.describe "Squishling experiments" do
       expect(fingerprint.call(10, "haiku")).not_to eq(fingerprint.call(10, "opus"))
     end
 
+    # The experiment haiku_only declares, with goal: given (or left out when nil).
+    def with_goal(goal)
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "sonnet"
+        purpose "Triage the ticket."
+        output_schema { string :priority }
+
+        def self.to_s = "Triage"
+      end
+      klass.squish_experiment(:haiku, **{ goal: }.compact, &haiku_only)
+      klass.squishling_experiment(:call)
+    end
+
+    it "keeps a goal: as stripped, frozen text, and has none without one" do
+      experiment = with_goal("  Move triage to Haiku only if it misroutes no more tickets.\n")
+
+      expect(experiment.goal).to eq("Move triage to Haiku only if it misroutes no more tickets.")
+      expect(experiment.goal).to be_frozen
+      expect(experiment.details("Triage#call")).to include(goal: experiment.goal)
+      expect(with_goal(nil).goal).to be_nil
+      expect(with_goal("x" * 2_000).goal.length).to eq(2_000)
+      expect(with_goal("Caf\u00e9 receipts".b).goal).to eq("Café receipts") # binary bytes that are valid UTF-8
+      expect(with_goal("Caf\u00e9".encode(Encoding::ISO_8859_1)).goal).to eq("Café")
+      expect(with_goal("\u00A0Decide.\u3000").goal).to eq("Decide.")
+    end
+
+    it "leaves the goal out of the fingerprint, so editing it doesn't start a new test" do
+      fingerprint = with_goal(nil).fingerprint
+
+      expect(with_goal("Decide whether Haiku is enough").fingerprint).to eq(fingerprint)
+      expect(with_goal("A different goal, reworded after the test started").fingerprint).to eq(fingerprint)
+    end
+
+    {
+      "a goal: that isn't a String" => [:cheap, "Triage squish_experiment :haiku goal: must be a String, got :cheap"],
+      "a blank goal:" => [" \n", "Triage squish_experiment :haiku goal: is blank; leave it out instead"],
+      "a goal: of only Unicode spaces" => [
+        "\u00A0\u3000", "Triage squish_experiment :haiku goal: is blank; leave it out instead"
+      ],
+      "a goal: over 2,000 characters" => [
+        "x" * 2_001, "Triage squish_experiment :haiku goal: must be at most 2000 characters, got 2001"
+      ],
+      "a goal: that isn't valid text" => [
+        (+"\xFF").force_encoding(Encoding::UTF_8), "Triage squish_experiment :haiku goal: must be valid text"
+      ]
+    }.each do |what, (goal, message)|
+      it "refuses #{what} when the class loads" do
+        expect { with_goal(goal) }.to raise_error(Squishling::ConfigurationError, message)
+      end
+    end
+
     it "is inherited by subclasses" do
       klass = triage_class(&haiku_only)
 
@@ -271,10 +324,125 @@ RSpec.describe "Squishling experiments" do
       }, /output_schema_override twice/],
       "an output_schema_override without a block" => [proc {
         challenger(traffic_percent: 5) { output_schema_override }
-      }, /needs a block/]
+      }, /needs a block/],
+      "arguments: that isn't a Hash" => [proc {
+        challenger traffic_percent: 5, arguments: [:text]
+      }, /challenger arguments: needs a Hash of argument name => Proc, got Array/],
+      "arguments: with a key that isn't a name" => [proc {
+        challenger traffic_percent: 5, arguments: { 1 => ->(value, **) { value } }
+      }, /challenger arguments: needs a Hash of argument name => Proc, got 1 as a key/],
+      "arguments: with a value that isn't a Proc" => [proc {
+        challenger traffic_percent: 5, arguments: { text: "upcase" }
+      }, /challenger arguments: :text needs a Proc, got String/]
     }.each do |what, (body, message)|
       it "refuses #{what}" do
         expect { triage_class(&body) }.to raise_error(Squishling::ConfigurationError, message)
+      end
+    end
+
+    describe "challenger arguments:" do
+      it "coerces a String argument name to a Symbol" do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, arguments: { "text" => ->(value, **) { value.upcase } }
+        end
+
+        expect(klass.squishling_experiment(:call).challenger.arguments.keys).to eq([:text])
+      end
+
+      it "describes and fingerprints the transform Proc by where it is defined, not its behavior" do
+        make = lambda do |transform|
+          triage_class do
+            hypothesis "x", lowers: :cost
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50, arguments: { text: transform }
+          end.squishling_experiment(:call)
+        end
+        transform_a = ->(value, **) { value }
+        transform_b = ->(value, **) { value }
+
+        experiment_a = make.call(transform_a)
+
+        expect(experiment_a.challenger_summary).to eq(
+          changed: ["arguments"],
+          settings: { "arguments" => { "text" => { "rule" => transform_a.source_location.join(":") } } }
+        )
+        expect(experiment_a.fingerprint).to eq(make.call(transform_a).fingerprint)
+        expect(experiment_a.fingerprint).not_to eq(make.call(transform_b).fingerprint)
+      end
+
+      it "raises at class load when the method's inputs are already known" do
+        expect do
+          Class.new do
+            include Squishling
+
+            squishling model: "sonnet"
+            purpose "Triage."
+            output_schema { string :priority }
+
+            def self.to_s = "Triage"
+
+            def call(text:) = { priority: text }
+
+            squish_experiment :haiku do
+              hypothesis "x", lowers: :cost
+              window ends_at: "2999-01-01"
+              challenger traffic_percent: 50, arguments: { bogus: ->(value, **) { value } }
+            end
+          end
+        end.to raise_error(Squishling::ConfigurationError,
+          "Triage#call challenger arguments: names :bogus, which is not an input of the method (inputs: text)")
+      end
+
+      it "defers the check to Squishling.verify when the method isn't declared with inputs yet" do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, arguments: { bogus: ->(value, **) { value } }
+        end
+        klass.define_method(:call) { |text:| { priority: text } }
+
+        expect(Squishling.verify(klass).problems.map(&:message)).to include(
+          "challenger arguments: names :bogus, which is not an input of the method (inputs: text)"
+        )
+      end
+
+      it "raises at class load for a transform that forgot ** and would crash a real call" do
+        expect do
+          Class.new do
+            include Squishling
+
+            squishling model: "sonnet"
+            purpose "Triage."
+            output_schema { string :priority }
+
+            def self.to_s = "Triage"
+
+            def call(text:) = { priority: text }
+
+            squish_experiment :haiku do
+              hypothesis "x", lowers: :cost
+              window ends_at: "2999-01-01"
+              challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
+            end
+          end
+        end.to raise_error(Squishling::ConfigurationError,
+          "Triage#call challenger arguments: :text doesn't accept the method's inputs as keywords (add **)")
+      end
+
+      it "raises at class load for a bad transform shape even on a pure LLM method, whose inputs aren't known yet" do
+        # Unlike the unknown-argument-name check, the shape check doesn't need to know the method's input names: a
+        # transform's own callable shape is wrong (or not) independent of them, so it isn't deferred by open: (see
+        # Experiment.argument_problems).
+        expect do
+          triage_class do
+            hypothesis "x", lowers: :cost
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50, arguments: { text: ->(value) { "#{value.upcase}!" } }
+          end
+        end.to raise_error(Squishling::ConfigurationError,
+          "Triage#call challenger arguments: :text doesn't accept the method's inputs as keywords (add **)")
       end
     end
 
@@ -838,6 +1006,69 @@ RSpec.describe "Squishling experiments" do
       expect(agent.exposures.map(&:arm)).to eq(%i[challenger champion])
     end
 
+    it "sends the challenger's transformed argument, and the champion's original value" do
+      klass = triage_class do
+        hypothesis "Markdown-preserving extraction reads as well", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { text: ->(value, **) { value.upcase } }
+      end
+      chats = stub_llm({ "priority" => "low" }, { "priority" => "high" })
+
+      challenger = forced(klass) { klass.call(text: "x") }
+      champion = forced(klass, :champion) { klass.call(text: "x") }
+
+      sent = chats.map { |chat| JSON.parse(chat.messages.first).dig("arguments", "text") }
+      expect(sent).to eq(["X", "x"])
+      expect(challenger.priority).to eq("low")
+      expect(champion.priority).to eq("high")
+    end
+
+    it "doesn't send an argument the caller didn't pass, even when the challenger declares a transform for it" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { hint: ->(value, **) { value.upcase } }
+      end
+      chats = stub_llm({ "priority" => "low" })
+
+      forced(klass) { klass.call(text: "x") }
+
+      expect(JSON.parse(chats.first.messages.first)["arguments"]).to eq("text" => "x")
+      expect(agent.exposures).to be_empty
+    end
+
+    it "instance_execs the transform against the receiver, given the full inputs hash" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50,
+          arguments: { text: ->(value, **inputs) { "#{prefix}-#{value}-#{inputs[:suffix]}" } }
+      end
+      klass.define_method(:prefix) { "pre" }
+      klass.send(:private, :prefix)
+      chats = stub_llm({ "priority" => "low" })
+
+      forced(klass) { klass.call(text: "x", suffix: "end") }
+
+      expect(JSON.parse(chats.first.messages.first).dig("arguments", "text")).to eq("pre-x-end")
+    end
+
+    it "keeps the champion's retry on the original value after the challenger reverts" do
+      klass = triage_class do
+        hypothesis "x", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { text: ->(value, **) { value.upcase } }
+      end
+      chats = stub_llm({ "priority" => 1 }, { "priority" => "high" }) # the first reply is invalid output
+
+      result = forced(klass) { klass.call(text: "x") }
+
+      expect(result.priority).to eq("high")
+      sent = chats.map { |chat| JSON.parse(chat.messages.first).dig("arguments", "text") }
+      expect(sent).to eq(["X", "x"])
+      expect(sole(agent.exposures).facts.reverted).to be(true)
+    end
+
     it "holds the challenger's output to its own rules, with the champion's result type" do
       klass = triage_class do
         hypothesis "A third level helps", raises: :feedback
@@ -1067,6 +1298,24 @@ RSpec.describe "Squishling experiments" do
 
         expect(sole(chats).params).to include(temperature: 0.5, top_p: 0.9)
       end
+
+      it "is still an exposure with arguments:, even when squish! covers every other setting the challenger changes" do
+        chats, exposures = hand_off({ model: "opus" }, model: "haiku",
+          arguments: { text: ->(value, **) { value.upcase } })
+
+        expect(sole(exposures).facts.squished).to be(true)
+        expect(log.string).not_to include(covered_notice)
+        expect(JSON.parse(sole(chats).messages.first).dig("arguments", "text")).to eq("X")
+      end
+
+      it "is still covered by squish! when the call doesn't pass the argument an arguments: transform names" do
+        chats, exposures = hand_off({ model: "opus" }, model: "haiku",
+          arguments: { hint: ->(value, **) { value.upcase } })
+
+        expect(exposures).to be_empty
+        expect(log.string).to include(covered_notice)
+        expect(JSON.parse(sole(chats).messages.first)["arguments"]).to eq("text" => "x")
+      end
     end
 
     it "runs a squish: rule, counting only the calls the two arms route differently" do
@@ -1182,6 +1431,29 @@ RSpec.describe "Squishling experiments" do
       expect(result.priority).to eq("champion x")
       expect(handle.accepted_request_id).to be_nil
       expect(sole(agent.exposures).loss_request_id).to eq("abc.1")
+    end
+
+    it "reverts to the champion when an arguments: transform raises a revert_on: error" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, revert_on: [ArgumentError],
+          arguments: { text: ->(value, **) { raise ArgumentError, "boom #{value}" } }
+      end
+      answer_by_model("sonnet" => { "priority" => "champion-answer" })
+
+      expect(forced(klass) { klass.call(text: "x") }.priority).to eq("champion-answer")
+      expect(sole(agent.exposures).facts.to_h).to include(reverted: true, error: "ArgumentError")
+    end
+
+    it "propagates an arguments: transform's error like any other, when it isn't revert_on:" do
+      klass = triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { text: ->(value, **) { raise ArgumentError, "boom #{value}" } }
+      end
+
+      expect { forced(klass) { klass.call(text: "x") } }.to raise_error(ArgumentError, "boom x")
     end
 
     it "gives the champion's error no cause from the challenger's" do

@@ -440,6 +440,16 @@ RSpec.describe "Squishling apprentice mode" do
         .to raise_error(Squishling::ConfigurationError, /report is called with keywords \(ruby:, llm:/)
       expect { klass.squishling(apprentice_mode: { report: ->(verdict:) {} }) }
         .to raise_error(Squishling::ConfigurationError, /report requires unknown keyword\(s\) verdict/)
+      expect { klass.squishling(apprentice_mode: { report_baseline_output: "no" }) }
+        .to raise_error(Squishling::ConfigurationError,
+          /report_baseline_output: must be true or false, got an instance of String/)
+      expect { klass.squishling(apprentice_mode: { goal: :accuracy }) }
+        .to raise_error(Squishling::ConfigurationError, "Triage apprentice_mode goal: must be a String, got :accuracy")
+      expect { klass.squishling(apprentice_mode: { goal: "  " }) }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_mode goal: is blank/)
+      expect { klass.squish(:other, apprentice_mode: { goal: "x" * 2_001 }) }
+        .to raise_error(Squishling::ConfigurationError,
+          "Triage squish apprentice_mode goal: must be at most 2000 characters, got 2001")
       expect { klass.squishling(apprentice_mode: "yes") }
         .to raise_error(Squishling::ConfigurationError, /apprentice_mode must be true, false, or a Hash/)
       expect { klass.squish(:other, apprentice_mode: :on) }
@@ -676,6 +686,403 @@ RSpec.describe "Squishling apprentice mode" do
 
       expect(sole(reviews).error).to eq(Squishling::InvalidOutputError)
       expect(sole(reviews).to_h.inspect).not_to include("SECRET_OUTPUT_2")
+    end
+  end
+
+  describe "the experiment tags" do
+    include Squishling::Testing::RSpec
+
+    let(:calls) { [] }
+
+    before do
+      log = calls
+      Squishling.configure do |c|
+        c.outer_loop_agent = Object.new.tap do |agent|
+          agent.define_singleton_method(:around) { |call, &block| block.call.tap { log << call } }
+        end
+      end
+    end
+
+    it "tags an apprentice's requests as its own arm, and leaves a served call untagged" do
+      klass.squish_when { |text:| text.start_with?("?") }
+      llm = fake_squishling do |script|
+        script.apprentice.reply(priority: "high")
+        script.step(:any).reply(priority: "low")
+      end
+      squawked = []
+      Squishling.config.squawk = ->(metadata:, **) { squawked << metadata }
+
+      klass.call(text: "site down")
+      klass.call(text: "? served by the LLM")
+
+      shadow, served = calls
+      fingerprint = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+      expect(fingerprint).to match(/\A\h{12}\z/)
+      expect(shadow).to have_attributes(apprentice: true, experiment: "Triage#call:apprentice", arm: :apprentice,
+        fingerprint:)
+      expect(served).to have_attributes(apprentice: false, experiment: nil, arm: nil, fingerprint: nil)
+      expect(squawked.first).to include(experiment: "Triage#call:apprentice", arm: :apprentice, fingerprint:,
+        rescued: false)
+      expect(squawked.last).not_to include(:experiment, :arm, :fingerprint)
+      expect(llm.requests_for(arm: :apprentice).size).to eq(1)
+    end
+
+    it "gives the same configuration the same fingerprint, whatever the class" do
+      twin = Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: true
+        purpose "Classify the ticket."
+        output_schema do
+          string :priority
+        end
+
+        def self.to_s = "OtherTriage"
+
+        def call(text:) = { priority: text }
+      end
+      fingerprint = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+      expect(twin.squishling_definition(:call).apprentice_tags[:fingerprint]).to eq(fingerprint)
+      expect(klass.squishling_definition(:call).for_apprentice.experiment_tags).to eq(
+        experiment: "Triage#call:apprentice", arm: :apprentice, fingerprint:, rescued: false
+      )
+      expect(klass.squishling_definition(:call).experiment_tags).to eq({})
+    end
+
+    it "builds the fingerprint only for a call when: picks, and keeps an error building it from the caller" do
+      klass.squishling(params: { temperature: Float::NAN }) # JSON can't digest it
+      klass.squishling(apprentice_mode: { when: ->(text:) { text.include?("shadow") }, report: recorder })
+      forbid_provider_calls!
+
+      expect(klass.call(text: "site down").priority).to eq("high")
+      expect(reports).to be_empty
+      expect(klass.call(text: "shadow: site down").priority).to eq("high")
+      expect(sole(reports)[:error]).to be_a(JSON::GeneratorError)
+    end
+
+    it "changes the fingerprint with which method's source append_to_purpose sends" do
+      rules = Class.new do
+        def self.first_rule = "first"
+        def self.second_rule = "second"
+      end
+      klass.append_to_purpose rules.method(:first_rule)
+      before = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+      klass.append_to_purpose false, rules.method(:second_rule)
+
+      expect(klass.squishling_definition(:call).apprentice_tags[:fingerprint]).not_to eq(before)
+    end
+
+    {
+      "the model" => ->(klass) { klass.squishling(model: "other-model") },
+      "the escalation" => ->(klass) { klass.squishling(escalation: ["test-model", "other-model"]) },
+      "the provider" => ->(klass) { klass.squishling(model: "test-model", provider: :anthropic) },
+      "the harness" => ->(klass) { klass.squishling(harness: :squishsum) },
+      "the harness's options" => lambda { |klass|
+        klass.squishling(harness: { type: :squishsum, compare: ->(first, second, **) { first == second } })
+      },
+      "the params" => ->(klass) { klass.squishling(params: { temperature: 0 }) },
+      "the prompt caching" => ->(klass) { klass.squishling(cache: false) },
+      "the token budget" => ->(klass) { klass.squishling(max_total_output_tokens: 500) },
+      "the purpose" => ->(klass) { klass.purpose "Classify the ticket, carefully." },
+      "append_to_purpose" => ->(klass) { klass.append_to_purpose "Answer in English." },
+      "the output schema" => ->(klass) { klass.output_schema { string :priority, description: "low or high" } },
+      "a field's validate: rule" => lambda { |klass|
+        klass.output_schema { string :priority, validate: ->(value) { "unknown" unless %w[low high].include?(value) } }
+      },
+      "squish_validate" => ->(klass) { klass.squish_validate { |_result| nil } },
+      "the squish_context names" => ->(klass) { klass.squish_context :tier },
+      "a sanitizer" => ->(klass) { klass.squish_sanitize { |value:, **| value } }
+    }.each do |what, change|
+      it "changes the fingerprint with #{what}" do
+        before = klass.squishling_definition(:call).apprentice_tags[:fingerprint]
+
+        change.call(klass)
+
+        expect(klass.squishling_definition(:call).apprentice_tags[:fingerprint]).not_to eq(before)
+      end
+    end
+  end
+
+  describe "the review" do
+    include Squishling::Testing::RSpec
+
+    let(:reviews) { [] }
+
+    before do
+      log = reviews
+      Squishling.configure do |c|
+        c.outer_loop_agent = Object.new.tap do |agent|
+          agent.define_singleton_method(:around) { |_call, &block| block.call }
+          agent.define_singleton_method(:apprentice) { |review| log << review }
+        end
+      end
+    end
+
+    it "carries the Ruby result, unless a method's report_baseline_output: false keeps it in" do
+      klass.class_eval do
+        squish :quiet, apprentice_mode: { report_baseline_output: false }
+        def quiet(text:) = { priority: text.include?("down") ? "high" : "low" }
+      end
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+      klass.new.quiet(text: "site down")
+
+      shared, withheld = reviews
+      expect(shared).to have_attributes(ruby: high, match: false, report_baseline_output: true)
+      expect(withheld).to have_attributes(ruby: nil, match: false, report_baseline_output: false)
+      expect(sole(reports.select { |report| report[:metadata][:label] == "Triage#quiet" })[:ruby].priority)
+        .to eq("high")
+    end
+
+    # [config.apprentice_report_baseline_output, the class's, the method's] => whether the review carries the result
+    {
+      [true, nil, nil] => true,
+      [false, nil, nil] => false,
+      [true, false, nil] => false,
+      [false, true, nil] => true,
+      [true, nil, false] => false,
+      [false, nil, true] => true,
+      [true, false, true] => true,
+      [false, true, false] => false
+    }.each do |(global, class_level, method_level), shared|
+      it "#{shared ? 'shares' : 'keeps'} the Ruby result with config #{global}, class #{class_level.inspect}, " \
+         "method #{method_level.inspect}" do
+        Squishling.configure { |c| c.apprentice_report_baseline_output = global }
+        klass.squishling(apprentice_mode: { report_baseline_output: class_level })
+        klass.class_eval do
+          squish :ranked, apprentice_mode: { report_baseline_output: method_level }
+          def ranked(text:) = { priority: text.include?("down") ? "high" : "low" }
+        end
+        fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+        klass.call(text: "site down")
+        klass.new.ranked(text: "site down")
+
+        on_class, on_method = reviews
+        expect(on_class).to have_attributes(label: "Triage#call", ruby: (high if [class_level, global].compact.first),
+          report_baseline_output: [class_level, global].compact.first)
+        expect(on_method).to have_attributes(label: "Triage#ranked", ruby: (high if shared),
+          report_baseline_output: shared)
+      end
+    end
+
+    it "carries the goal:, the method's over the class's, and none where no level declares one" do
+      klass.squishling(apprentice_mode: { goal: "  Replace Ruby triage if the model agrees on urgent tickets. " })
+      klass.class_eval do
+        squish :ranked, apprentice_mode: { goal: "Rank like the Ruby ranker." }
+        squish :plain, apprentice_mode: { when: ->(**) { true } }
+        def ranked(text:) = { priority: text }
+        def plain(text:) = { priority: text }
+      end
+      # A subclass's own apprentice_mode: replaces its parent's Hash, goal: included.
+      bare = Class.new(klass) { squishling apprentice_mode: true }
+      fake_squishling { |script| script.apprentice.reply(priority: "low") }
+
+      klass.call(text: "site down")
+      klass.new.ranked(text: "site down")
+      klass.new.plain(text: "site down")
+      bare.call(text: "site down")
+
+      expect(reviews.map(&:goal)).to eq([
+        "Replace Ruby triage if the model agrees on urgent tickets.", "Rank like the Ruby ranker.",
+        "Replace Ruby triage if the model agrees on urgent tickets.", nil
+      ])
+    end
+
+    it "leaves the goal: out of the fingerprint, so editing it doesn't start a new shadow test" do
+      fingerprint = -> { klass.squishling_definition(:call).apprentice_tags[:fingerprint] }
+      before = fingerprint.call
+
+      klass.squishling(apprentice_mode: { goal: "Decide whether the model can replace the Ruby triage." })
+      expect(fingerprint.call).to eq(before)
+      klass.squishling(apprentice_mode: { goal: "A reworded goal." })
+      expect(fingerprint.call).to eq(before)
+    end
+
+    it "takes only true or false for config.apprentice_report_baseline_output, and defaults to true" do
+      expect(Squishling.config.apprentice_report_baseline_output).to be(true)
+      expect { Squishling.configure { |c| c.apprentice_report_baseline_output = nil } }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_report_baseline_output must be true or false/)
+    end
+
+    {
+      "a model" => [{ model: "other-model" }, { "model" => "other-model" }],
+      "an escalation" => [{ escalation: ["test-model", "other-model"] },
+                          { "escalation" => [{ "model" => "test-model", "attempts" => 1, "forward_rejected" => true },
+                                             { "model" => "other-model", "attempts" => 1,
+                                               "forward_rejected" => true }] }],
+      "a provider" => [{ model: "test-model", provider: :anthropic },
+                       { "model" => "test-model", "provider" => "anthropic" }],
+      "a harness" => [{ model: "test-model", harness: :squishsum },
+                      { "model" => "test-model", "harness" => "squishsum" }],
+      "params" => [{ model: "test-model", params: { temperature: 0 } },
+                   { "model" => "test-model", "params" => { "temperature" => 0 } }]
+    }.each do |what, (configuration, settings)|
+      it "summarizes #{what} in its settings" do
+        klass.squishling(**configuration)
+
+        expect(klass.squishling_definition(:call).apprentice_settings).to eq(settings)
+      end
+    end
+
+    it "leaves the default path out of its settings" do
+      bare = Class.new do
+        include Squishling
+
+        squishling apprentice_mode: true
+        output_schema { string :priority }
+        def call(text:) = { priority: text }
+      end
+
+      expect(bare.squishling_definition(:call).apprentice_settings).to eq({})
+    end
+  end
+
+  describe "key: and the outcome" do
+    include Squishling::Testing::RSpec
+
+    let(:matcher) do
+      Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: { key: lambda(&:item_id) }
+        purpose "Match the line to a ledger item."
+        output_schema do
+          optional(:item_id) { string }
+          string :note
+        end
+
+        def self.to_s = "LineMatcher"
+
+        def call(line:)
+          { item_id: line.start_with?("known") ? "item-1" : nil, note: "ruby" }
+        end
+      end
+    end
+
+    def shadow(line, reply)
+      fake_squishling { |script| script.apprentice.reply(**reply) }
+      capture = with_apprentice { matcher.call(line:) }
+      sole(capture.reports)
+    end
+
+    {
+      same: ["known line", { item_id: "item-1", note: "llm" }, true],
+      both_empty: ["unknown line", { item_id: nil, note: "llm" }, true],
+      baseline_only: ["known line", { item_id: "  ", note: "llm" }, false],
+      apprentice_only: ["unknown line", { item_id: "item-9", note: "llm" }, false],
+      different: ["known line", { item_id: "item-2", note: "llm" }, false]
+    }.each do |outcome, (line, reply, match)|
+      it "classifies a shadow run as #{outcome}, and compares the answers, not the whole results" do
+        report = shadow(line, reply)
+
+        expect(report).to have_attributes(outcome:, match:, error: nil)
+      end
+    end
+
+    it "classifies a failed shadow run as apprentice_error, with no match" do
+      fake_squishling { |script| script.apprentice.fail(:server_error) }
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil)
+      expect(sole(capture.reports).error).to be_a(Squishling::LLMError)
+    end
+
+    it "reports a key: that raises as apprentice_error, never to the caller" do
+      matcher.squishling(apprentice_mode: { key: ->(result) { result.item_id.fetch(0) } })
+      fake_squishling { |script| script.apprentice.reply(item_id: "item-1", note: "llm") }
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil)
+      expect(sole(capture.reports).error).to be_a(NoMethodError)
+    end
+
+    it "classifies a shadow run whose when: raised as apprentice_error" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), when: ->(**) { raise KeyError, "no flag" } })
+      forbid_provider_calls!
+
+      capture = with_apprentice { expect(matcher.call(line: "known line").item_id).to eq("item-1") }
+
+      expect(sole(capture.reports)).to have_attributes(outcome: :apprentice_error, match: nil, error: be_a(KeyError))
+    end
+
+    it "classifies a shadow run whose compare: raised as apprentice_error, though its answers were classified" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), compare: ->(*, **) { raise ArgumentError } })
+
+      report = shadow("known line", { item_id: "item-1", note: "llm" })
+
+      expect(report).to have_attributes(outcome: :apprentice_error, match: nil, error: be_a(ArgumentError))
+    end
+
+    it "lets compare: decide the match, and key: only the outcome" do
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), compare: ->(*, **) { true } })
+
+      report = shadow("known line", { item_id: "item-2", note: "llm" })
+
+      expect(report).to have_attributes(outcome: :different, match: true)
+    end
+
+    it "gives the report hook outcome:, and nil without a key:" do
+      seen = []
+      hook = ->(outcome:, match:) { seen << [outcome, match] }
+      matcher.squishling(apprentice_mode: { key: lambda(&:item_id), report: hook })
+      fake_squishling { |script| script.apprentice.reply(item_id: "item-2", note: "llm") }
+
+      matcher.call(line: "known line")
+      matcher.squishling(apprentice_mode: { report: hook })
+      matcher.call(line: "known line")
+
+      expect(seen).to eq([[:different, false], [nil, false]])
+    end
+
+    it "treats nil, blank Strings, and empty collections as no answer" do
+      expect([nil, "", " \n", [], {}].map { |answer| Squishling::Apprentice.empty_answer?(answer) }).to all(be(true))
+      expect([0, false, "x", [nil]].map { |answer| Squishling::Apprentice.empty_answer?(answer) }).to all(be(false))
+      expect(Squishling::Apprentice.outcome({ "id" => 1 }, { id: 1 })).to eq(:same)
+      expect(Squishling::Apprentice::OUTCOMES).to eq(
+        %i[same both_empty baseline_only apprentice_only different apprentice_error]
+      )
+    end
+
+    it "is checked by verify: key: takes the result alone" do
+      broken = squishling_class do
+        def self.to_s = "BadKey"
+        squishling model: "test-model", purpose: "Match."
+        squish :call, apprentice_mode: { key: ->(ruby, llm) { [ruby, llm] } } do
+          string :item_id
+        end
+        squish :bare, apprentice_mode: { key: -> { :none } } do
+          string :item_id
+        end
+        squish :named, apprentice_mode: { key: proc { |result, scope:| [result, scope] } } do
+          string :item_id
+        end
+        squish :fine, apprentice_mode: { key: ->(result, *) { result.item_id } } do
+          string :item_id
+        end
+        def call(line:) = { item_id: line }
+        def bare(line:) = { item_id: line }
+        def named(line:) = { item_id: line }
+        def fine(line:) = { item_id: line }
+      end
+
+      messages = Squishling.verify(broken).problems.map { |problem| "#{problem.label} #{problem.message}" }
+
+      expect(messages).to contain_exactly(
+        "BadKey#call apprentice_mode key: takes 2 positional arguments, but is called with the result alone",
+        "BadKey#bare apprentice_mode key: doesn't take the result as a positional argument",
+        "BadKey#named apprentice_mode key: requires scope:, but is called with the result alone"
+      )
+    end
+
+    it "must be a Proc" do
+      expect { matcher.squishling(apprentice_mode: { key: :item_id }) }
+        .to raise_error(Squishling::ConfigurationError, /apprentice_mode key: must be a Proc/)
     end
   end
 

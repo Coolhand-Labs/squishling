@@ -225,6 +225,7 @@ report = capture.reports.first
 report.match           # => false
 report.ruby.priority   # => "high" (what the caller got)
 report.llm.priority    # => "low"
+report.outcome         # => nil, or with apprentice_mode key: an outcome such as :different
 report.error           # => nil, or what ended the shadow run
 llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has apprentice?)
 ```
@@ -261,8 +262,9 @@ call of the class's experiment in the block on that arm, whatever its window or 
 `SetupError` for an experiment the class doesn't declare.
 
 **Script one arm** with `script.step(arm: :challenger)` (or `:champion`), which answers only that arm's requests and
-takes the same other options as `step`. Each `Testing::Request` has `arm` (`nil` outside an experiment), and
-`requests_for(arm:)` selects by it.
+takes the same other options as `step`. Each `Testing::Request` has `arm` (`:apprentice` for an
+[apprentice's](apprentice.md#tags) shadow run, `nil` outside an experiment), and `requests_for(arm:)` selects by it.
+`step(arm:)` takes only the experiment's arms: script a shadow run with `script.apprentice`.
 
 ```ruby
 llm = fake_squishling do |script|

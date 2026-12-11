@@ -41,7 +41,7 @@ serves a share of real calls, judged on its own feedback. A method uses apprenti
 | Value | Meaning |
 |---|---|
 | `true` | On, with the defaults: every call, exact comparison, the configured `apprentice_report` |
-| a Hash | On, with any of `when:`, `compare:`, `report:` (below) |
+| a Hash | On, with any of `when:`, `compare:`, `key:`, `report:`, `report_baseline_output:`, `goal:` (below) |
 | `false` | Off, for a method or subclass that would otherwise inherit it |
 
 A method's Hash is merged over the class's key by key, so a class can set the `report:` and one method its own `when:`.
@@ -49,8 +49,11 @@ A method's Hash is merged over the class's key by key, so a class can set the `r
 | Key | Called with | Default |
 |---|---|---|
 | `when:` | the method's inputs as keywords, evaluated against the instance (like `squish_when`). Truthy runs the LLM alongside. | every call |
-| `compare:` | the Ruby result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | the two results hold exactly the same data |
+| `compare:` | the Ruby result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | with `key:`, the two answers [agree](#classifying-disagreements); otherwise the two results hold exactly the same data |
+| `key:` | one result, evaluated against the instance; returns the result's answer (see [Classifying disagreements](#classifying-disagreements)) | none: no `outcome` |
 | `report:` | keywords (below); it gets only those it declares, or all with `**`. `false` silences an inherited one. | `config.apprentice_report` |
+| `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
+| `goal:` | not called: a String of at most 2,000 characters saying what decision the shadow test informs (see [Stating the goal](#stating-the-goal)) | none |
 
 ```ruby
 squish :categorize,
@@ -63,7 +66,8 @@ The report hook receives:
 |---|---|
 | `ruby:` | The Ruby result (what the caller got; on a background runner, a copy taken before the call returned) |
 | `llm:` | The LLM's typed result, or `nil` when the shadow run failed before producing one |
-| `match:` | `true` or `false`, or `nil` when there is nothing to compare (the shadow run failed, or `compare:` raised) |
+| `match:` | `true` or `false`, or `nil` when there is nothing to compare (the shadow run failed, or `compare:` or `key:` raised) |
+| `outcome:` | With [`key:`](#classifying-disagreements), one of `Squishling::Apprentice::OUTCOMES` (`:apprentice_error` whenever `error:` is set, even when the answers were already classified); `nil` without it |
 | `error:` | `nil`, or the error that ended the shadow run |
 | `inputs:` | The method's inputs, as a Hash |
 | `metadata:` | `label:` (`"Class#method"`), `call_id:` and `request_id:` (see [Identifying the request](#identifying-the-request)), `model:` (that answered), `ruby_seconds:` and `llm_seconds:` (how long each path took) |
@@ -79,12 +83,54 @@ Squishling.configure do |config|
 end
 ```
 
+## Classifying disagreements
+
+"Match or not" hides what kind of disagreement happened. For a classifier or a matcher, "the LLM found an answer where
+Ruby found none" is a coverage gain, while "they picked different answers" is an error. Name the answer with `key:`,
+and each shadow run gets an `outcome`:
+
+```ruby
+squishling apprentice_mode: { key: ->(result) { result.ticket_id } }
+```
+
+`key:` is called once with the Ruby result and once with the LLM's. Under a nullable schema a result itself can be `nil`, so write
+`->(result) { result&.ticket_id }` there. An answer is **empty** when it is `nil`, a String of only whitespace, or an
+empty collection (`[]`, `{}`).
+
+| `outcome` | Meaning |
+|---|---|
+| `:same` | Both have an answer, and it is the same (compared as plain data, like two results) |
+| `:both_empty` | Neither has an answer |
+| `:baseline_only` | Only the Ruby result has one: the LLM missed it |
+| `:apprentice_only` | Only the LLM's has one: a coverage gain, or a false positive |
+| `:different` | Both have one, and they differ |
+| `:apprentice_error` | The shadow run failed: whatever ended it (see [Failures never reach the caller](#failures-never-reach-the-caller)), so whenever the report's `error:` is set |
+
+Without `compare:`, `key:` also decides `match:`: `true` for `:same` and `:both_empty`. With both, `compare:` decides
+`match:` and `key:` only the `outcome`. Without `key:` there is no `outcome` (it is `nil`), and `match:` works as above.
+`Squishling::Apprentice::OUTCOMES` lists the six.
+
 ## What runs, and what doesn't
 
 The shadow run is the method's normal LLM path: its purpose, `squish_context`, escalation or harness, `squish_validate`,
 token budget, `squawk` and outer-loop agent all apply. Its requests are marked: `squawk` metadata has `apprentice: true`, an
 [outer-loop agent's](outer-loop-agents.md) `call.apprentice` is `true`, and the [Coolhand outer-loop agent](coolhand.md) describes the
-workload as `Class#method (apprentice)`.
+workload as `Class#method (apprentice)`. They are also [tagged](#tags) like an experiment's arm.
+
+### Tags
+
+Every request of a shadow run carries an experiment tag of its own, so whatever records it can keep shadow traffic
+apart from the method's served calls (and from any [experiment](experiments.md)) without guessing:
+
+| Tag | Value |
+|---|---|
+| `experiment` | `"Class#method:apprentice"` (an experiment's is `"Class#method/name"`) |
+| `arm` | `:apprentice` |
+| `fingerprint` | A short hash of what the shadow run sends and how its output is checked: the model or escalation, provider, harness and its options, params, prompt caching, token budget, the declared `purpose` and `append_to_purpose`, the `squish_context` names and sanitizers, the output schema with its fields' `validate:` rules, and `squish_validate`. A Proc counts by where it is defined and any other callable by its class, as in an [experiment's](experiments.md) fingerprint, so editing a rule's body in place, or changing a rule object's arguments, doesn't change it. Otherwise it changes when you change any of them |
+
+They are in `squawk` metadata (with `rescued: false`) and on an outer-loop agent's `call` (`call.experiment`,
+`call.arm`, `call.fingerprint`), where an experiment's arm would be. The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback)
+sends them with each log. A served call of the same method has none.
 
 It runs only when the Ruby implementation answered the call, which means all of these hold:
 
@@ -104,7 +150,7 @@ message may quote the model's output; the full exception is in `error:`. That co
 - an `InvalidOutputError` or `LLMError` after the escalation,
 - a `BudgetExhaustedError`,
 - a `ConfigurationError` such as a missing purpose,
-- an exception your own `when:`, `compare:` or `squish_validate` raised.
+- an exception your own `when:`, `compare:`, `key:` or `squish_validate` raised.
 
 `squish_fallback` is not used: the caller already has its result, and the report should show what the model did.
 
@@ -143,10 +189,10 @@ end
 Whichever runner you use, the request is built on the caller's thread before the call returns. The purpose procs run
 there, and the arguments and `squish_context` values are read there, so later changes to the instance aren't sent.
 The rest runs in the job, against the same instance: the escalation (with any `include_when:`), `squish_validate`,
-`compare:` and the report. Keep those free of state the caller goes on to change, or use the inline runner.
+`compare:`, `key:` and the report. Keep those free of state the caller goes on to change, or use the inline runner.
 
 On a background runner the Ruby result and the inputs are also copied before the call returns, so a caller that changes
-either afterwards isn't seen by `compare:`, `squish_validate`, `include_when:`, or the report (`inputs:`). The inputs
+either afterwards isn't seen by `compare:`, `key:`, `squish_validate`, `include_when:`, or the report (`inputs:`). The inputs
 are copied all the way down through their Hashes, Arrays, Sets, and Strings; anything else (a model, a Struct, an IO)
 can't be copied without running its code, so it is shared, and so is the instance. On the inline runner nothing is
 copied, because the call waits for the run.
@@ -246,6 +292,55 @@ answer the person actually chose, and let the comparison decide which side it ag
 A person acts later, often in another process or after a restart, so Squishling keeps no state between calls for this: the
 call id is yours, and the request id and the apprentice's result are yours to store if you use them.
 
+With a coolhand gem that has `Coolhand.experiment_service`, each shadow run is also reported as a **shadow test**: a
+registration once per [fingerprint](#tags), then a paired exposure per run, with whether it matched, its
+[`outcome`](#classifying-disagreements), both paths' latency, its tokens and error class, and the Ruby result as
+`baseline_output` (see [Shadow tests](coolhand.md#shadow-tests-paired-exposures)). A failed shadow run is reported too.
+
+The Ruby result leaves your process this way (and in a mismatch's feedback). To keep it in, set
+`report_baseline_output: false`, for every apprentice or for one class or method:
+
+```ruby
+Squishling.configure { |config| config.apprentice_report_baseline_output = false } # every apprentice
+
+squishling apprentice_mode: { key: ->(result) { result.ticket_id }, report_baseline_output: false } # this class
+squish :summarize, apprentice_mode: { report_baseline_output: true } # this method shares it again
+```
+
+The method's setting wins over the class's, and the class's over the config's, so a method can share its result when
+the rest are kept in, or the reverse. A subclass that declares its own `apprentice_mode:` replaces its parent's whole
+Hash rather than merging with it, so it must repeat `report_baseline_output: false` to keep the parent's opt-out. Where it is `false`, no outer-loop agent is given the result: the exposure has no
+`baseline_output`, and a mismatch's feedback no `revised_output`.
+
+## Stating the goal
+
+`goal:` says, in prose, what the shadow test is for: the decision it informs, and what a wrong call would cost. It is
+not a setting of the shadow run, and changes nothing about how it runs or is compared. It goes on the class or the
+method like the other keys (a method's wins), and is checked when the class loads: valid text that isn't blank, of at
+most 2,000 characters. Leaving it out (or `nil`) inherits the class's; there is no value that clears an inherited goal
+for one method. A subclass that declares its own `apprentice_mode:` replaces its parent's whole Hash, goal included,
+so a subclass that only rewords the goal must repeat every other key it wants to keep (its `when:`, and
+`report_baseline_output: false` if the parent opts out). Like any Hash, one holding only `goal:`
+turns apprentice mode on (for every call, without a `when:`), even on a method whose class has it off.
+
+```ruby
+squishling apprentice_mode: {
+  when: ->(**) { rand < 0.05 },
+  goal: "Replace Ruby receipt matching; a wrong match costs a refund, so only switch if the model is at least as " \
+        "accurate on receipts over $500."
+}
+```
+
+An outer-loop agent gets it as the review's `goal` (see [Apprentice reviews](outer-loop-agents.md#apprentice-reviews)),
+and the [Coolhand agent](coolhand.md#shadow-tests-paired-exposures) sends it as `goal` in the shadow test's
+registration, where Coolhand's experiment advisor judges the results against it. It is never sent to the model's
+provider. **It is sent to Coolhand, and from there to Coolhand's advisor LLM, so keep secrets, credentials, and
+personal data out of it.**
+
+The goal isn't part of the [fingerprint](#tags), so rewording it doesn't start a new shadow test: each process sends
+the goal it was deployed with when it registers. During a rolling deploy, old and new processes can send both versions
+until the old ones stop.
+
 ## Turning it off
 
 `config.apprentice_enabled = false` stops every shadow run, whatever the classes declare: a kill switch for an incident,
@@ -265,7 +360,7 @@ capture.reports.first.match # => false
 ```
 
 [`Squishling.verify`](verifying.md) flags an `apprentice_mode:` declared on a method with no Ruby implementation (a
-class's `apprentice_mode:` simply skips its LLM-only methods), and a `when:` or `compare:` that can't take what it is
-called with. A method whose body only raises `NotImplementedError` counts as implemented to `verify`, which can't tell
-the stub from real Ruby: give it `apprentice_mode: false`, since it never answers a call itself and so is never
+class's `apprentice_mode:` simply skips its LLM-only methods), and a `when:`, `compare:` or `key:` that can't take what
+it is called with. A method whose body only raises `NotImplementedError` counts as implemented to `verify`, which can't
+tell the stub from real Ruby: give it `apprentice_mode: false`, since it never answers a call itself and so is never
 shadowed.
