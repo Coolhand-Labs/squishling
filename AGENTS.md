@@ -210,8 +210,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
   to the champion only on `InvalidOutputError`/`LLMError`, an error its `revert_on:` names (a
   `StandardError`, never a `Squishling::Error`), or the one other `Squishling::Error` that can revert: the input
-  pipeline's refusal of the challenger's own `arguments:`-transformed inputs when the champion's pass (an
-  `InputRejectedError` or a pipeline `ConfigurationError`, never a setup mistake), after `squish_rescue` and before raising, and only when the arms answer
+  pipeline's refusal of the challenger's own `arguments:`-transformed inputs, when the champion's own inputs pass the
+  same pipeline (the refusal is an `InputRejectedError` or a pipeline `ConfigurationError`, never a setup mistake),
+  after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
   runs `squish_fallback`, and the champion starts over with its own budget, its requests continuing the call's
   numbering, and a recursive call after the revert on the champion too (the fact is `reverted`, apart from
