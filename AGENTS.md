@@ -199,8 +199,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   plus `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
   one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a call assigned to the
   challenger's share and only when the caller actually passed that argument, via `Experiment::Arms#resolved_inputs`
-  just before the request is built — never mutating the caller's inputs, so a reverted challenger's champion retry
-  still sees the original value), and an `output_schema_override` that redeclares top-level fields
+  just before the request is built, on its own `PlainCopy` of the inputs (Hashes, Arrays, Sets, and Strings copied
+  all the way down, as an apprentice's snapshot is; other objects stay shared), so a transform changing its value in
+  place can't change the caller's argument or the reverted challenger's champion retry; when the input pipeline
+  refuses the transformed inputs but accepts the champion's own, `Invoker#blame_transform` tells the trial
+  (`Trial#input_refused!`, which costs one more sanitizer pass over the champion's inputs) so it reverts like an
+  `LLMError`, while a refusal the champion's inputs get too, or any other `ConfigurationError`, still propagates), and
+  an `output_schema_override` that redeclares top-level fields
   with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
   `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
   sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
@@ -217,8 +222,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates).
   Outside the window, with `config.experiments_enabled` false, or under `Testing` (unless
   `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
-  to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
-  `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
+  to the champion only on `InvalidOutputError`/`LLMError`, an error its `revert_on:` names (a
+  `StandardError`, never a `Squishling::Error`), or the one other `Squishling::Error` that can revert: the input
+  pipeline's refusal of the challenger's own `arguments:`-transformed inputs, when the champion's own inputs pass the
+  same pipeline (the refusal is an `InputRejectedError` or a pipeline `ConfigurationError`, never a setup mistake),
+  after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
   runs `squish_fallback`, and the champion starts over with its own budget, its requests continuing the call's
   numbering, and a recursive call after the revert on the champion too (the fact is `reverted`, apart from

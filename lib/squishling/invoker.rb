@@ -118,9 +118,32 @@ module Squishling
     # the sanitizers have had them. Returns the JSON body and the files it sends.
     def payload
       context = @definition.context_names.to_h { |name| [name, context_value(name)] }.merge(@definition.call_context)
-      tree = { arguments: @inputs }
+      build_payload(@inputs, context)
+    rescue InputRejectedError, ConfigurationError => e
+      blame_transform(e, context) if context
+      raise
+    end
+
+    def build_payload(inputs, context)
+      tree = { arguments: inputs }
       tree[:context] = context if context.any?
       Payload.build(tree, @definition.label, sanitizers: @definition.sanitizers, receiver: @receiver)
+    end
+
+    # A refusal of a challenger's transformed arguments (see Experiment::Arms#resolved_inputs) is the experiment's,
+    # not the call's: when the champion's own inputs go through the same pipeline, the trial is told the error is the
+    # transform's, so it reverts to the champion. When they are refused too, or the error isn't from the pipeline at
+    # all, it is a mistake the champion would hit as well, and it propagates as usual.
+    def blame_transform(error, context)
+      trial = @definition.trial
+      return unless trial && @definition.arm == :challenger
+
+      trial.input_refused!(error, @inputs) do |original|
+        build_payload(original, context)
+        true
+      rescue StandardError
+        false
+      end
     end
 
     def context_value(name)
