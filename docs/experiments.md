@@ -172,6 +172,18 @@ An exception the transform itself raises is your own code's: it propagates like 
 call, reverting to the champion only when it's one of the challenger's `revert_on:` (or a Squishling error worth a
 retry) — the same as an error from `squish!`'s own overrides.
 
+A transform gets a copy of the inputs, so changing its value in place (`value.upcase!`, `value << "x"`) can't change
+the caller's own argument, another transform's input, or what the champion sees after a revert. The copy covers Hashes,
+Arrays, Sets, and Strings, all the way down (the same copy an [apprentice](apprentice.md) takes of a call's inputs);
+any other object (a model, a `Struct`) isn't copied and is shared, so a transform must not change one in place — return
+a new value instead.
+
+A transformed value the input pipeline refuses — a [sanitizer](inputs.md) rejecting it (`InputRejectedError`), an
+object that isn't plain data, or a value nested too deeply — is the experiment's failure, not the call's: the challenger
+reverts to the champion, which answers with the original value, and the exposure reports the refusal as `reverted`. That
+only holds when the champion's own inputs pass: a refusal the champion would hit too (a bad `squish_context`, a sanitizer
+rejecting every value), and any other `ConfigurationError`, still raise.
+
 #### Why field types are frozen
 
 A redeclared field must keep its **name and type**, and the challenger can't add or remove fields. Squishling

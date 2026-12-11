@@ -144,6 +144,17 @@ module Squishling
                                          "those calls are the same on both arms and aren't reported")
       end
 
+      # The challenger's request was refused by the input pipeline (error: an InputRejectedError, or a
+      # ConfigurationError for a value that isn't plain data) with sent as its inputs. When those are its transformed
+      # arguments (not the call's own) and the block, given the call's original inputs, says they go through the same
+      # pipeline, the transform's output is what was refused, and #revert? lets the champion answer. Otherwise the
+      # error is the champion's to hit as well and nothing changes.
+      def input_refused!(error, sent)
+        return if @outer || sent.equal?(@inputs) || !arguments_apply?
+
+        @refused = error if yield(@inputs)
+      end
+
       # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
       def reached_llm!(differently = default_differently?)
         @covered = false
@@ -222,10 +233,11 @@ module Squishling
       end
 
       # Reverts when the challenger made a difference and failed: a Squishling error worth another try
-      # (InvalidOutputError, LLMError), or one of your own revert_on: names. Never a setup mistake.
+      # (InvalidOutputError, LLMError), the refusal of the challenger's own transformed arguments (see #input_refused!),
+      # or one of your own revert_on: names. Never a setup mistake.
       def revert?(error)
         return false if @outer || !exposed?
-        return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError)
+        return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError) || error.equal?(@refused)
         return false if error.is_a?(Error) || (defined?(Testing::Error) && error.is_a?(Testing::Error))
 
         @experiment.challenger.revert_on.any? { |klass| error.is_a?(klass) }

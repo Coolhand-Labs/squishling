@@ -52,9 +52,13 @@ module Squishling
       # declared, which get a new Hash with just those argument's values replaced (instance_exec'd against the
       # receiver, given the original value and the full inputs, like a field's validate: rule) — only for an
       # argument the caller actually passed, so a transform declared for an argument this call left out doesn't add
-      # it (and isn't run: it would get nil, not the value it expects). Never mutates the given inputs: a reverted
-      # challenger's champion retry (see Experiment::Trial#challenge) runs on the same inputs object and must see
-      # the originals, not the challenger's transformed ones.
+      # it (and isn't run: it would get nil, not the value it expects).
+      #
+      # What is protected: each transform gets its own copy of the inputs (see PlainCopy: Hashes, Arrays, Sets, and
+      # Strings copied all the way down), so one that changes its value or the inputs in place (upcase!, <<) changes
+      # neither the caller's arguments nor what another transform, or a reverted challenger's champion retry (see
+      # Experiment::Trial#challenge), sees. An object that isn't plain data (a model, a Struct) is shared, as it is
+      # with an apprentice's snapshot: the transform is trusted not to change one in place.
       def resolved_inputs(inputs, receiver)
         return inputs unless @arm == :challenger && @trial
 
@@ -62,7 +66,7 @@ module Squishling
         return inputs if transforms.empty?
 
         changed = transforms.each_with_object({}) do |(name, transform), result|
-          result[name] = receiver.instance_exec(inputs[name], **inputs, &transform) if inputs.key?(name)
+          result[name] = transformed(receiver, transform, PlainCopy.of(inputs, label), name) if inputs.key?(name)
         end
         inputs.merge(changed)
       end
@@ -75,6 +79,12 @@ module Squishling
         @arm = arm
         @schema_override = schema_override
         self
+      end
+
+      private
+
+      def transformed(receiver, transform, copy, name)
+        receiver.instance_exec(copy[name], **copy, &transform)
       end
     end
   end

@@ -1382,6 +1382,20 @@ RSpec.describe "Squishling experiments" do
   end
 
   describe "when the challenger fails" do
+    def transforming(&transform)
+      triage_class do
+        hypothesis "x", lowers: :latency
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, arguments: { text: transform }
+      end
+    end
+
+    def reject_bad(klass)
+      klass.squish_sanitize do |value:, reject:, **|
+        value.is_a?(String) && value.end_with?("-bad") ? reject.call("no") : value
+      end
+    end
+
     def forced(klass, &)
       Squishling::Experiment.forcing(klass, :haiku, :challenger, &)
     end
@@ -1444,6 +1458,156 @@ RSpec.describe "Squishling experiments" do
 
       expect(forced(klass) { klass.call(text: "x") }.priority).to eq("champion-answer")
       expect(sole(agent.exposures).facts.to_h).to include(reverted: true, error: "ArgumentError")
+    end
+
+    describe "when an arguments: transform's output is refused by the input pipeline" do
+      def sent_texts(chats) = chats.map { |chat| JSON.parse(chat.messages.first).dig("arguments", "text") }
+
+      it "reverts to the champion when a sanitizer rejects what the transform returned" do
+        klass = transforming { |value, **| "#{value}-bad" }
+        reject_bad(klass)
+        chats = stub_llm({ "priority" => "high" })
+
+        result = Squishling.with_call_id("t1") { forced(klass) { klass.call(text: "x") } }
+
+        expect(result.priority).to eq("high")
+        expect(sent_texts(chats)).to eq(["x"])
+        exposure = sole(agent.exposures)
+        expect(exposure.arm).to eq(:challenger)
+        expect(exposure.request_ids).to eq(%w[t1.1])
+        expect(exposure.loss_request_id).to be_nil
+        expect(exposure.accepted_request_id).to eq("t1.1")
+        expect(exposure.facts.to_h).to include(reverted: true, squished: true, attempts: 1,
+          error: "Squishling::InputRejectedError")
+        expect(exposure.facts.error_message).to include("no")
+        expect(agent.calls.map(&:arm)).to eq([:champion])
+        expect(log.string).to include("Triage#call/haiku: the challenger failed (Squishling::InputRejectedError)")
+      end
+
+      it "tags the champion's request as the rescue after a refused transform" do
+        klass = transforming { |value, **| "#{value}-bad" }
+        reject_bad(klass)
+        stub_llm({ "priority" => "high" })
+        squawked = []
+        Squishling.config.squawk = ->(metadata:, **) { squawked << metadata }
+
+        forced(klass) { klass.call(text: "x") }
+
+        expect(squawked.map { |metadata| metadata.slice(:arm, :rescued) }).to eq([{ arm: :champion, rescued: true }])
+      end
+
+      it "reverts to the champion when the transform returns an object that isn't plain data" do
+        klass = transforming { |_value, **| Object.new }
+        chats = stub_llm({ "priority" => "high" })
+
+        result = forced(klass) { klass.call(text: "x") }
+
+        expect(result.priority).to eq("high")
+        expect(sent_texts(chats)).to eq(["x"])
+        expect(sole(agent.exposures).facts.to_h).to include(reverted: true, error: "Squishling::ConfigurationError")
+      end
+
+      it "reverts when the transform returns a value nested too deeply" do
+        klass = transforming { |_value, **| (1..150).reduce("leaf") { |nested, _| [nested] } }
+        chats = stub_llm({ "priority" => "high" })
+
+        expect(forced(klass) { klass.call(text: "x") }.priority).to eq("high")
+        expect(sent_texts(chats)).to eq(["x"])
+        expect(sole(agent.exposures).facts.to_h).to include(reverted: true, error: "Squishling::InputRejectedError")
+      end
+
+      it "doesn't hide a refusal the champion's own inputs hit too" do
+        klass = transforming { |value, **| value.upcase }
+        klass.squish_sanitize { |value:, reject:, **| value.is_a?(String) ? reject.call("no strings") : value }
+        chats = stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x") } }
+          .to raise_error(Squishling::InputRejectedError, /no strings/)
+        expect(chats).to be_empty
+      end
+
+      it "doesn't hide a ConfigurationError for an input the transform didn't touch" do
+        klass = transforming { |value, **| value.upcase }
+        stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x", other: Object.new) } }
+          .to raise_error(Squishling::ConfigurationError)
+      end
+
+      it "doesn't hide a ConfigurationError a sanitizer raises" do
+        klass = transforming { |value, **| value.upcase }
+        klass.squish_sanitize { |value:, **| value.is_a?(String) ? raise(Squishling::ConfigurationError, "bad sanitizer") : value }
+        stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x") } }
+          .to raise_error(Squishling::ConfigurationError, "bad sanitizer")
+      end
+
+      it "doesn't revert a setup mistake that has nothing to do with the arguments" do
+        klass = triage_class do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, model: "haiku", adapter: :nonexistent,
+            arguments: { text: ->(value, **) { value.upcase } }
+        end
+        stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x") } }.to raise_error(Squishling::ConfigurationError)
+      end
+    end
+
+    describe "when an arguments: transform changes its value in place" do
+      it "leaves the caller's string alone, and sends the champion's retry the original" do
+        klass = transforming { |value, **| value.upcase! }
+        chats = stub_llm({ "priority" => 1 }, { "priority" => "high" }) # the first reply is invalid output
+        text = +"abc"
+
+        result = forced(klass) { klass.call(text:) }
+
+        expect(result.priority).to eq("high")
+        expect(text).to eq("abc")
+        expect(chats.map { |chat| JSON.parse(chat.messages.first).dig("arguments", "text") }).to eq(%w[ABC abc])
+        expect(sole(agent.exposures).facts.reverted).to be(true)
+      end
+
+      it "leaves the caller's nested arrays, hashes, and sets alone, and sees them as one copy" do
+        klass = transforming do |value, **inputs|
+          value[:list] << "added"
+          value[:set] << 3
+          value[:nested][:name].upcase!
+          inputs[:text][:list] << "again"
+          value.merge(same: value.equal?(inputs[:text]))
+        end
+        chats = stub_llm({ "priority" => "low" })
+        text = { list: ["a"], set: Set[1], nested: { name: +"n" } }
+
+        forced(klass) { klass.call(text:) }
+
+        expect(text).to eq(list: ["a"], set: Set[1], nested: { name: "n" })
+        sent = JSON.parse(chats.first.messages.first).dig("arguments", "text")
+        expect(sent).to eq("list" => %w[a added again], "set" => [1, 3], "nested" => { "name" => "N" }, "same" => true)
+      end
+
+      it "gives every transform its own copy of the inputs" do
+        klass = triage_class do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, arguments: {
+            text: lambda { |value, **inputs|
+              inputs[:hint] << "!"
+              value
+            },
+            hint: ->(value, **) { value.dup << "?" }
+          }
+        end
+        chats = stub_llm({ "priority" => "low" })
+        hint = +"h"
+
+        forced(klass) { klass.call(text: "x", hint:) }
+
+        expect(hint).to eq("h")
+        expect(JSON.parse(chats.first.messages.first)["arguments"]).to eq("text" => "x", "hint" => "h?")
+      end
     end
 
     it "propagates an arguments: transform's error like any other, when it isn't revert_on:" do
