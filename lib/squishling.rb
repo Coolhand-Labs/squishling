@@ -22,6 +22,7 @@ require_relative "squishling/adapter"
 require_relative "squishling/adapter/candidates"
 require_relative "squishling/adapter/override"
 require_relative "squishling/adapters/ruby_llm_attachments"
+require_relative "squishling/adapters/ruby_llm_setup_errors"
 require_relative "squishling/adapters/ruby_llm"
 require_relative "squishling/adapters/openai_options"
 require_relative "squishling/adapters/openai_transport"
@@ -48,9 +49,12 @@ require_relative "squishling/harness"
 require_relative "squishling/result"
 require_relative "squishling/field_validation"
 require_relative "squishling/integer_values"
+require_relative "squishling/schema_strictness"
 require_relative "squishling/schema"
+require_relative "squishling/schema/patterns"
 require_relative "squishling/payload"
 require_relative "squishling/payload/normalizer"
+require_relative "squishling/plain_copy"
 require_relative "squishling/source"
 require_relative "squishling/appendices"
 require_relative "squishling/experiment"
@@ -125,8 +129,10 @@ module Squishling
     # (creator_type "human") with chosen as the revised output, which a comparison of the apprentice and the Ruby
     # trusts as the answer that was right. person: is your own id for them. Report what the person chose, not which
     # side it matched. A no-op without an outer-loop agent that takes outcomes. Returns nil. Raises ConfigurationError
-    # for naming neither or both, an id Coolhand can't take, a nil chosen, an answer JSON can't hold, or a person that
-    # isn't a String or Integer. See docs/apprentice.md.
+    # for naming neither or both, an id Coolhand can't take, a nil chosen, an answer that isn't plain data (a model, a
+    # file, a value that holds itself or nests past 100 levels, NaN) or is over 64KB as JSON, or a person that isn't a
+    # String or Integer. chosen and apprentice are the app's own disclosure: report_baseline_output: false doesn't gate
+    # them. See docs/apprentice.md.
     def record_outcome(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
       Outcomes.record(chosen:, request_id:, call_id:, apprentice:, person:)
     end

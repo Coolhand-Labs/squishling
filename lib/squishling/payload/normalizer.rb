@@ -8,7 +8,8 @@ module Squishling
     # backtrace, which exposes file paths); a Struct, Data, or OpenStruct is sent as its members (to_h) and a Set as
     # its elements, not as Ruby's inspect text. A container that contains itself is a ConfigurationError rather than a
     # SystemStackError. Files are read as they are found, so max_files is checked as the count grows: the call is
-    # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then.
+    # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then
+    # (with read_files: false none is read, see #initialize).
     # max_total_file_bytes is checked as the bytes grow, and before each read where the size is known (Attachment.read's
     # room), so the file that would cross it is refused unread; a stream of unknown size is read to one byte past it.
     class Normalizer
@@ -18,8 +19,11 @@ module Squishling
 
       PLAIN_TYPES = [Symbol, Numeric, Time].freeze
 
-      def initialize(label)
+      # read_files: false reads nothing from a Pathname, an IO, an upload or a binary String: each is the plain-data
+      # check's to refuse (for a value that is only ever data, as record_outcome's answers are), so no file is opened.
+      def initialize(label, read_files: true)
         @label = label
+        @read_files = read_files
         @reads = 0
         @bytes = 0
       end
@@ -75,6 +79,8 @@ module Squishling
       # A String is copied (as UTF-8, which is what is sent), so a sanitizer that changes it in place never changes the
       # caller's own. A binary one may turn out to be a file (see Attachment.string); text isn't counted as one.
       def text(value, path)
+        return utf8(value, path) unless @read_files
+
         node = located(path) { Attachment.string(value, @label) }
         return utf8(value, path) if node.equal?(value)
 
@@ -106,6 +112,7 @@ module Squishling
       # OpenStruct whose members happen to be named download or content_type is data, not a file.
       def other(value, containers, path)
         return members(value, containers, path) if open_struct?(value)
+        return plain(value, containers, path) unless @read_files
 
         node = located(path) { Attachment.read(value, @label, room:) }
         return plain(value, containers, path) if Attachment::NOT_A_FILE.equal?(node)

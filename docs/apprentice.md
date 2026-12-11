@@ -279,10 +279,23 @@ Squishling.record_outcome(
 - It is a no-op without an [outer-loop agent](outer-loop-agents.md#outcomes) that takes outcomes (the
   [Coolhand one](coolhand.md#reporting-what-a-person-did) does), so it is safe to leave in place when Coolhand is off.
 - It raises `ConfigurationError` for naming neither or both of `request_id:` and `call_id:`, a `request_id` that isn't a String of
-  up to 255 characters (a `call_id`, 250) without control or invisible characters, a `nil` `chosen`, an answer JSON can't hold (`NaN`, text that isn't valid UTF-8), or a `person:` that isn't a
-  String or Integer: a mistake you can see, where an outcome silently dropped would skew the comparison. Pass plain data
-  (a result, or a Hash of the output's fields with plain values), not a model or a result nested in a Hash: the answers are
-  written as JSON, and the `person:` id is sent as a String (a blank one is left out).
+  up to 255 characters (a `call_id`, 250) without control or invisible characters, a `nil` `chosen`, an answer that isn't
+  plain data or is over 64KB as JSON (below), or a `person:` that isn't a
+  String or Integer: a mistake you can see, where an outcome silently dropped would skew the comparison. The `person:` id is
+  sent as a String (a blank one is left out).
+- **`chosen:` and `apprentice:` are plain data, and at most 64KB as JSON.** They are read the way a method's arguments are:
+  a result, a Hash, an Array, a `Struct` or `Data`, and JSON's own types go through; a class that defines
+  [`to_squishling`](inputs.md) is sent as what that returns. A model (an ActiveRecord object, say) is refused, naming its
+  class, never sent with every attribute, so pass a Hash of the output's fields (or give the model a `to_squishling`). So is
+  a value that holds itself, one nested more than 100 levels, a file (an `Image`, or a `Pathname` or IO, which is never
+  opened), `NaN`, or text that isn't valid UTF-8. The error names the
+  argument (`chosen:` or `apprentice:`), never its value. Over 64KB serialized (the limit an exposure's `baseline_output` has)
+  is refused rather than cut, since a partial answer would mislead: send the fields that decide the comparison.
+- **They are your own disclosure, so `report_baseline_output: false` doesn't gate them.** That setting keeps the *Ruby result*
+  that Squishling itself would read out of the process. `record_outcome` reads nothing: you hand it the answer, and when the
+  person kept the Ruby's suggestion that answer is the same data. The call names no class or method, so it couldn't tell
+  which one opted out anyway. If a method keeps its result in, pass `record_outcome` only what you mean to share (a Hash of
+  the fields that identify the choice, or leave the outcome off); with the Coolhand agent `chosen:` is sent as `revised_output`.
 
 **Report what the person chose, not which side it matched.** Don't report "the user attached this, which is what the model
 picked". The person is never shown the apprentice's answer, so they can never confirm the Ruby's: wording like that can only

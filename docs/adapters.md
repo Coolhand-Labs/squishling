@@ -188,8 +188,14 @@ decides: on a 400 its middleware picks a class from the provider's message text,
 `RubyLLM::ContextLengthExceededError`, an `LLMError`, since RubyLLM is where each provider's wording for an overlong
 prompt is known. RubyLLM picks that class from the message on a 400, with wording broader than the OpenAI-compatible
 adapter's, so a bad parameter whose message happens to match is retried as an overflow rather than rejected. Each of
-these errors carries a sanitized `cause` (see `keep_cause` above). A 429 is a `Squishling::RateLimitError`, whose
-`retry_after` is the response's `Retry-After` header in seconds (nil when it has none).
+these errors carries a sanitized `cause` (see `keep_cause` above). A few failures are setup mistakes rather than failed
+requests, so they are a `ConfigurationError`, never retried, escalated, or absorbed by `squish_fallback`: a file type
+the model can't take (`RubyLLM::UnsupportedAttachmentError`) or a server tool the provider has no alias for
+(`RubyLLM::UnsupportedServerToolError`), a TLS certificate that doesn't verify (any other TLS failure is retried), and
+any `ArgumentError` RubyLLM raises for a setting it can't use (a thinking budget Mistral doesn't take, a schema DeepSeek
+Chat Completions can't enforce); an `ArgumentError` from your own code propagates as it is. A 429 is a
+`Squishling::RateLimitError`, whose `retry_after` is the response's `Retry-After` header in seconds (nil when it has
+none).
 
 This is the only built-in adapter that supports `type: :judgment` judges ([System One decision models](harnesses.md#the-judge)).
 
