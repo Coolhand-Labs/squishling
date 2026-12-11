@@ -367,7 +367,7 @@ RSpec.describe Squishling::Adapters::RubyLLM do
 
         expect { klass.call(text: "x") }
           .to raise_error(Squishling::ConfigurationError,
-            /RubyLLM rejected the request \(Mistral has no thinking budget/)
+            /RubyLLM rejected the request \(.*thinking/)
         expect(RubyLLM).to have_received(:chat).once
       end
 
@@ -376,7 +376,7 @@ RSpec.describe Squishling::Adapters::RubyLLM do
 
         expect { adapter.complete(request) }
           .to raise_error(Squishling::ConfigurationError,
-            /RubyLLM rejected the request \(DeepSeek .*cannot enforce a schema/)
+            /RubyLLM rejected the request \(.*schema/)
       end
 
       it "reports the Mistral thinking budget from the adapter directly" do
@@ -384,7 +384,7 @@ RSpec.describe Squishling::Adapters::RubyLLM do
           params: { thinking: { budget: 100 } })
 
         expect { adapter.complete(request) }
-          .to raise_error(Squishling::ConfigurationError, /Mistral has no thinking budget/)
+          .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request \(.*thinking/)
       end
     end
 

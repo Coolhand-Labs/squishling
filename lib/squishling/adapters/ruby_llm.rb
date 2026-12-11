@@ -129,7 +129,8 @@ module Squishling
       end
 
       # Whether a failure from RubyLLM.judge is a judgment RubyLLM can't make, rather than a failed request or the
-      # developer's own error.
+      # developer's own error. (A judgment's other local setup errors, such as an unsupported attachment, are
+      # raised through #guarded, which reports them like a request's: see RubyLLMSetupErrors.)
       def setup_failure?(error)
         case error
         when ::RubyLLM::ModelNotFoundError then true
