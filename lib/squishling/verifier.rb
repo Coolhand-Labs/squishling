@@ -47,8 +47,8 @@ module Squishling
         return messages unless schema
 
         schema.result_class
-        messages + JSONSchemer.schema(schema.json_schema).validate_schema.map { |error| error["error"] } +
-          field_rule_messages(schema)
+        metaschema = JSONSchemer.schema(schema.json_schema, regexp_resolver: Schema::REGEXP_RESOLVER)
+        messages + metaschema.validate_schema.map { |error| error["error"] } + field_rule_messages(schema)
       end
 
       # Each field's validate: rule must be callable, take the value, and take the method's inputs as keywords.

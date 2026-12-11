@@ -101,7 +101,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
   don't enforce strict mode; Squishling's own `json_schemer` validation is the guarantee. Conditional keywords
   (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent to the
-  provider (`Schema::LOCAL_ONLY_KEYWORDS`).
+  provider (`Schema::LOCAL_ONLY_KEYWORDS`). `pattern` is ECMA-262, as JSON Schema says (`Schema::REGEXP_RESOLVER`,
+  json_schemer's `regexp_resolver: "ecma"`), so `^`/`$` anchor the whole string, never a line; json_schemer's
+  default is Ruby's regexp, where they'd let a reply carry text after a newline. Every schema is built with it,
+  `Squishling.verify`'s check included, and `Schema::Patterns` checks every `pattern` and `patternProperties` key of
+  every schema in the tree (not data under an extension keyword, `$comment`, or `default`) when the schema is built,
+  so Ruby-only syntax is a `ConfigurationError` naming the schema path, never a first-response surprise. A pattern
+  only a `$ref` into such data reaches is caught in `validator_for` instead, naming the pattern but not its path.
 - **The escalation decides attempts.** A level declares either `model:` (one attempt) or `escalation:` (ordered
   steps with `attempts:`, optionally explicit `priority:`, whose old name `order:` is deprecated); there is no
   separate retry count, and levels are never merged. Steps tied on priority are one tier that rotates per call

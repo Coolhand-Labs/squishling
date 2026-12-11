@@ -194,3 +194,18 @@ description declared inside a `given` block is local-only too, so it is never se
 For a rule about one field that a schema can't express, use
 [`validate:`](#rules-for-one-field-validate) on it. For anything that spans fields (sums, lookups against your data), use
 [`squish_validate`](failures.md#output-checks-squish_validate).
+
+### `pattern` takes ECMA-262 regular expressions
+
+`pattern` (and the keys of `patternProperties`) follow JSON Schema: the regular expression is ECMA-262 (JavaScript)
+syntax, and a pattern matches anywhere in the string unless it is anchored. `^` and `$` anchor the **whole string**,
+never a line, so `^[a-z0-9-]+$` refuses `"ok\nrm -rf /"` and `"ok\n"`. (Ruby's own `^` and `$` match at every line
+break, which would let a model smuggle text after a newline past the check.)
+
+Ruby-only syntax isn't ECMA-262: `\A`, `\z`, `\Z`, `\h`, POSIX classes such as `[[:alpha:]]`, inline flags such as
+`(?i)` and `(?i:...)`, atomic groups, possessive quantifiers, `(?#...)` comments, and `\G`, `\R`, and `\X`. (Lookahead,
+lookbehind, and named groups are fine.) A schema that uses one raises a
+`ConfigurationError` that names the pattern and, almost always, its place in the schema (for example
+`#/properties/slug/pattern`) when it is built, so it also shows up in `Squishling.verify`, never on a call. Write the
+ECMA-262 form instead: `^`/`$` for `\A`/`\z`, `[0-9a-fA-F]` for `\h`, `\p{L}` or `[A-Za-z]` for `[[:alpha:]]`.
+Squishling applies no timeout to a pattern, so write ones that can't backtrack without bound.

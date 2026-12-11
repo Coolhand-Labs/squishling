@@ -33,6 +33,10 @@ module Squishling
     # depends on how the schema was reached. See also #in_place.
     IN_PLACE_KEYWORDS = %w[$ref allOf anyOf oneOf not if].freeze
     UNION_KEYWORDS = %w[anyOf oneOf].freeze
+    # How json_schemer reads `pattern`: as ECMA-262, which JSON Schema specifies, so `^` and `$` anchor the whole
+    # string. Its default is Ruby's own regexp, whose `^` and `$` match at every line, so a reply of "ok\nrm -rf /"
+    # would pass `^[a-z]+$`.
+    REGEXP_RESOLVER = "ecma"
     # Keywords that only hold schemas for a $ref to point at.
     DEFINITIONS_KEYWORDS = %w[$defs definitions].freeze
 
@@ -198,16 +202,21 @@ module Squishling
       WeakRef.new(schema_class) if schema_class.respond_to?(:squishling_field_validators)
     end
 
-    # The json_schemer validator, with every $ref resolved now, so one that points nowhere (a remote URI, a missing
-    # $defs entry) fails at build and in Squishling.verify, not on the first response.
+    # The json_schemer validator, with every pattern checked (see Patterns) and every $ref resolved now, so one that
+    # points nowhere (a remote URI, a missing $defs entry) fails at build and in Squishling.verify, not on the first
+    # response.
     def validator_for(json_schema)
-      validator = JSONSchemer.schema(json_schema)
+      Patterns.check!(json_schema)
+      validator = JSONSchemer.schema(json_schema, regexp_resolver: REGEXP_RESOLVER)
       resolve_refs!(validator, {}.compare_by_identity)
       refuse_endless!(validator)
       validator
     rescue *REF_ERRORS => e
       raise ConfigurationError, "output_schema has a $ref that can't be resolved (#{e.message}); " \
                                 "only references within the schema are supported"
+    rescue *Patterns::ERRORS => e
+      # A pattern Patterns.check! doesn't walk to, under a keyword json_schemer doesn't know and a $ref leads into.
+      Patterns.refuse!(e, "has a pattern that")
     end
 
     # Walks the parsed schema (json_schemer's Schema#parsed and Keyword#ref_schema) and into each target a $ref
