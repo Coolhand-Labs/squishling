@@ -109,15 +109,19 @@ module Squishling
         ask(chat, request, *RubyLLMAttachments.split(last[:content], request.label))
       end
 
-      # RubyLLM checks a caching option against the provider when it renders the request, and raises ArgumentError for
-      # one it can't use. That is the developer's setting, so it is a setup mistake rather than a failed request.
+      # RubyLLM checks the request's settings against the provider and model when it renders the request (a caching
+      # option, a thinking budget, a schema the provider can't enforce) and raises ArgumentError for one it can't
+      # use. That is the developer's setting, so it is a setup mistake rather than a failed request, and a
+      # ConfigurationError ends the call instead of being retried or absorbed by squish_fallback. An ArgumentError
+      # from anywhere else (an instrumentation subscriber runs inside the call) is the developer's own and
+      # propagates as it is.
       def ask(chat, request, content, attachments = nil)
         attachments ? chat.ask(content, with: attachments) : chat.ask(content)
       rescue ArgumentError => e
-        raise unless request.cache && e.message.match?(/cach/i) && raised_by_ruby_llm?(e)
+        raise unless raised_by_ruby_llm?(e)
 
-        raise configuration_error(request,
-          "RubyLLM rejected the request, cache #{request.cache.inspect} (#{e.message})")
+        cache = ", cache #{request.cache.inspect}" if request.cache && e.message.match?(/cach/i)
+        raise configuration_error(request, "RubyLLM rejected the request#{cache} (#{e.message})")
       end
 
       def tokens_of(response)
@@ -230,6 +234,8 @@ module Squishling
       # An error with no response is sorted by its class. The one class honored over the status is RubyLLM's
       # ContextLengthExceededError, since RubyLLM is where its provider's wording for an overlong prompt is known.
       def failure_for(request, error)
+        return configuration_error(request, RubyLLMSetupErrors.describe(error)) if RubyLLMSetupErrors.setup?(error)
+
         via = describe_failure(error)
         return llm_error(request, via) if error.is_a?(::RubyLLM::ContextLengthExceededError)
 

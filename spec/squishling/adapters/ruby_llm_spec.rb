@@ -301,6 +301,11 @@ RSpec.describe Squishling::Adapters::RubyLLM do
 
       let(:message) { "Anthropic prompt caching accepts :ttl, got :bogus" }
 
+      it "propagates unchanged, whatever the cache setting, when the developer's own code raised it" do
+        expect { adapter.complete(adapter_request(cache: {})) }.to raise_error(ArgumentError, message)
+        expect { adapter.complete(adapter_request) }.to raise_error(ArgumentError, message)
+      end
+
       it "propagates unchanged when it didn't come from RubyLLM" do
         allow(adapter).to receive(:raised_by_ruby_llm?).and_return(false)
 
@@ -315,17 +320,71 @@ RSpec.describe Squishling::Adapters::RubyLLM do
           .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request, cache.*cache_until_here ttl/)
       end
 
-      it "propagates unchanged when it isn't about caching" do
+      it "turns any other setting RubyLLM refuses while rendering the request into a ConfigurationError" do
         allow(adapter).to receive(:raised_by_ruby_llm?).and_return(true)
         allow_any_instance_of(fake_chat_class).to receive(:ask).and_raise(ArgumentError, "bad thinking") # rubocop:disable RSpec/AnyInstance
 
-        expect { adapter.complete(adapter_request(cache: {})) }.to raise_error(ArgumentError, "bad thinking")
+        expect { adapter.complete(adapter_request(cache: {})) }
+          .to raise_error(Squishling::ConfigurationError, /\AKlass#call: RubyLLM rejected the request \(bad thinking\)/)
       end
 
-      it "propagates unchanged when caching is off" do
+      it "turns it into a ConfigurationError when caching is off, too" do
         allow(adapter).to receive(:raised_by_ruby_llm?).and_return(true)
 
-        expect { adapter.complete(adapter_request) }.to raise_error(ArgumentError, message)
+        expect { adapter.complete(adapter_request) }
+          .to raise_error(Squishling::ConfigurationError, /RubyLLM rejected the request \(#{Regexp.escape(message)}\)/)
+      end
+    end
+
+    # RubyLLM's own render-time ArgumentErrors, raised by the real library offline (no key is ever used: the
+    # error comes before any request).
+    describe "a setting RubyLLM's provider refuses when it renders the request" do
+      before do
+        allow(RubyLLM).to receive(:chat) do |**options|
+          context = RubyLLM.context do |config|
+            config.mistral_api_key = "test-key"
+            config.deepseek_api_key = "test-key"
+          end
+          context.chat(**options.except(:context))
+        end
+      end
+
+      let(:klass) do
+        Class.new do
+          include Squishling
+
+          squishling escalation: [{ model: "mistral-small-latest", provider: :mistral, attempts: 2,
+                                    params: { thinking: { budget: 100 } } },
+                                  { model: "mistral-large-latest", provider: :mistral }]
+          purpose "Classify."
+          output_schema { string :label }
+          squish_fallback { |_error, **| { label: "fallback" } }
+        end
+      end
+
+      it "reports Mistral's thinking budget as a ConfigurationError, never retried or absorbed by squish_fallback" do
+        Squishling.configure { |c| c.adapter = :ruby_llm }
+
+        expect { klass.call(text: "x") }
+          .to raise_error(Squishling::ConfigurationError,
+            /RubyLLM rejected the request \(Mistral has no thinking budget/)
+        expect(RubyLLM).to have_received(:chat).once
+      end
+
+      it "reports a schema the provider can't enforce as a ConfigurationError" do
+        request = adapter_request(model: "deepseek-chat", provider: :deepseek)
+
+        expect { adapter.complete(request) }
+          .to raise_error(Squishling::ConfigurationError,
+            /RubyLLM rejected the request \(DeepSeek .*cannot enforce a schema/)
+      end
+
+      it "reports the Mistral thinking budget from the adapter directly" do
+        request = adapter_request(model: "mistral-small-latest", provider: :mistral,
+          params: { thinking: { budget: 100 } })
+
+        expect { adapter.complete(request) }
+          .to raise_error(Squishling::ConfigurationError, /Mistral has no thinking budget/)
       end
     end
 
@@ -623,6 +682,60 @@ RSpec.describe Squishling::Adapters::RubyLLM do
       expect(klass.call(text: "x").label).to eq("fallback")
       expect(logger).to have_received(:warn).with(/LLM failed, using fallback: .*RubyLLM::ServerError/)
       expect(logger).not_to have_received(:warn).with(/sk-proj|Jane Doe/)
+    end
+
+    {
+      "a file type the model can't take" => RubyLLM::UnsupportedAttachmentError.new("application/pdf"),
+      "a server tool the provider has no alias for" => RubyLLM::UnsupportedServerToolError.new("no alias :search")
+    }.each do |label, error|
+      it "treats #{label} as a ConfigurationError, never retried, escalated, or absorbed by squish_fallback" do
+        klass = Class.new do
+          include Squishling
+
+          squishling escalation: [{ model: "a", attempts: 2 }, "b"]
+          purpose "Classify."
+          output_schema { string :label }
+          squish_fallback { |_error, **| { label: "fallback" } }
+        end
+        Squishling.configure { |c| c.adapter = :ruby_llm }
+        stub_chat(error, { "label" => "ok" })
+
+        expect { klass.call(text: "x") }
+          .to raise_error(Squishling::ConfigurationError, /RubyLLM can't render the request \(#{error.class}: /)
+        expect(chats.sum { |chat| chat.asked.size }).to eq(1)
+      end
+    end
+
+    it "still treats a bare RubyLLM::Error without a response as a retryable failure" do
+      stub_chat(RubyLLM::Error.new("down"))
+
+      expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError)
+    end
+
+    it "treats a certificate that doesn't verify as a ConfigurationError, without its text" do
+      ssl = Faraday::SSLError.new("SSL_connect returned=1: certificate verify failed (self-signed #{leaked})")
+      error = begin
+        raise ssl
+      rescue Faraday::SSLError
+        begin
+          raise RubyLLM::ConnectionError, ssl.message
+        rescue RubyLLM::ConnectionError => e
+          e
+        end
+      end
+      stub_chat(error)
+
+      expect { adapter.complete(adapter_request) }
+        .to raise_error(Squishling::ConfigurationError,
+          /TLS certificate verification failed \(RubyLLM::ConnectionError\)/) do |e|
+        expect(e.message).not_to include("sk-proj", "Jane Doe")
+      end
+    end
+
+    it "keeps any other TLS failure a retryable LLMError" do
+      stub_chat(Faraday::SSLError.new("SSL_connect returned=1: unexpected eof while reading"))
+
+      expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError)
     end
 
     it "does not retry a rejected request or escalate past it, end to end" do
