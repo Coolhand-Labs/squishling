@@ -1543,6 +1543,33 @@ RSpec.describe "Squishling experiments" do
           .to raise_error(Squishling::ConfigurationError, "bad sanitizer")
       end
 
+      it "doesn't revert for a call that leaves out the argument the transform names" do
+        klass = triage_class do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, model: "haiku", arguments: { hint: ->(value, **) { value.upcase } }
+        end
+        klass.squish_sanitize { |value:, reject:, **| value == "x" ? reject.call("no x") : value }
+        stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x") } }.to raise_error(Squishling::InputRejectedError, /no x/)
+      end
+
+      it "doesn't revert a nested call's refusal, which belongs to the outermost call" do
+        klass = triage_class do
+          hypothesis "x", lowers: :latency
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, implementation: :alt, arguments: { text: ->(_value, **) { Object.new } }
+        end
+        klass.squish_when { |n: 0, **| n == 1 }
+        klass.define_method(:call) { |text:, n: 0| { priority: "champion #{text} #{n}" } }
+        klass.define_method(:alt) { |text:, n: 0| call(text:, n: n + 1) }
+        stub_llm({ "priority" => "high" })
+
+        expect { forced(klass) { klass.call(text: "x") } }.to raise_error(Squishling::ConfigurationError)
+        expect(sole(agent.exposures).facts.reverted).to be(false)
+      end
+
       it "doesn't revert a setup mistake that has nothing to do with the arguments" do
         klass = triage_class do
           hypothesis "x", lowers: :latency

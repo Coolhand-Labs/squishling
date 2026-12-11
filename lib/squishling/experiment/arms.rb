@@ -65,6 +65,7 @@ module Squishling
         transforms = @trial.experiment.challenger.arguments
         return inputs if transforms.empty?
 
+        # A copy per transform, on purpose: one transform's in-place changes must not reach the next one's inputs.
         changed = transforms.each_with_object({}) do |(name, transform), result|
           result[name] = transformed(receiver, transform, PlainCopy.of(inputs, label), name) if inputs.key?(name)
         end

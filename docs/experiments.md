@@ -182,7 +182,9 @@ A transformed value the input pipeline refuses — a [sanitizer](inputs.md) reje
 object that isn't plain data, or a value nested too deeply — is the experiment's failure, not the call's: the challenger
 reverts to the champion, which answers with the original value, and the exposure reports the refusal as `reverted`. That
 only holds when the champion's own inputs pass: a refusal the champion would hit too (a bad `squish_context`, a sanitizer
-rejecting every value), and any other `ConfigurationError`, still raise.
+rejecting every value), and any other `ConfigurationError`, still raise. To tell the two apart, a refused transform
+runs your sanitizers once more over the champion's original inputs before the champion answers, so a sanitizer that
+audits or counts sees that extra pass on such a call.
 
 #### Why field types are frozen
 
@@ -267,9 +269,13 @@ The challenger's call can end in an error in three places: its implementation, i
    - a Squishling error worth retrying: `InvalidOutputError` (including `BudgetExhaustedError` and
      `DisagreementError`) or `LLMError` (including `RateLimitError`)
    - one of your own exceptions that the challenger's `revert_on:` names
+   - the input pipeline's refusal of the challenger's own transformed arguments, when the champion's original inputs
+     pass it (see [Transforming an argument](#transforming-an-argument-arguments))
 3. **Then raise.** Anything else propagates:
-   - a `ConfigurationError` (`RequestRejectedError` included), because a setup mistake must surface
+   - a `ConfigurationError` (`RequestRejectedError` included), because a setup mistake must surface (the one
+     exception is the refused transform above)
    - an `InputRejectedError`, because both arms have the same sanitizers and the champion would refuse the input too
+     (again, unless only the challenger's transformed arguments were refused)
    - one of your own exceptions that `revert_on:` doesn't name, because a bug must reach your error tracker
 4. **`squish_fallback` last, and only for the champion.** A challenger that answers the call differently never runs
    it. The champion starts from the beginning, with a token budget of its own. If it fails too, `squish_fallback` gets

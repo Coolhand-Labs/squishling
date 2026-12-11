@@ -234,7 +234,8 @@ module Squishling
 
       # Reverts when the challenger made a difference and failed: a Squishling error worth another try
       # (InvalidOutputError, LLMError), the refusal of the challenger's own transformed arguments (see #input_refused!),
-      # or one of your own revert_on: names. Never a setup mistake.
+      # or one of your own revert_on: names. Never a setup mistake: the refused-transform case is matched by the very
+      # error #input_refused! recorded, so no other ConfigurationError qualifies.
       def revert?(error)
         return false if @outer || !exposed?
         return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError) || error.equal?(@refused)
