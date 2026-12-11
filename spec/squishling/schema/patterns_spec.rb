@@ -149,6 +149,21 @@ RSpec.describe Squishling::Schema::Patterns do
       expect { Squishling::Schema::Patterns.check!(schemas) }.not_to raise_error
     end
 
+    it "leaves metadata under an extension keyword or a $comment alone, even with a pattern key in it" do
+      hints = { "pattern" => 5, "nested" => [{ "pattern" => nil }, { "pattern" => "(?i)x" }] }
+      property = { "type" => "string", "x-ui" => hints, "$comment" => hints, "default" => hints }
+      raw = with_property(property, "x-meta" => hints)
+
+      expect { schema_for(raw) }.not_to raise_error
+    end
+
+    it "still refuses a pattern under an extension keyword that a $ref leads into" do
+      slug = { "type" => "string", "pattern" => "\\h" }
+      raw = with_property({ "$ref" => "#/x-defs/slug" }, "x-defs" => { "slug" => slug })
+
+      expect { schema_for(raw) }.to raise_error(Squishling::ConfigurationError, /ECMA-262/)
+    end
+
     it "raises a ConfigurationError for a pattern that isn't a String" do
       [5, nil, ["a"]].each do |pattern|
         expect { schema_for(with_property({ "type" => "string", "pattern" => pattern })) }

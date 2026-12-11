@@ -214,6 +214,9 @@ module Squishling
     rescue *REF_ERRORS => e
       raise ConfigurationError, "output_schema has a $ref that can't be resolved (#{e.message}); " \
                                 "only references within the schema are supported"
+    rescue *Patterns::ERRORS => e
+      # A pattern Patterns.check! doesn't walk to, under a keyword json_schemer doesn't know and a $ref leads into.
+      Patterns.refuse!(e, "has a pattern that")
     end
 
     # Walks the parsed schema (json_schemer's Schema#parsed and Keyword#ref_schema) and into each target a $ref
