@@ -204,9 +204,7 @@ module Squishling
     end
 
     # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
-    def validators_source_of(schema_class)
-      WeakRef.new(schema_class) if schema_class.respond_to?(:squishling_field_validators)
-    end
+    def validators_source_of(klass) = (WeakRef.new(klass) if klass.respond_to?(:squishling_field_validators))
 
     # The json_schemer validator, with every pattern checked (see Patterns) and every $ref resolved now, so one that
     # points nowhere (a remote URI, a missing $defs entry) fails at build and in Squishling.verify, not on the first
