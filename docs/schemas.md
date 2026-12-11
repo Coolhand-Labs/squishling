@@ -119,6 +119,11 @@ r.to_h                           # deep Hash with symbol keys
 r.squished?                      # => true when it came from the LLM
 ```
 
+An `integer` field always holds a Ruby `Integer`. JSON Schema accepts an integral float such as `3.0` or `1e3` as an
+integer, so a model reply or a Ruby return of `3.0` is valid, and Squishling turns it into `3` in the result (on both
+paths, including nullable integers, array items, nested objects, and the integer branch of a union). `3.5` is still
+invalid. A `number` field keeps whatever it was given, `3.0` or `3`.
+
 A property can't share a name with a method the result depends on, because the `Data` member would replace it.
 Squishling raises `ConfigurationError` when the schema is built (before any request), naming the clashing
 fields; rename them (`class` to `ticket_class`). The reserved names are `class`, `is_a?`, `kind_of?`, `hash`, `inspect`, `to_s`,

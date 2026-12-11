@@ -110,7 +110,10 @@ module Squishling
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
     end
 
+    # The typed result of data that passed #validate, from either path. An integral Float where the schema says
+    # `integer` (which JSON Schema accepts) becomes an Integer first, so both paths type a field the same.
     def build(data, squished:)
+      data = IntegerValues.call(@validator, data)
       result_class ? result_class.from_h(data, squished:) : data
     end
 
