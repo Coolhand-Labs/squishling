@@ -72,7 +72,7 @@ module Squishling
     attr_reader :outer_loop_agent
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
-    # (ruby:, llm:, match:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
+    # (ruby:, llm:, match:, outcome:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
     attr_reader :apprentice_report
 
     # Where an apprentice's shadow run (see Apprentice) runs: :inline (the default; on the caller's thread, after the

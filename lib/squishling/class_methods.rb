@@ -36,7 +36,7 @@ module Squishling
     # list of them (any one holding runs the hook):
     #   squishling squawk: hook, squawk_on: %i[rejections final]
     # apprentice_mode: returns the Ruby result and runs the LLM alongside it, to compare the two (see Apprentice); true,
-    # or a Hash of when:, compare: and report:, and false turns off an inherited one:
+    # or a Hash of when:, compare:, key: and report:, and false turns off an inherited one:
     #   squishling apprentice_mode: { when: ->(**) { rand < 0.05 }, report: ->(match:, metadata:, **) { ... } }
     # call_id: names an input whose value is each call's id (see Squishling.with_call_id, which wins for the call it
     # names), or is a Proc that gets the inputs as keywords and returns it; false turns off an inherited one:

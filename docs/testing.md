@@ -225,6 +225,7 @@ report = capture.reports.first
 report.match           # => false
 report.ruby.priority   # => "high" (what the caller got)
 report.llm.priority    # => "low"
+report.outcome         # => nil, or with apprentice_mode key: an outcome such as :different
 report.error           # => nil, or what ended the shadow run
 llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has apprentice?)
 ```

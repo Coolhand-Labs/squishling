@@ -5,8 +5,8 @@ module Squishling
     # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
     # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
-    # requests, validation, compare:, the report) runs as a job on the configured runner. The receiver is the
-    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, and
+    # requests, validation, compare:, key:, the report) runs as a job on the configured runner. The receiver is the
+    # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, key:, and
     # squish_validate).
     class Shadow
       # What a shadow run absorbs and reports: errors, and a NotImplementedError (a ScriptError) from the developer's
@@ -42,7 +42,9 @@ module Squishling
         rescue *ABSORBED => e
           raise if Apprentice.unabsorbable?(e)
 
-          return dispatch { deliver(llm: nil, match: nil, error: e, invoker: nil, llm_seconds: nil) }
+          return dispatch do
+            deliver(llm: nil, match: nil, outcome: failed_outcome, error: e, invoker: nil, llm_seconds: nil)
+          end
         ensure
           @frame.phase = previous
         end
@@ -128,31 +130,46 @@ module Squishling
 
       def perform(invoker, built)
         started = Apprentice.clock
-        llm, match, error = run(invoker, built)
-        deliver(llm:, match:, error:, invoker:, llm_seconds: Apprentice.clock - started)
+        llm, match, outcome, error = run(invoker, built)
+        deliver(llm:, match:, outcome:, error:, invoker:, llm_seconds: Apprentice.clock - started)
       end
 
-      # [the LLM's result, whether it matched, nil], or [what it got to, nil, the error that ended it].
+      # [the LLM's result, whether it matched, its outcome, nil], or [what it got to, nil, its outcome, the error that
+      # ended it].
       def run(invoker, built)
         llm = nil
         Router.within(@receiver, @definition, @inputs) do
           llm = invoker.call(built)
-          [llm, compare(llm), nil]
+          outcome = classify(llm)
+          [llm, compare(llm, outcome), outcome, nil]
         end
       rescue *ABSORBED => e
         raise if Apprentice.unabsorbable?(e)
 
-        [llm, nil, e]
+        [llm, nil, failed_outcome, e]
       end
 
-      def compare(llm)
+      # The run's outcome by key: (see Apprentice.outcome), or nil when there is no key:.
+      def classify(llm)
+        key = @settings[:key]
+        key && Apprentice.outcome(@receiver.instance_exec(@ruby, &key), @receiver.instance_exec(llm, &key))
+      end
+
+      def failed_outcome = (:apprentice_error if @settings[:key])
+
+      # compare: decides, else the outcome (when key: names the answer), else the two results' data.
+      def compare(llm, outcome)
         compare = @settings[:compare]
-        return Schema.same?(@ruby, llm) unless compare
-
-        @receiver.instance_exec(@ruby, llm, **@inputs, &compare) ? true : false
+        if compare
+          !!@receiver.instance_exec(@ruby, llm, **@inputs, &compare)
+        elsif outcome
+          AGREED.include?(outcome)
+        else
+          Schema.same?(@ruby, llm)
+        end
       end
 
-      def deliver(llm:, match:, error:, invoker:, llm_seconds:)
+      def deliver(llm:, match:, outcome:, error:, invoker:, llm_seconds:)
         # A nil `llm` is a result too (a nullable schema) when the run succeeded, and has an origin; after a failure it
         # is just "none", and an earlier sample's request id would mislead.
         origin = invoker&.origin(llm) unless error && llm.nil?
@@ -161,7 +178,7 @@ module Squishling
         log(match, error)
         metadata = { label: @definition.label, call_id:, request_id: origin&.request_id, model: origin&.model,
                      ruby_seconds: @ruby_seconds, llm_seconds: }
-        report = { ruby: @ruby, llm:, match:, error:, inputs: @inputs, metadata: }
+        report = { ruby: @ruby, llm:, match:, outcome:, error:, inputs: @inputs, metadata: }
         hook = @settings.fetch(:report) { Squishling.config.apprentice_report }
         KeywordHook.call(hook, **report) if hook
         Squishling.config.apprentice_listener&.call(**report)
