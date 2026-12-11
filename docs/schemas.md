@@ -97,10 +97,38 @@ that lack it, where the schema goes into the prompt instead), and a schema decla
 `Squishling::ConfigurationError`. Squishling validates every answer against the schema either way. RubyLLM 2.0 on its own would send a
 schema with optional properties non-strict; Squishling always sets the flag explicitly, so it stays strict.
 
-With raw hashes, follow your provider's strict-mode rules (e.g. list every property in `required` and set
-`additionalProperties: false`). The DSL generates compliant schemas for you, as long as you don't mark fields
-`required: false`. Use `optional` instead (below). A schema the provider rejects in strict mode raises
-`ConfigurationError`.
+### What Squishling checks in a raw schema
+
+The DSL generates strict schemas for you, as long as you don't mark fields `required: false`. Use `optional` instead
+(below). A raw Hash schema (or anything built from one) is checked when Squishling builds it, and
+[`Squishling.verify`](verifying.md) reports the same problems. **Every object schema that declares `properties` must
+list all of them in `required` and set `additionalProperties: false`.** Without that, `{}` or an object with extra keys
+would pass validation, and the typed result would hold a `nil` in a field that says `integer`, or silently drop the extra
+keys. A schema that breaks the rule raises `Squishling::ConfigurationError` naming each place by JSON path and what it
+lacks, never a value from the schema:
+
+```
+output_schema isn't strict: # doesn't list n in `required`; #/properties/home must set `additionalProperties: false` (it is absent). ...
+```
+
+- **Where it looks:** the root, every nested property, array `items` (and `prefixItems`), `$defs`/`definitions`, every
+  `anyOf`/`oneOf`/`allOf` branch (the branch of an `optional` included), `not`, and every `$ref` target inside the
+  schema, wherever it is kept. A `$defs` entry that nothing refers to is checked too, because it is sent to the provider.
+- **What it accepts:** `additionalProperties: false` only. `true`, a schema, or no keyword at all are refused, and so is
+  `patternProperties` next to `properties`, since both allow keys the result would drop.
+- **"Not provided":** make the field nullable instead of leaving it out: `type: ["string", "null"]`, or
+  `anyOf: [<schema>, { type: "null" }]` (what the DSL's `optional` emits). The key stays in `required`.
+- **What it leaves alone:** an object that declares no `properties` (a bare `type: "object"`, or a free-form map described
+  by an `additionalProperties` schema) has no keys to require and builds no typed result, so it is accepted. Strict mode
+  at some providers refuses such a map, so use a fixed set of properties when you can. The conditional keywords
+  (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent, so they aren't checked
+  either, and neither is literal data (`enum`, `const`, `default`, `examples`).
+- **`allOf`:** each branch that declares `properties` has to be strict by itself, so parts of an `allOf` that declare
+  different properties can't all be satisfied at once (each one forbids the other's keys). Declare one object instead,
+  or give the parts the same properties.
+
+Migrating a raw schema that now raises: add `"required": [<every property name>]` and `"additionalProperties": false`
+to each object it names, and turn a field that may be missing into a nullable one.
 
 Not every provider enforces strict mode server-side (Anthropic, for example, doesn't receive the flag), so
 Squishling validates every result itself. See [Failure handling](failures.md).

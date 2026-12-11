@@ -28,8 +28,9 @@ the problems but don't make `ok?` false, so `verify!` doesn't raise for them. `v
 For each squished method (inherited ones too, with the subclass's settings) it checks:
 
 - **The output schema:** that it builds (and is strict), is valid JSON Schema, and produces a typed result, so a
-  property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, or a
-  `$ref` that doesn't resolve within the schema (a remote URI is never fetched; a missing `$defs` entry) or leads back
+  property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, an
+  object with `properties` that doesn't list them all in `required` and set `additionalProperties: false` (see
+  [what a raw schema must say](schemas.md#what-squishling-checks-in-a-raw-schema)), or a `$ref` that doesn't resolve within the schema (a remote URI is never fetched; a missing `$defs` entry) or leads back
   to itself without reaching a property or an item is reported. A method with no output schema or no purpose is
   reported, because its LLM path would raise. The default `call` method is skipped when you don't implement or
   configure it.

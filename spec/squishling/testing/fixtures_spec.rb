@@ -113,13 +113,20 @@ RSpec.describe Squishling::Testing::Fixtures do
 
   describe "other schema shapes" do
     it "merges allOf parts and infers a type from properties or items" do
+      # Each strict part allows only its own properties, so parts that are applied together declare the same ones.
+      part = lambda do |a, b|
+        { "type" => "object", "properties" => { "a" => a, "b" => b }, "required" => %w[a b],
+          "additionalProperties" => false }
+      end
+      string = { "type" => "string" }
+      integer = { "type" => "integer" }
       shape = {
         "type" => "object",
         "properties" => {
-          "merged" => { "allOf" => [{ "type" => "object", "properties" => { "a" => { "type" => "string" } } },
-                                    { "type" => "object", "properties" => { "b" => { "type" => "integer" } } }] },
+          "merged" => { "allOf" => [part.call(string, integer),
+                                    part.call(string.merge("minLength" => 1), integer.merge("minimum" => 0))] },
           # allOf parts aren't built into result classes, so a part without `type` is still allowed here.
-          "untyped" => { "allOf" => [{ "properties" => { "x" => { "type" => "boolean" } } }] },
+          "untyped" => { "allOf" => [part.call(string, integer).except("type")] },
           "list" => { "items" => { "type" => "string" } },
           "nothing" => { "type" => "null" },
           "pinned" => { "const" => "fixed" }
@@ -127,7 +134,8 @@ RSpec.describe Squishling::Testing::Fixtures do
         "required" => %w[merged untyped list nothing pinned], "additionalProperties" => false
       }
 
-      expect(valid_reply_for(shape)).to eq("merged" => { "a" => "example", "b" => 0 }, "untyped" => { "x" => true },
+      pair = { "a" => "example", "b" => 0 }
+      expect(valid_reply_for(shape)).to eq("merged" => pair, "untyped" => pair,
         "list" => [], "nothing" => nil, "pinned" => "fixed")
     end
 

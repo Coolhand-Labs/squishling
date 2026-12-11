@@ -86,6 +86,7 @@ module Squishling
       @validators_source = validators_source_of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@validator)
+      SchemaStrictness.check!(provider_schema(@json_schema))
     end
 
     # field name (Symbol) => rule, from the `validate:` options of the output_schema's fields (see FieldValidation).
