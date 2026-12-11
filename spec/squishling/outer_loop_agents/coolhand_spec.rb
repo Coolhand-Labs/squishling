@@ -337,7 +337,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(sole(feedback)).to include(sentiment: "dislike")
       expect(sole(feedback)).not_to have_key(:revised_output)
       expect(sole(feedback)[:explanation]).to eq(
-        "TicketTriage#call's Ruby implementation returned the revised output (too large to include) " \
+        "TicketTriage#call's Ruby implementation returned the revised output, too large to include " \
         "(Squishling apprentice)"
       )
     end

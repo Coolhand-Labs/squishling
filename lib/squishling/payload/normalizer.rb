@@ -18,8 +18,11 @@ module Squishling
 
       PLAIN_TYPES = [Symbol, Numeric, Time].freeze
 
-      def initialize(label)
+      # read_files: false reads nothing from a Pathname, an IO, an upload or a binary String: each is the plain-data
+      # check's to refuse (for a value that is only ever data, as record_outcome's answers are), so no file is opened.
+      def initialize(label, read_files: true)
         @label = label
+        @read_files = read_files
         @reads = 0
         @bytes = 0
       end
@@ -75,6 +78,8 @@ module Squishling
       # A String is copied (as UTF-8, which is what is sent), so a sanitizer that changes it in place never changes the
       # caller's own. A binary one may turn out to be a file (see Attachment.string); text isn't counted as one.
       def text(value, path)
+        return utf8(value, path) unless @read_files
+
         node = located(path) { Attachment.string(value, @label) }
         return utf8(value, path) if node.equal?(value)
 
@@ -106,6 +111,7 @@ module Squishling
       # OpenStruct whose members happen to be named download or content_type is data, not a file.
       def other(value, containers, path)
         return members(value, containers, path) if open_struct?(value)
+        return plain(value, containers, path) unless @read_files
 
         node = located(path) { Attachment.read(value, @label, room:) }
         return plain(value, containers, path) if Attachment::NOT_A_FILE.equal?(node)

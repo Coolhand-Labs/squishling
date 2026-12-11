@@ -37,11 +37,12 @@ module Squishling
     # that defines to_squishling is sent as what that returns, a Struct, Data (a typed result) or Set as its members,
     # and an object that isn't plain data (a model, whose every attribute a plain to_json would send) is a
     # ConfigurationError naming its class. So is a value nested too deeply, one that holds itself, one that holds a
-    # file (an outcome sends none), one JSON can't hold (NaN, text that isn't valid UTF-8), and one whose JSON is over
+    # file (an Image or Document, or a Pathname, IO or upload, none of which is opened: an outcome sends no file and
+    # reads none), one JSON can't hold (NaN, text that isn't valid UTF-8), and one whose JSON is over
     # OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES. An error names the argument, never a value.
     def answer(value, name)
       files = []
-      data = Payload.jsonify(value, "record_outcome #{name}", files)
+      data = Payload.jsonify(value, "record_outcome #{name.chomp(':')}", files, read_files: false)
       raise ConfigurationError, "record_outcome #{name} can't hold a file: pass plain data" if files.any?
 
       too_large!(data, name)

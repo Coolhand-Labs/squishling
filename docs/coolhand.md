@@ -138,7 +138,7 @@ accepted:
 | Shadow run | Feedback |
 |---|---|
 | The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, which the explanation then notes as "too large to include") |
+| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, in which case the explanation says "too large to include") |
 | The shadow run failed, or `compare:` or `key:` raised | none |
 
 "Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows

@@ -331,10 +331,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (what a person did with an apprentice call: exactly one of the request an apprentice's report named or the call id
   the app gave the call, the answer they chose, and
   the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose, read the way any named
-  input is (`Payload.jsonify`, no sanitizers: `to_squishling` is honoured, a non-plain object, a file, a cycle, or
+  input is (`Payload.jsonify` with `read_files: false`, no sanitizers: `to_squishling` is honoured; a non-plain object, a file (nothing is opened or read: a `Pathname` or IO is refused), a cycle, or
   nesting past 100 levels is refused, and each is held to `OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES`, 64KB of JSON, the
   same cap an exposure's `baseline_output` has; a mismatch's feedback `revised_output` over it is left out, with
-  "(too large to include)" in the explanation); an invalid `request_id`
+  "too large to include" in the explanation); an invalid `request_id`
   (not a String of 1-255 characters without surrounding whitespace or control or invisible characters; a `call_id` is
   held to `CallId.validate`'s 1-250), naming neither or both, a nil
   `chosen`, an answer that fails the checks above, or a `person` that is not a String or Integer is a `ConfigurationError`

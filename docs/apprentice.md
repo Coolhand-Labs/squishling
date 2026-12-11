@@ -287,7 +287,8 @@ Squishling.record_outcome(
   a result, a Hash, an Array, a `Struct` or `Data`, and JSON's own types go through; a class that defines
   [`to_squishling`](inputs.md) is sent as what that returns. A model (an ActiveRecord object, say) is refused, naming its
   class, never sent with every attribute, so pass a Hash of the output's fields (or give the model a `to_squishling`). So is
-  a value that holds itself, one nested more than 100 levels, a file, `NaN`, or text that isn't valid UTF-8. The error names the
+  a value that holds itself, one nested more than 100 levels, a file (an `Image`, or a `Pathname` or IO, which is never
+  opened), `NaN`, or text that isn't valid UTF-8. The error names the
   argument (`chosen:` or `apprentice:`), never its value. Over 64KB serialized (the limit an exposure's `baseline_output` has)
   is refused rather than cut, since a partial answer would mislead: send the fields that decide the comparison.
 - **They are your own disclosure, so `report_baseline_output: false` doesn't gate them.** That setting keeps the *Ruby result*

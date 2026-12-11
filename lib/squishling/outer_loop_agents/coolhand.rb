@@ -237,7 +237,7 @@ module Squishling
           sentiment: review.match ? "like" : "dislike",
           explanation: "#{review.label}'s Ruby implementation " \
                        "#{review.match ? 'returned the same result' : 'returned the revised output'}" \
-                       "#{' (too large to include)' if oversized} (Squishling apprentice)",
+                       "#{', too large to include' if oversized} (Squishling apprentice)",
           creator_unique_id: REPORTER,
           creator_type: CREATOR_TYPE,
           revised_output: revised

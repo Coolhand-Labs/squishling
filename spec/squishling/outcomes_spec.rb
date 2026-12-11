@@ -196,6 +196,36 @@ RSpec.describe Squishling::Outcomes do
           .to raise_error(Squishling::ConfigurationError, /chosen: can't hold a file/)
       end
 
+      it "opens nothing: a Pathname, an IO, and a binary String are refused, not read and sent" do
+        Tempfile.create("outcome") do |file|
+          file.write("the ssn")
+          file.flush
+          [Pathname(file.path), file, StringIO.new("the ssn"), "\x89PNG\r\n\x1a\n".b].each do |value|
+            expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: value }) }
+              .to raise_error(Squishling::ConfigurationError, /record_outcome chosen: /) { |error|
+                expect(error.message).not_to include("the ssn")
+              }
+          end
+        end
+        expect(agent.outcomes).to be_empty
+      end
+
+      it "sends a Struct, a Set and a Time as data" do
+        member = Struct.new(:priority, :team)
+        Squishling.record_outcome(request_id: "a.1", chosen: member.new("low", nil),
+          apprentice: { tags: Set[1], at: Time.utc(2026, 1, 1) })
+
+        expect(sole(agent.outcomes)).to have_attributes(chosen: { "priority" => "low", "team" => nil },
+          apprentice: { "tags" => [1], "at" => "2026-01-01 00:00:00 UTC" })
+      end
+
+      it "lets an error raised by the app's own to_squishling propagate" do
+        model.define_method(:to_squishling) { raise ArgumentError, "mine" }
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: model.new) }
+          .to raise_error(ArgumentError, "mine")
+      end
+
       it "takes an answer right at the size limit and refuses one a byte over, for either argument" do
         max = Squishling::OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
         fits = { "team" => "x" * (max - '{"team":""}'.bytesize) }
