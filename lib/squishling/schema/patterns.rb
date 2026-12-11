@@ -24,12 +24,23 @@ module Squishling
         end
       end
 
+      # Any keyword not known to hold data is walked, those json_schemer doesn't know included: a $ref can point into
+      # one, and Schema#resolve_refs! follows it the same way.
       def check_keyword!(keyword, value, path)
         here = "#{path}/#{keyword}"
-        if keyword == "pattern" then compile!(value, here) if value.is_a?(String)
+        if keyword == "pattern" then check_pattern!(value, here)
         elsif keyword == "patternProperties" && value.is_a?(Hash) then check_pattern_properties!(value, here)
         elsif SCHEMA_MAPS.include?(keyword) && value.is_a?(Hash) then check_map!(value, here)
         elsif !DATA_KEYWORDS.include?(keyword) then check!(value, here)
+        end
+      end
+
+      # A `pattern` keyword is a String; a Hash is a name in a map json_schemer doesn't know, walked as a schema.
+      def check_pattern!(value, path)
+        case value
+        when String then compile!(value, path)
+        when Hash then check!(value, path)
+        else raise ConfigurationError, "output_schema pattern at #{path} must be a String"
         end
       end
 

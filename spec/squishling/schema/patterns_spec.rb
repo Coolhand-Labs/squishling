@@ -121,20 +121,42 @@ RSpec.describe Squishling::Schema::Patterns do
     it "is found in a nested schema: $defs, a union, items, patternProperties, and a branch of allOf" do
       bad = { "type" => "string", "pattern" => "(?i)x" }
       nested = {
-        "$defs: unused" => with_property({ "$ref" => "#/$defs/s" }, "$defs" => { "s" => bad }),
+        "$defs" => with_property({ "$ref" => "#/$defs/s" }, "$defs" => { "s" => bad, "t" => { "type" => "string" } }),
         "anyOf" => with_property({ "anyOf" => [{ "type" => "null" }, bad] }),
         "oneOf" => with_property({ "oneOf" => [{ "type" => "null" }, bad] }),
         "allOf" => with_property({ "allOf" => [bad] }),
         "items" => with_property({ "type" => "array", "items" => bad }),
         "not" => with_property({ "not" => bad }),
         "if/then" => with_property({ "if" => { "type" => "string" }, "then" => bad }),
-        "dependentSchemas" => with_property({}, "dependentSchemas" => { "v" => { "properties" => { "w" => bad } } })
+        "dependentSchemas" => with_property({}, "dependentSchemas" => { "v" => { "properties" => { "w" => bad } } }),
+        "prefixItems" => with_property({ "type" => "array", "prefixItems" => [{ "type" => "null" }, bad] }),
+        "contains" => with_property({ "type" => "array", "contains" => bad }),
+        "propertyNames" => with_property({ "type" => "object", "propertyNames" => bad }),
+        "dependencies" => with_property({}, "dependencies" => { "v" => bad })
       }
-      nested["$defs: unused"]["$defs"] = { "s" => bad, "t" => { "type" => "string" } }
 
       nested.each do |where, raw|
         expect { schema_for(raw) }.to raise_error(Squishling::ConfigurationError, /\(\?i\)x/), "missed it in #{where}"
       end
+    end
+
+    it "raises a ConfigurationError for a pattern that isn't a String" do
+      [5, nil, ["a"]].each do |pattern|
+        expect { schema_for(with_property({ "type" => "string", "pattern" => pattern })) }
+          .to raise_error(Squishling::ConfigurationError, %r{#/properties/v/pattern must be a String})
+      end
+    end
+
+    it "checks a challenger's output_schema_override, which builds its own validator" do
+      champion = Squishling::Schema.for(Squishling::FieldValidation.create { string :slug })
+      strict = Squishling::FieldValidation.create { string :slug, pattern: "^[a-z]+$" }
+      ruby_only = Squishling::FieldValidation.create { string :slug, pattern: "\\A[a-z]+\\z" }
+
+      expect { champion.with_overrides(ruby_only, "Page#call") }
+        .to raise_error(Squishling::ConfigurationError, /ECMA-262/)
+      overridden = champion.with_overrides(strict, "Page#call")
+      expect(overridden.validate({ "slug" => "abc" })).to be_empty
+      expect(overridden.validate({ "slug" => "abc\n" })).not_to be_empty
     end
 
     it "checks a $defs entry nothing refers to" do
