@@ -332,8 +332,11 @@ RSpec.describe Squishling do
 
     it "keeps strict on even for schemas RubyLLM 2.0 would otherwise send non-strict" do
       # RubyLLM 2.0 sends a schema with optional properties non-strict unless strict is explicit.
-      raw = { type: "object", properties: { label: { type: "string" }, note: { type: "string" } }, required: ["label"] }
-      payload = Squishling::Schema.new(raw).llm_schema
+      schema = Schematist::Schema.create do
+        string :label
+        optional(:note) { string }
+      end
+      payload = Squishling::Schema.new(schema).llm_schema
 
       expect(RubyLLM::Chat.allocate.send(:normalize_schema_payload, payload)).to include(strict: true)
     end
@@ -359,7 +362,8 @@ RSpec.describe Squishling do
     end
 
     it "accepts explicitly strict schemas, top-level and nested" do
-      raw = { type: "object", properties: { label: { type: "string" } }, required: ["label"] }
+      raw = { type: "object", properties: { label: { type: "string" } }, required: ["label"],
+              additionalProperties: false }
 
       [raw.merge(strict: true), { name: "x", schema: raw.merge(strict: true) }].each do |schema|
         payload = Squishling::Schema.new(schema).llm_schema
@@ -369,7 +373,7 @@ RSpec.describe Squishling do
     end
 
     it "lets a top-level strict flag win over one inside the schema, as RubyLLM does" do
-      raw = { type: "object", properties: {}, strict: false }
+      raw = { type: "object", properties: {}, required: [], additionalProperties: false, strict: false }
 
       expect { Squishling::Schema.new({ name: "x", schema: raw, strict: true }) }.not_to raise_error
     end
@@ -406,7 +410,8 @@ RSpec.describe Squishling do
     end
 
     it "omits name and description for a bare hash so RubyLLM supplies its defaults" do
-      payload = Squishling::Schema.new({ type: "object", properties: {} }).llm_schema
+      bare = { type: "object", properties: {}, required: [], additionalProperties: false }
+      payload = Squishling::Schema.new(bare).llm_schema
 
       expect(payload.keys).to contain_exactly("schema", "strict")
       expect(RubyLLM::Chat.allocate.send(:normalize_schema_payload, payload)).to include(name: "response")

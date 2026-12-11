@@ -9,7 +9,7 @@ module Squishling
     module_function
 
     # Validates the arguments and tells the resolved outer-loop agent, when it takes outcomes (responds to outcome).
-    # chosen and apprentice go out as plain JSON data (see Schema.plain), the same shape a Ruby result or an LLM's goes
+    # chosen and apprentice go out as plain JSON data (see .answer), the same shape a Ruby result or an LLM's goes
     # through, so they compare with both. Returns nil.
     def record(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
       request_id, call_id = target(request_id, call_id)
@@ -33,13 +33,31 @@ module Squishling
       [nil, CallId.validate(call_id, "record_outcome call_id:")]
     end
 
-    # The answer as plain JSON data. Data JSON can't hold (NaN, text that isn't valid UTF-8) is a ConfigurationError
-    # that names the argument, never its value. The value is serialized with to_json like any result: pass plain data
-    # (a result, or a Hash of the output's fields), not a model.
+    # The answer as plain JSON data, read the way any named input is (Payload.jsonify, with no sanitizers): a class
+    # that defines to_squishling is sent as what that returns, a Struct, Data (a typed result) or Set as its members,
+    # and an object that isn't plain data (a model, whose every attribute a plain to_json would send) is a
+    # ConfigurationError naming its class. So is a value nested too deeply, one that holds itself, one that holds a
+    # file (an Image or Document, or a Pathname, IO or upload, none of which is opened: an outcome sends no file and
+    # reads none), one JSON can't hold (NaN, text that isn't valid UTF-8), and one whose JSON is over
+    # OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES. An error names the argument, never a value.
     def answer(value, name)
-      Schema.plain(value)
-    rescue JSON::JSONError, EncodingError
-      raise ConfigurationError, "record_outcome #{name} can't be written as JSON (NaN, or text that isn't valid UTF-8)"
+      files = []
+      data = Payload.jsonify(value, "record_outcome #{name.chomp(':')}", files, read_files: false)
+      raise ConfigurationError, "record_outcome #{name} can't hold a file: pass plain data" if files.any?
+
+      too_large!(data, name)
+      data
+    rescue InputRejectedError => e
+      raise ConfigurationError, "record_outcome #{name} can't be written as JSON: #{e.rejections.join('; ')}",
+        cause: nil
+    end
+
+    def too_large!(data, name)
+      max = OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
+      return if JSON.generate(data).bytesize <= max
+
+      raise ConfigurationError, "record_outcome #{name} is over #{max} bytes as JSON: send the fields that decide " \
+                                "the comparison, not the whole record"
     end
 
     # The person's id as a String, or nil (also for a blank one). It is the app's own identifier, so it is only held to

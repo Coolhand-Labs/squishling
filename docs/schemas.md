@@ -97,10 +97,40 @@ that lack it, where the schema goes into the prompt instead), and a schema decla
 `Squishling::ConfigurationError`. Squishling validates every answer against the schema either way. RubyLLM 2.0 on its own would send a
 schema with optional properties non-strict; Squishling always sets the flag explicitly, so it stays strict.
 
-With raw hashes, follow your provider's strict-mode rules (e.g. list every property in `required` and set
-`additionalProperties: false`). The DSL generates compliant schemas for you, as long as you don't mark fields
-`required: false`. Use `optional` instead (below). A schema the provider rejects in strict mode raises
-`ConfigurationError`.
+### What Squishling checks in a raw schema
+
+The DSL generates strict schemas for you, as long as you don't mark fields `required: false`. Use `optional` instead
+(below). A raw Hash schema (or anything built from one) is checked when Squishling builds it, and
+[`Squishling.verify`](verifying.md) reports the same problems. **Every object schema that declares `properties` must
+list all of them in `required` and set `additionalProperties: false`.** Without that, `{}` or an object with extra keys
+would pass validation, and the typed result would hold a `nil` in a field that says `integer`, or silently drop the extra
+keys. A schema that breaks the rule raises `Squishling::ConfigurationError` naming each place by JSON path and what it
+lacks, never a value from the schema:
+
+```
+output_schema isn't strict: # doesn't list n in `required`; #/properties/home must set `additionalProperties: false` (it is absent). ...
+```
+
+- **Where it looks:** the root, every nested property, array `items` (and `prefixItems`), `$defs`/`definitions`, every
+  `anyOf`/`oneOf`/`allOf` branch (the branch of an `optional` included), and every `$ref` target inside the schema,
+  wherever it is kept. Any other place a schema can sit (`not`, `contains`, `propertyNames`, `additionalItems`) is checked
+  the same way, since it is sent to the provider as written. A `$defs` entry that nothing refers to is checked too, for
+  the same reason.
+- **What it accepts:** `additionalProperties: false` only. `true`, a schema, or no keyword at all are refused, and so is
+  `patternProperties` next to `properties`, since both allow keys the result would drop.
+- **"Not provided":** make the field nullable instead of leaving it out: `type: ["string", "null"]`, or
+  `anyOf: [<schema>, { type: "null" }]` (what the DSL's `optional` emits). The key stays in `required`.
+- **What it leaves alone:** an object that declares no `properties` (a bare `type: "object"`, or a free-form map described
+  by an `additionalProperties` schema) has no keys to require and builds no typed result, so it is accepted. Strict mode
+  at some providers refuses such a map, so use a fixed set of properties when you can. The conditional keywords
+  (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent, so they aren't checked
+  either, and neither is literal data (`enum`, `const`, `default`, `examples`).
+- **`allOf`:** each branch that declares `properties` has to be strict by itself, so parts of an `allOf` that declare
+  different properties can't all be satisfied at once (each one forbids the other's keys). Declare one object instead,
+  or give the parts the same properties.
+
+Migrating a raw schema that now raises: add `"required": [<every property name>]` and `"additionalProperties": false`
+to each object it names, and turn a field that may be missing into a nullable one.
 
 Not every provider enforces strict mode server-side (Anthropic, for example, doesn't receive the flag), so
 Squishling validates every result itself. See [Failure handling](failures.md).
@@ -118,6 +148,11 @@ r.line_items.first.description   # nested Data
 r.to_h                           # deep Hash with symbol keys
 r.squished?                      # => true when it came from the LLM
 ```
+
+An `integer` field always holds a Ruby `Integer`. JSON Schema accepts an integral float such as `3.0` or `1e3` as an
+integer, so a model reply or a Ruby return of `3.0` is valid, and Squishling turns it into `3` in the result (on both
+paths, including nullable integers, array items, nested objects, and the integer branch of a union). `3.5` is still
+invalid. A `number` field keeps whatever it was given, `3.0` or `3`.
 
 A property can't share a name with a method the result depends on, because the `Data` member would replace it.
 Squishling raises `ConfigurationError` when the schema is built (before any request), naming the clashing
@@ -194,3 +229,18 @@ description declared inside a `given` block is local-only too, so it is never se
 For a rule about one field that a schema can't express, use
 [`validate:`](#rules-for-one-field-validate) on it. For anything that spans fields (sums, lookups against your data), use
 [`squish_validate`](failures.md#output-checks-squish_validate).
+
+### `pattern` takes ECMA-262 regular expressions
+
+`pattern` (and the keys of `patternProperties`) follow JSON Schema: the regular expression is ECMA-262 (JavaScript)
+syntax, and a pattern matches anywhere in the string unless it is anchored. `^` and `$` anchor the **whole string**,
+never a line, so `^[a-z0-9-]+$` refuses `"ok\nrm -rf /"` and `"ok\n"`. (Ruby's own `^` and `$` match at every line
+break, which would let a model smuggle text after a newline past the check.)
+
+Ruby-only syntax isn't ECMA-262: `\A`, `\z`, `\Z`, `\h`, POSIX classes such as `[[:alpha:]]`, inline flags such as
+`(?i)` and `(?i:...)`, atomic groups, possessive quantifiers, `(?#...)` comments, and `\G`, `\R`, and `\X`. (Lookahead,
+lookbehind, and named groups are fine.) A schema that uses one raises a
+`ConfigurationError` that names the pattern and, almost always, its place in the schema (for example
+`#/properties/slug/pattern`) when it is built, so it also shows up in `Squishling.verify`, never on a call. Write the
+ECMA-262 form instead: `^`/`$` for `\A`/`\z`, `[0-9a-fA-F]` for `\h`, `\p{L}` or `[A-Za-z]` for `[[:alpha:]]`.
+Squishling applies no timeout to a pattern, so write ones that can't backtrack without bound.

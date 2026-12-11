@@ -48,7 +48,12 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Strict schemas only.** Squishling always requests strict structured output and rejects `strict: false`
   (the OpenAI-compatible adapter's explicit `structured_output: :json_object`/`:none` modes, for servers without it,
   put the schema in the prompt instead; local validation is the guarantee either way).
-  Every key is required; "not provided" is expressed as a nullable (`optional`) field.
+  Every key is required; "not provided" is expressed as a nullable (`optional`) field. The DSL emits that; a raw Hash
+  schema has to say it, and `Schema.new` refuses one that doesn't (`SchemaStrictness`, checked on the schema as sent to
+  the provider, so not the local-only conditionals): every object with `properties` lists all of them in `required` and
+  sets `additionalProperties: false`, at the root, in nested properties, `items`, `$defs`/`definitions`, union branches,
+  and every `$ref` target, as a `ConfigurationError` naming JSON paths, never values (`Squishling.verify` reports it too).
+  An object with no `properties` (a free-form map) isn't covered.
 - **Adapters are the only code that talks to a provider.** An adapter (`Adapter::Base`, `#complete(request)`) is
   stateless: Squishling owns the conversation, validation, retries, and escalation. It raises `ConfigurationError`
   (never retried) or `LLMError`; any other exception propagates unwrapped. A provider's own message, response body,
@@ -101,7 +106,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
   don't enforce strict mode; Squishling's own `json_schemer` validation is the guarantee. Conditional keywords
   (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent to the
-  provider (`Schema::LOCAL_ONLY_KEYWORDS`).
+  provider (`Schema::LOCAL_ONLY_KEYWORDS`). `pattern` is ECMA-262, as JSON Schema says (`Schema::REGEXP_RESOLVER`,
+  json_schemer's `regexp_resolver: "ecma"`), so `^`/`$` anchor the whole string, never a line; json_schemer's
+  default is Ruby's regexp, where they'd let a reply carry text after a newline. Every schema is built with it,
+  `Squishling.verify`'s check included, and `Schema::Patterns` checks every `pattern` and `patternProperties` key of
+  every schema in the tree (not data under an extension keyword, `$comment`, or `default`) when the schema is built,
+  so Ruby-only syntax is a `ConfigurationError` naming the schema path, never a first-response surprise. A pattern
+  only a `$ref` into such data reaches is caught in `validator_for` instead, naming the pattern but not its path.
 - **The escalation decides attempts.** A level declares either `model:` (one attempt) or `escalation:` (ordered
   steps with `attempts:`, optionally explicit `priority:`, whose old name `order:` is deprecated); there is no
   separate retry count, and levels are never merged. Steps tied on priority are one tier that rotates per call
@@ -139,7 +150,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `report(output:, metadata:, error:)` is sent squawk's reports, so an agent receives output only by defining
   that method on purpose (see the outer-loop agent bullet). `Squishling.record_outcome` is the one other way: the
   app hands it the answer a person chose and, if it likes, the apprentice's result it kept from a report, so Squishling
-  reads no output for it (see the outer-loop agent bullet). Error
+  reads no output for it (see the outer-loop agent bullet). That is the app's own disclosure and is never gated by
+  `report_baseline_output:`/`config.apprentice_report_baseline_output` (the call names no definition, and where the
+  person kept the Ruby answer `chosen` is that answer), so an app that opted a method out passes `record_outcome` only
+  what it means to share. Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
   `model_derived?` (`Schema#validate` keeps the pointer it quotes to one line and 100 characters), and
@@ -185,8 +199,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   plus `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
   one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a call assigned to the
   challenger's share and only when the caller actually passed that argument, via `Experiment::Arms#resolved_inputs`
-  just before the request is built — never mutating the caller's inputs, so a reverted challenger's champion retry
-  still sees the original value), and an `output_schema_override` that redeclares top-level fields
+  just before the request is built, on its own `PlainCopy` of the inputs (Hashes, Arrays, Sets, and Strings copied
+  all the way down, as an apprentice's snapshot is; other objects stay shared), so a transform changing its value in
+  place can't change the caller's argument or the reverted challenger's champion retry; when the input pipeline
+  refuses the transformed inputs but accepts the champion's own, `Invoker#blame_transform` tells the trial
+  (`Trial#input_refused!`, which costs one more sanitizer pass over the champion's inputs) so it reverts like an
+  `LLMError`, while a refusal the champion's inputs get too, or any other `ConfigurationError`, still propagates), and
+  an `output_schema_override` that redeclares top-level fields
   with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
   `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
   sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
@@ -203,8 +222,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   so it never fails a call; an error a `split_by` Proc itself raises is the developer's own code and propagates).
   Outside the window, with `config.experiments_enabled` false, or under `Testing` (unless
   `with_challenger`/`with_champion` forces an arm), nothing is assigned or tagged. A failing challenger reverts
-  to the champion only on `InvalidOutputError`/`LLMError` or an error its `revert_on:` names (a
-  `StandardError`, never a `Squishling::Error`), after `squish_rescue` and before raising, and only when the arms answer
+  to the champion only on `InvalidOutputError`/`LLMError`, an error its `revert_on:` names (a
+  `StandardError`, never a `Squishling::Error`), or the one other `Squishling::Error` that can revert: the input
+  pipeline's refusal of the challenger's own `arguments:`-transformed inputs, when the champion's own inputs pass the
+  same pipeline (the refusal is an `InputRejectedError` or a pipeline `ConfigurationError`, never a setup mistake),
+  after `squish_rescue` and before raising, and only when the arms answer
   the call differently (otherwise the call is served as usual, `squish_fallback` included); such a challenger never
   runs `squish_fallback`, and the champion starts over with its own budget, its requests continuing the call's
   numbering, and a recursive call after the revert on the champion too (the fact is `reverted`, apart from
@@ -327,10 +349,16 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `OuterLoopAgent::Outcome` when the app calls `Squishling.record_outcome(chosen:, request_id:, call_id:, apprentice:, person:)`
   (what a person did with an apprentice call: exactly one of the request an apprentice's report named or the call id
   the app gave the call, the answer they chose, and
-  the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose; an invalid `request_id`
+  the apprentice's result if the app kept it, as plain JSON data the app passed in on purpose, read the way any named
+  input is (`Payload.jsonify` with `read_files: false`, no sanitizers: `to_squishling` is honoured; a non-plain
+  object, a file (nothing is opened or read: a `Pathname` or IO is refused), a cycle, or
+  nesting past 100 levels is refused, and each is held to `OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES`, 64KB of JSON, the
+  same cap an exposure's `baseline_output` has; a mismatch's feedback `revised_output` over it is left out, with
+  "too large to include" in the explanation); an invalid `request_id`
   (not a String of 1-255 characters without surrounding whitespace or control or invisible characters; a `call_id` is
   held to `CallId.validate`'s 1-250), naming neither or both, a nil
-  `chosen`, or a `person` that is not a String or Integer is a `ConfigurationError`, raised on the caller's thread, and
+  `chosen`, an answer that fails the checks above, or a `person` that is not a String or Integer is a `ConfigurationError`
+  (never echoing a value), raised on the caller's thread, and
   with no agent that defines `outcome` it is a no-op). Squishling keeps no state for it: the app keeps the id it names
   the call by (its own `call_id`, or the report's `request_id`), since a person acts later, often in another process.
   The Coolhand outer-loop agent sends it from its

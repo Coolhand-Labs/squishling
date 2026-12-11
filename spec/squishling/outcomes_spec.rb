@@ -139,6 +139,137 @@ RSpec.describe Squishling::Outcomes do
         .to raise_error(Squishling::ConfigurationError, /apprentice: can't be written as JSON/)
     end
 
+    describe "what chosen: and apprentice: may hold" do
+      let(:model) do
+        Class.new do
+          def self.to_s = "Ticket"
+
+          def initialize = @secret = "the ssn"
+          def as_json(*) = { "secret" => @secret }
+          def to_json(*) = as_json.to_json
+        end
+      end
+
+      it "refuses an object that isn't plain data, naming its class and never its attributes" do
+        refusal = /record_outcome (chosen|apprentice):.*Ticket can't be sent as JSON/
+        [{ chosen: { priority: model.new } }, { chosen: { priority: "x" }, apprentice: model.new }].each do |args|
+          expect { Squishling.record_outcome(request_id: "a.1", **args) }
+            .to raise_error(Squishling::ConfigurationError, refusal) { |error|
+              expect(error.message).not_to include("the ssn")
+            }
+        end
+        expect(agent.outcomes).to be_empty
+      end
+
+      it "refuses a plain Object instead of sending its inspect text" do
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: Object.new) }
+          .to raise_error(Squishling::ConfigurationError, /Object can't be sent as JSON/)
+      end
+
+      it "sends what to_squishling returns, as any input does" do
+        model.define_method(:to_squishling) { { priority: "low", team: nil } }
+
+        Squishling.record_outcome(request_id: "a.1", chosen: model.new, apprentice: { holder: model.new })
+
+        expect(sole(agent.outcomes)).to have_attributes(chosen: { "priority" => "low", "team" => nil },
+          apprentice: { "holder" => { "priority" => "low", "team" => nil } })
+      end
+
+      it "refuses a value that holds itself, and one nested too deeply, without a stack overflow" do
+        cycle = []
+        cycle << cycle
+        deep = [1]
+        2_000.times { deep = [deep] }
+
+        [cycle, deep].each do |value|
+          expect { Squishling.record_outcome(request_id: "a.1", chosen: value) }
+            .to raise_error(Squishling::ConfigurationError, /chosen:/)
+          expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "x" }, apprentice: value) }
+            .to raise_error(Squishling::ConfigurationError, /apprentice:/)
+        end
+      end
+
+      it "refuses a file, which an outcome would send as a placeholder" do
+        image = Squishling::Image.new(data: "\x89PNG\r\n\x1a\n".b, media_type: "image/png")
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: image }) }
+          .to raise_error(Squishling::ConfigurationError, /chosen: can't hold a file/)
+      end
+
+      it "opens nothing: a Pathname, an IO, and a binary String are refused, not read and sent" do
+        Tempfile.create("outcome") do |file|
+          file.write("the ssn")
+          file.flush
+          [Pathname(file.path), file, StringIO.new("the ssn"), "\x89PNG\r\n\x1a\n".b].each do |value|
+            expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: value }) }
+              .to raise_error(Squishling::ConfigurationError, /record_outcome chosen: /) { |error|
+                expect(error.message).not_to include("the ssn")
+              }
+          end
+        end
+        expect(agent.outcomes).to be_empty
+      end
+
+      it "never calls an upload-shaped object, which an input would download" do
+        upload = Class.new do
+          def self.to_s = "Upload"
+
+          def download = raise("opened")
+          def read = raise("opened")
+          def content_type = "text/plain"
+          def original_filename = "a.txt"
+        end.new
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: upload) }
+          .to raise_error(Squishling::ConfigurationError, /Upload can't be sent as JSON/)
+      end
+
+      it "reads a Pathname as an input does, and refuses it unread with read_files: false" do
+        Tempfile.create("outcome") do |file|
+          file.write("the text")
+          file.flush
+          path = Pathname(file.path)
+
+          expect(Squishling::Payload.jsonify({ note: path }, "input")).to eq({ "note" => "the text" })
+          expect { Squishling::Payload.jsonify({ note: path }, "input", read_files: false) }
+            .to raise_error(Squishling::ConfigurationError, /Pathname can't be sent as JSON/)
+        end
+      end
+
+      it "sends a Struct, a Set and a Time as data" do
+        member = Struct.new(:priority, :team)
+        Squishling.record_outcome(request_id: "a.1", chosen: member.new("low", nil),
+          apprentice: { tags: Set[1], at: Time.utc(2026, 1, 1) })
+
+        expect(sole(agent.outcomes)).to have_attributes(chosen: { "priority" => "low", "team" => nil },
+          apprentice: { "tags" => [1], "at" => "2026-01-01 00:00:00 UTC" })
+      end
+
+      it "lets an error raised by the app's own to_squishling propagate" do
+        model.define_method(:to_squishling) { raise ArgumentError, "mine" }
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: model.new) }
+          .to raise_error(ArgumentError, "mine")
+      end
+
+      it "takes an answer right at the size limit and refuses one a byte over, for either argument" do
+        max = Squishling::OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
+        fits = { "team" => "x" * (max - '{"team":""}'.bytesize) }
+        over = { "team" => "x" * (max - '{"team":""}'.bytesize + 1) }
+
+        Squishling.record_outcome(request_id: "a.1", chosen: fits, apprentice: fits)
+        expect(sole(agent.outcomes).chosen).to eq(fits)
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: over) }
+          .to raise_error(Squishling::ConfigurationError, /record_outcome chosen: is over #{max} bytes/)
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: fits, apprentice: over) }
+          .to raise_error(Squishling::ConfigurationError, /record_outcome apprentice: is over #{max} bytes/) { |error|
+            expect(error.message).not_to include("xxxx")
+          }
+        expect(agent.outcomes.size).to eq(1)
+      end
+    end
+
     it "refuses a person that isn't a String or an Integer" do
       expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: Object.new) }
         .to raise_error(Squishling::ConfigurationError, /person: must be a String or Integer/)

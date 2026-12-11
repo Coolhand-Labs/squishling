@@ -13,6 +13,11 @@ module Squishling
   # purpose: it is sent the same reports squawk is (see Squawk and .reporter), so an agent that doesn't define it
   # never sees output, however it is configured.
   module OuterLoopAgent
+    # The most of one output (the Ruby result an exposure or a mismatch's feedback carries, or what an outcome's
+    # chosen: and apprentice: hold) that is reported, serialized as JSON. A larger one is left out (or, for an outcome,
+    # refused): a partial result would mislead.
+    MAX_REPORTED_OUTPUT_BYTES = 64 * 1024
+
     # What an outer-loop agent is told about one provider request. handed_off is true when squish! or squish_rescue sent
     # the call to the LLM (typically from a rescue) and false when squish_when or a missing implementation did. role is
     # nil for an escalation attempt, :sample (with sample "a", "b", ...) or :judge, like squawk's metadata. attempt and
