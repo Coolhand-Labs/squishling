@@ -64,12 +64,7 @@ module Squishling
         return "must respond to call, got #{rule.inspect}" unless rule.respond_to?(:call)
         return unless rule.is_a?(Proc)
 
-        parameters = rule.parameters
-        KeywordCheck.missing_value_slot(rule, parameters) || (rule_keyword_problem(rule, parameters, names) unless open)
-      end
-
-      def rule_keyword_problem(rule, parameters, names)
-        KeywordCheck.missing_keywords(parameters, names) || KeywordCheck.unaccepted_keywords(rule, parameters, names)
+        KeywordCheck.value_messages(rule, names, open).first
       end
 
       # The escalation, generation params, and squawk this method resolves to across method, class, and config.
@@ -228,11 +223,71 @@ module Squishling
         "takes #{required} positional argument(s), but is called with keywords only"
       end
 
-      # A lambda rule is called with the field's value first, so it needs a positional slot for it.
-      def missing_value_slot(callable, parameters)
+      # A lambda rule is called with the value first, so it needs a positional slot for it.
+      def missing_value_slot(callable, parameters, noun:)
         return unless callable.lambda? && !positional_slot?(parameters.map(&:first))
 
-        "doesn't take the field's value as a positional argument"
+        "doesn't take the #{noun} as a positional argument"
+      end
+
+      # Whether a callable with no keyword parameter of its own gets a second positional slot for free: with none
+      # declared, Ruby converts a non-empty trailing **inputs into a positional Hash to fill the next unfilled req
+      # or opt slot. Moot when the inputs will truly be empty (known, not open): then there's nothing to convert.
+      def hash_fills_a_slot?(types, inputs, open)
+        !types.intersect?(Squawk::KEYWORD_TYPES) && !types.include?(:keyrest) && (open || inputs.any?)
+      end
+
+      # Only the value is ever given directly; a second required slot is filled by the inputs, converted to a
+      # Hash, only when the callable declares no keywords and the inputs won't be empty — a third has nothing left
+      # to fill it either way.
+      def excess_value_positionals(callable, parameters, inputs, open, noun:)
+        return unless callable.lambda?
+
+        types = parameters.map(&:first)
+        slots = 1 + (hash_fills_a_slot?(types, inputs, open) ? 1 : 0)
+        return if types.count(:req) <= slots
+
+        "takes more than one required positional argument, but is called with only the #{noun}"
+      end
+
+      # A lambda with the value's one required slot filled still needs a keyword parameter (so the inputs land
+      # there), a rest positional (which absorbs anything), or a second req/opt positional (which catches the
+      # inputs as a trailing Hash, Ruby's fallback when a callable declares no keywords at all): with none of those,
+      # any inputs at all raise ArgumentError, not just an unknown one. Moot when the method truly takes none (open:
+      # it might, so still checked then).
+      def missing_keyword_slot(callable, parameters, inputs, open)
+        return unless callable.lambda? && (open || inputs.any?)
+
+        types = parameters.map(&:first)
+        return if types.include?(:rest) || types.include?(:keyrest) || types.intersect?(Squawk::KEYWORD_TYPES)
+
+        positional = %i[req opt]
+        return if types.count { |type| positional.include?(type) } > 1
+
+        "doesn't accept the method's inputs as keywords (add **)"
+      end
+
+      # Messages for a Proc called as instance_exec(value, **inputs, &callable): a positional slot for the value,
+      # then the inputs as keywords (none, when open). Shared by a field's validate: rule (noun: "field's value",
+      # the default) and a challenger's arguments: transform (see Experiment.argument_problems, noun: "argument's
+      # value"), both called this way.
+      def value_messages(callable, inputs, open, noun: "field's value")
+        parameters = callable.parameters
+        message = missing_value_slot(callable, parameters, noun:) ||
+                  excess_value_positionals(callable, parameters, inputs, open, noun:) ||
+                  missing_keyword_slot(callable, parameters, inputs, open) ||
+                  value_keyword_problem(callable, parameters, inputs, open)
+        message ? [message] : []
+      end
+
+      # unaccepted_keywords still runs when open: the names it's given are the ones known for certain (an
+      # implemented method's own declared keywords, even one that also takes **rest), so a callable that doesn't
+      # accept one of them is still wrong, whatever else **rest might carry. missing_keywords doesn't: a missing
+      # one might still arrive through **rest, so open leaves it unchecked.
+      def value_keyword_problem(callable, parameters, inputs, open)
+        return unaccepted_keywords(callable, parameters, inputs) if open
+
+        missing_keywords(parameters, inputs) || unaccepted_keywords(callable, parameters, inputs)
       end
 
       # Whether parameters of these types can take a value positionally.

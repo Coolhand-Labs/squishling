@@ -145,7 +145,7 @@ module Squishling
       end
 
       # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
-      def reached_llm!(differently = @experiment.challenger.settings_changed? && !@covered)
+      def reached_llm!(differently = default_differently?)
         @covered = false
         return @outer.reached_llm!(differently) if @outer
 
@@ -153,6 +153,23 @@ module Squishling
       end
 
       private
+
+      # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
+      # override, another squish! key) always does, once declared. An arguments: transform only does for a call that
+      # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
+      # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
+      # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
+      def default_differently?
+        challenger = @experiment.challenger
+        (challenger.settings.any? || !challenger.schema_override.nil? || arguments_apply?) && !@covered
+      end
+
+      # Whether this call's own inputs have any of the challenger's arguments: transforms to apply — the same check
+      # Arms#resolved_inputs makes before building the request. Shared by #default_differently? and #covers?, so a
+      # squish! hand-off that covers every other setting still isn't "covered" when a transform would still run.
+      def arguments_apply?
+        @experiment.challenger.arguments.keys.any? { |name| @inputs.key?(name) }
+      end
 
       # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
       # call is known to differ or not before it runs.
@@ -227,7 +244,7 @@ module Squishling
 
       def covers?(overrides)
         challenger = @experiment.challenger
-        return false if challenger.schema_override || challenger.settings.empty?
+        return false if challenger.schema_override || arguments_apply? || challenger.settings.empty?
 
         challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
       end

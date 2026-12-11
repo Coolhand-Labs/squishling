@@ -30,12 +30,14 @@ module Squishling
 
     # The one challenger: its share of the units (traffic_percent), the squish! settings it changes, how it routes
     # (squish: true, false, a Proc, or UNSET), the method it runs instead (implementation), the errors of your own that
-    # send its call back to the champion (revert_on), and the fields it redeclares (schema_override: a schema class of
-    # those fields, same names and types as the champion's, other rules; or nil).
-    Challenger = Data.define(:traffic_percent, :settings, :squish, :implementation, :revert_on, :schema_override) do
-      # Whether it changes what the model is sent or held to (a setting or a field's rules), as opposed to only which
-      # code runs.
-      def settings_changed? = settings.any? || !schema_override.nil?
+    # send its call back to the champion (revert_on), the fields it redeclares (schema_override: a schema class of
+    # those fields, same names and types as the champion's, other rules; or nil), and the named arguments it transforms
+    # before the request is built (arguments: a Hash of argument name => Proc).
+    Challenger = Data.define(:traffic_percent, :settings, :squish, :implementation, :revert_on, :schema_override,
+      :arguments) do
+      # Whether it changes what the model is sent or held to (a setting, a field's rules, or an argument's value), as
+      # opposed to only which code runs.
+      def settings_changed? = settings.any? || !schema_override.nil? || arguments.any?
 
       # The settings as Definition#for_call takes them: model: with adapter: becomes a one-step escalation.
       def definition_settings
@@ -51,6 +53,7 @@ module Squishling
         code = { squish: (squish unless squish.equal?(UNSET)), implementation: }.compact
         code[:revert_on] = revert_on if revert_on.any?
         code[:output_schema_override] = Experiment.schema_summary(schema_override) if schema_override
+        code[:arguments] = arguments if arguments.any?
         settings.merge(code)
       end
     end
@@ -130,6 +133,21 @@ module Squishling
       # every process. Used for a challenger and for an apprentice (see Definition#apprentice_tags).
       def fingerprint(source) = Digest::SHA256.hexdigest(JSON.generate(plain(source)))[0, 12]
 
+      # Each problem with a challenger's arguments: against the method it tests: a key naming an argument the method
+      # doesn't have, or a transform whose shape doesn't accept the value and the inputs (like a field's validate:
+      # rule). Shared by the eager check (Experiment#check_arguments, when the method's inputs are already known)
+      # and the deferred one (Verifier::ExperimentCheck#argument_messages, otherwise). The name check is skipped
+      # when the method takes ** (open): it could be anything. The shape check always runs: a transform's own
+      # callable shape is checked independent of which names exist, since open or not it is still called with the
+      # method's actual inputs.
+      def argument_problems(definition, arguments)
+        return [] if arguments.empty?
+
+        names, open = definition.input_names
+        name_messages = open ? [] : unknown_argument_messages(arguments.keys, names)
+        name_messages + argument_shape_messages(arguments, names, open)
+      end
+
       # A window bound as a Time: a String is read in Time.zone under Rails, otherwise in UTC unless it names an
       # offset.
       def time(value, where)
@@ -168,6 +186,21 @@ module Squishling
         return on.to_sym if on.is_a?(Symbol) || on.is_a?(String)
 
         raise ConfigurationError, "#{where} on: must name a squished method, got #{on.inspect}"
+      end
+
+      def unknown_argument_messages(keys, names)
+        unknown = keys - names
+        return [] if unknown.empty?
+
+        ["challenger arguments: names #{unknown.map(&:inspect).join(', ')}, which " \
+         "#{unknown.one? ? 'is not an input' : 'are not inputs'} of the method (inputs: #{names.join(', ')})"]
+      end
+
+      def argument_shape_messages(arguments, names, open)
+        arguments.flat_map do |name, transform|
+          Verifier::KeywordCheck.value_messages(transform, names, open, noun: "argument's value")
+            .map { |message| "challenger arguments: #{name.inspect} #{message}" }
+        end
       end
 
       def zone
@@ -296,14 +329,20 @@ module Squishling
       Experiment.utf8(value.to_s)
     end
 
-    # Checks the challenger's settings exactly as squish! would, and its redeclared fields against the schema of the
-    # method it tests when that is known and declared already (verify checks it otherwise), so a mistake fails here,
-    # not on a call.
+    # Checks the challenger's settings exactly as squish! would, its redeclared fields against the schema of the
+    # method it tests, and its arguments: keys and transforms against the method's inputs, all when the method is
+    # known and declared already (verify checks them otherwise), so a mistake fails here, not on a call.
     def check_challenger(method)
       declared = method && owner.squished_methods.key?(method)
       base = declared ? owner.squishling_definition(method) : Definition.new(klass: owner, name: method || :call)
       challenger = base.for_challenger(nil, self)
       challenger.call_schema if declared && challenger.schema
+      check_arguments(base) if declared
+    end
+
+    def check_arguments(definition)
+      message = Experiment.argument_problems(definition, @challenger.arguments).first
+      raise ConfigurationError, "#{definition.label} #{message}" if message
     end
 
     # What makes a different treatment: the challenger's changes and how calls are split, never its traffic_percent
@@ -363,15 +402,17 @@ module Squishling
         end
       end
 
-      # The challenger: traffic_percent: (above 0, below 100), and the one thing it changes. The block may hold an
-      # output_schema_override.
-      def challenger(traffic_percent: nil, squish: UNSET, implementation: nil, revert_on: nil, **settings, &block)
+      # The challenger: traffic_percent: (above 0, below 100), and the one thing it changes. arguments: transforms a
+      # named caller-supplied argument's value, only for calls the challenger actually serves, before the request is
+      # built. The block may hold an output_schema_override.
+      def challenger(traffic_percent: nil, squish: UNSET, implementation: nil, revert_on: nil, arguments: {},
+        **settings, &block)
         once!(:@challenger, "challenger")
         check_keys!(settings)
         @challenger = Challenger.new(
           traffic_percent: percent(traffic_percent), settings: settings.freeze, squish: route(squish),
           implementation: implementation_name(implementation), revert_on: errors(revert_on),
-          schema_override: block && Overrides.collect(@where, &block)
+          schema_override: block && Overrides.collect(@where, &block), arguments: argument_transforms(arguments)
         )
         return if @challenger.settings_changed? || !@challenger.changes.except(:revert_on).empty?
 
@@ -444,6 +485,32 @@ module Squishling
 
         raise ConfigurationError,
           "#{@where} challenger implementation: must name an instance method, got #{name.inspect}"
+      end
+
+      # arguments: as a frozen Hash of argument name (Symbol) => Proc, which transforms that argument's value on a
+      # call the challenger answers, before the request is built.
+      def argument_transforms(value)
+        unless value.is_a?(Hash)
+          raise ConfigurationError,
+            "#{@where} challenger arguments: needs a Hash of argument name => Proc, got #{value.class}"
+        end
+
+        value.to_h { |name, transform| [argument_name(name), argument_transform(name, transform)] }.freeze
+      end
+
+      def argument_name(name)
+        return name if name.is_a?(Symbol)
+        return name.to_sym if name.is_a?(String) && !name.empty?
+
+        raise ConfigurationError,
+          "#{@where} challenger arguments: needs a Hash of argument name => Proc, got #{name.inspect} as a key"
+      end
+
+      def argument_transform(name, transform)
+        return transform if transform.is_a?(Proc)
+
+        raise ConfigurationError,
+          "#{@where} challenger arguments: #{name.inspect} needs a Proc, got #{transform.class}"
       end
 
       def errors(classes)
