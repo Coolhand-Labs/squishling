@@ -42,14 +42,30 @@ module Squishling
       raise ConfigurationError, "record_outcome #{name} can't be written as JSON (NaN, or text that isn't valid UTF-8)"
     end
 
-    # The person's id as a String, or nil (also for a blank one). Not validated beyond that: it is the app's own
-    # identifier.
+    # The person's id as a String, or nil (also for a blank one). It is the app's own identifier, so it is only held to
+    # what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or invisible characters, within
+    # CallId::MAX_LENGTH.
     def person_id(person)
-      return if person.nil? || (person.is_a?(String) && person.strip.empty?)
+      return if person.nil? || blank_person?(person)
 
-      return person.to_s.dup.freeze if person.is_a?(String) || person.is_a?(Integer)
+      raise ConfigurationError, person_type_message(person) unless person.is_a?(String) || person.is_a?(Integer)
 
-      raise ConfigurationError, "record_outcome person: must be a String or Integer, got #{Appendices.describe(person)}"
+      text = person.to_s
+      return text.dup.freeze if usable_person?(text)
+
+      raise ConfigurationError, "record_outcome person: must be valid text of at most #{CallId::MAX_LENGTH} " \
+                                "characters with no control or invisible characters"
+    end
+
+    # A String is only read for blankness when it is valid text, which String#strip needs.
+    def blank_person?(person) = person.is_a?(String) && person.valid_encoding? && person.strip.empty?
+
+    def usable_person?(text)
+      text.valid_encoding? && text.length <= CallId::MAX_LENGTH && !text.match?(CallId::INVISIBLE)
+    end
+
+    def person_type_message(person)
+      "record_outcome person: must be a String or Integer, got #{Appendices.describe(person)}"
     end
 
     def no_chosen

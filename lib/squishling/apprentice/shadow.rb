@@ -216,6 +216,9 @@ module Squishling
       def baseline
         shared = @settings.fetch(:report_baseline_output) { Squishling.config.apprentice_report_baseline_output }
         { ruby: (Schema.plain(@ruby) if shared), report_baseline_output: shared }
+      rescue JSON::JSONError, EncodingError
+        # A result JSON can't hold (NaN from a method with no output_schema) is left out, never raised to the caller.
+        { ruby: nil, report_baseline_output: shared }
       end
 
       def milliseconds(seconds) = seconds && (seconds * 1000).round
