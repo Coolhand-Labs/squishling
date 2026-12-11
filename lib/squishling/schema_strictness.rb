@@ -9,7 +9,7 @@ module Squishling
   # inside the document. Objects with no `properties` (a free-form map) aren't covered.
   class SchemaStrictness
     # Keywords whose value is a map of names to schemas.
-    MAPS = %w[properties patternProperties $defs definitions].freeze
+    MAPS = %w[properties patternProperties $defs definitions dependencies].freeze
     # Keywords whose value is one schema.
     SINGLE = %w[items additionalProperties additionalItems not contains propertyNames unevaluatedItems
                 unevaluatedProperties].freeze
@@ -84,7 +84,7 @@ module Squishling
     def follow(ref)
       return unless ref.is_a?(String) && ref.start_with?("#/")
 
-      tokens = ref.delete_prefix("#/").split("/", -1).map { |token| unescape(token) }
+      tokens = URI::DEFAULT_PARSER.unescape(ref.delete_prefix("#/")).split("/", -1).map { |token| unescape(token) }
       target = tokens.reduce(@root) { |node, token| node && step(node, token) }
       visit(target, join("#", *tokens))
     end
@@ -96,7 +96,7 @@ module Squishling
       end
     end
 
-    def unescape(token) = URI::DEFAULT_PARSER.unescape(token).gsub("~1", "/").gsub("~0", "~")
+    def unescape(token) = token.gsub("~1", "/").gsub("~0", "~")
 
     # The JSON pointer (with its leading #) of a child, escaped the way a $ref writes it, so a followed reference and a
     # walk that reach the same schema are one place.

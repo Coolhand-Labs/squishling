@@ -110,6 +110,12 @@ RSpec.describe Squishling::SchemaStrictness do
       expect(refusal_of(raw)).to include("#/components/thing must set `additionalProperties: false`")
     end
 
+    it "refuses an object under an older draft's dependencies" do
+      raw = strict_object.merge("dependencies" => { "a" => strict_object.except("required"), "n" => ["a"] })
+
+      expect(refusal_of(raw)).to include("#/dependencies/a doesn't list a, n in `required`")
+    end
+
     it "refuses an object in a union, whichever way it is written" do
       lax = strict_object.except("required")
 
