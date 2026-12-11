@@ -201,8 +201,8 @@ An outer-loop agent that also responds to `outcome(outcome)` is told when the ap
 - `request_id`: the shadow request the choice is reported against, as the apprentice's report named it, or `nil` when the app
   named the call instead.
 - `call_id`: the id the app gave the call, or `nil` when it named a request. Exactly one of the two is set.
-- `chosen`: the answer the person chose, as plain JSON data.
-- `apprentice`: the apprentice's result as plain JSON data, or `nil` when the app didn't pass it.
+- `chosen`: the answer the person chose, as plain JSON data (at most 64KB serialized; a non-plain object is refused).
+- `apprentice`: the apprentice's result as plain JSON data (the same limits), or `nil` when the app didn't pass it.
 - `person`: the app's own id for the person, as a String, or `nil`.
 
 These are values the app passed in on purpose: Squishling reads no model output for them. The call raises nothing for an agent

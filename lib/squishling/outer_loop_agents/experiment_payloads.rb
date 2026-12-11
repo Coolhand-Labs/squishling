@@ -37,7 +37,7 @@ module Squishling
 
       # The most of an apprentice's Ruby result an exposure carries, serialized; a larger one is left out (and the
       # exposure says so with baseline_output_truncated: true), since a partial result would mislead.
-      MAX_BASELINE_OUTPUT_BYTES = 64 * 1024
+      MAX_BASELINE_OUTPUT_BYTES = OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
 
       # A shadow test's registration (see Apprentice::Review): the apprentice on its own key, beside a code baseline
       # (the method's Ruby implementation, which serves every call). It has no hypothesis, window end, or traffic share.
@@ -72,6 +72,16 @@ module Squishling
         facts.delete(:outcome) unless review.outcome
         facts.delete(:tokens) unless review.tokens
         facts
+      end
+
+      # A mismatch's feedback revised_output (the Ruby result as JSON) and whether it was left out for being over
+      # MAX_BASELINE_OUTPUT_BYTES, as baseline_output is: [json, false], [nil, true], or [nil, false] for a match or
+      # when report_baseline_output: false withheld it.
+      def revision(review)
+        return [nil, false] if review.match || !review.report_baseline_output
+
+        json = JSON.generate(review.ruby)
+        json.bytesize > MAX_BASELINE_OUTPUT_BYTES ? [nil, true] : [json, false]
       end
 
       def baseline_output(review)
