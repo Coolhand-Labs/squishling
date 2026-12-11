@@ -210,6 +210,32 @@ RSpec.describe Squishling::Outcomes do
         expect(agent.outcomes).to be_empty
       end
 
+      it "never calls an upload-shaped object, which an input would download" do
+        upload = Class.new do
+          def self.to_s = "Upload"
+
+          def download = raise("opened")
+          def read = raise("opened")
+          def content_type = "text/plain"
+          def original_filename = "a.txt"
+        end.new
+
+        expect { Squishling.record_outcome(request_id: "a.1", chosen: upload) }
+          .to raise_error(Squishling::ConfigurationError, /Upload can't be sent as JSON/)
+      end
+
+      it "reads a Pathname as an input does, and refuses it unread with read_files: false" do
+        Tempfile.create("outcome") do |file|
+          file.write("the text")
+          file.flush
+          path = Pathname(file.path)
+
+          expect(Squishling::Payload.jsonify({ note: path }, "input")).to eq({ "note" => "the text" })
+          expect { Squishling::Payload.jsonify({ note: path }, "input", read_files: false) }
+            .to raise_error(Squishling::ConfigurationError, /Pathname can't be sent as JSON/)
+        end
+      end
+
       it "sends a Struct, a Set and a Time as data" do
         member = Struct.new(:priority, :team)
         Squishling.record_outcome(request_id: "a.1", chosen: member.new("low", nil),

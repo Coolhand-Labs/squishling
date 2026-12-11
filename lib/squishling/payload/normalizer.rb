@@ -8,7 +8,8 @@ module Squishling
     # backtrace, which exposes file paths); a Struct, Data, or OpenStruct is sent as its members (to_h) and a Set as
     # its elements, not as Ruby's inspect text. A container that contains itself is a ConfigurationError rather than a
     # SystemStackError. Files are read as they are found, so max_files is checked as the count grows: the call is
-    # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then.
+    # refused once the count passes the limit, though the file (or collection) that crosses it has been read by then
+    # (with read_files: false none is read, see #initialize).
     # max_total_file_bytes is checked as the bytes grow, and before each read where the size is known (Attachment.read's
     # room), so the file that would cross it is refused unread; a stream of unknown size is read to one byte past it.
     class Normalizer
