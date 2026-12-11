@@ -78,6 +78,17 @@ longer set `state` or `questions`.
   them worked as far as Squishling and RubyLLM were concerned and is now refused; remove the key, since Squishling sends the
   judgment's input itself. Chat judges are not limited by it. See [Harnesses](docs/harnesses.md). (#178, thanks @yorzi)
 
+### Fixed
+
+- A shadow run no longer raises to the caller when the Ruby result is data JSON can't hold (a `NaN` from a method with no
+  `output_schema`): the result is left out of the report instead. The caller still gets the Ruby result.
+- `Squishling.record_outcome` holds `person:` to valid UTF-8 text of at most 250 characters with no control or invisible
+  characters, raising `ConfigurationError` (never echoing it) instead of a bare `ArgumentError` or sending it on.
+- The OpenAI-compatible adapter no longer puts the start of a non-JSON response body (`JSON::ParserError`'s message) or a
+  garbled status line (`Net::HTTPBadResponse`) in an error's `cause`; the cause is now only the error's class.
+- A file upload whose declared `content_type` isn't valid UTF-8 is read by its bytes or name instead of raising an
+  `ArgumentError` from input handling.
+
 ### Internal
 
 - Dependency bumps: webmock 4.3 (#206) and `ruby/setup-ruby` 1.348.0 (#205).

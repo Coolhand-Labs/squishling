@@ -265,7 +265,7 @@ module Squishling
 
     # A declared type, unless it is empty, malformed, or one that says nothing (application/octet-stream).
     def specific_type(declared)
-      type = declared.to_s.split(";").first.to_s.strip.downcase
+      type = declared.to_s.scrub("").split(";").first.to_s.strip.downcase
       Document::MEDIA_TYPE.match?(type) && !GENERIC_TYPES.include?(type) ? type : nil
     end
 
