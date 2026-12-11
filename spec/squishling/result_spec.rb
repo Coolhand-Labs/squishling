@@ -99,7 +99,9 @@ RSpec.describe Squishling::Result do
   end
 
   describe "object schemas without type: object" do
-    let(:untyped) { { "properties" => { "a" => { "type" => "string" } }, "required" => ["a"] } }
+    let(:untyped) do
+      { "properties" => { "a" => { "type" => "string" } }, "required" => ["a"], "additionalProperties" => false }
+    end
 
     def root_with(property)
       { "type" => "object", "properties" => { "n" => property }, "required" => ["n"], "additionalProperties" => false }

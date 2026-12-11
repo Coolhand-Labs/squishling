@@ -90,6 +90,9 @@ module Squishling
       @validators_source = validators_source_of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@validator)
+      # Last, so the more specific errors above (a bad $ref, a property name the result can't take, a missing
+      # `type: "object"`) come first. Checked as sent to the provider, without the local-only conditionals.
+      SchemaStrictness.check!(@llm_schema["schema"])
     end
 
     # field name (Symbol) => rule, from the `validate:` options of the output_schema's fields (see FieldValidation).

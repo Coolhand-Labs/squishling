@@ -48,7 +48,12 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Strict schemas only.** Squishling always requests strict structured output and rejects `strict: false`
   (the OpenAI-compatible adapter's explicit `structured_output: :json_object`/`:none` modes, for servers without it,
   put the schema in the prompt instead; local validation is the guarantee either way).
-  Every key is required; "not provided" is expressed as a nullable (`optional`) field.
+  Every key is required; "not provided" is expressed as a nullable (`optional`) field. The DSL emits that; a raw Hash
+  schema has to say it, and `Schema.new` refuses one that doesn't (`SchemaStrictness`, checked on the schema as sent to
+  the provider, so not the local-only conditionals): every object with `properties` lists all of them in `required` and
+  sets `additionalProperties: false`, at the root, in nested properties, `items`, `$defs`/`definitions`, union branches,
+  and every `$ref` target, as a `ConfigurationError` naming JSON paths, never values (`Squishling.verify` reports it too).
+  An object with no `properties` (a free-form map) isn't covered.
 - **Adapters are the only code that talks to a provider.** An adapter (`Adapter::Base`, `#complete(request)`) is
   stateless: Squishling owns the conversation, validation, retries, and escalation. It raises `ConfigurationError`
   (never retried) or `LLMError`; any other exception propagates unwrapped. A provider's own message, response body,
