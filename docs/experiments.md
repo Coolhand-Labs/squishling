@@ -103,6 +103,7 @@ The challenger is a `squish!` you declare in advance, plus the keys that change 
 | `implementation:` | Which method runs when a call isn't squished |
 | `revert_on:` | Which of your own errors send the challenger's call to the champion (see [When the challenger fails](#when-the-challenger-fails)) |
 | `output_schema_override` (in the block) | A field's rules: its description, enum, format, range, or `validate:` (see [below](#redeclaring-fields-output_schema_override)) |
+| `arguments:` | Named arguments' values, before the request is built (see [below](#transforming-an-argument-arguments)) |
 
 The challenger **cannot** change a field's type, add or remove a field, or change `squish_validate`,
 `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the sanitizers. These are the method's contract, and both
@@ -134,6 +135,42 @@ end
 - To crown the challenger, copy each declaration over the field's in `output_schema`.
 
 The block takes only `output_schema_override`. Every other change is a keyword on the `challenger` line.
+
+### Transforming an argument: `arguments:`
+
+Every other key changes how the call is made, after the caller has already built its arguments. `arguments:` changes
+one named argument's *value* instead, before the request is built — for testing how an argument was derived, not how
+the model is called. Give it a Hash of argument name => Proc: each Proc gets the argument's current value and the
+full inputs (`instance_exec`'d on the receiver, like a field's `validate:` rule), and its return replaces that
+argument's value, only on a call the challenger actually serves. The champion, and a reverted challenger's own retry
+on the champion, always see the original value. A transform runs only when the caller passed that argument; a call
+that left it out sends the champion's own request on either arm, and isn't reported as an exposure.
+
+```ruby
+squish_experiment :stripped_html do
+  hypothesis "Markdown-preserving extraction reads pricing tables as well as flat text, for less", lowers: :cost
+  window ends_at: "2027-01-23"
+  challenger traffic_percent: 50, arguments: { pricing_page: ->(value, **inputs) { Markdownify.convert(value) } }
+end
+```
+
+Both arms still answer the same question with the same output type — only how `pricing_page:`'s value was built
+differs, the same way `params:`/`harness:` already vary how the call is made rather than what it asks.
+
+The transform runs last, right before the request is built, so everything else that reads an argument's value —
+`validate:` rules, `squish_validate`, the sanitizers, `include_when:`, and what reaches the model and squawk — sees
+the challenger's transformed value on the challenger's calls. `split_by`, `squish_when`, and `call_id:` run earlier,
+as part of routing the call, so they always see the original value, on either arm.
+
+An `arguments:` key naming an argument the method doesn't have raises `ConfigurationError`, when the class loads (or,
+when the method is declared after the experiment, in [`Squishling.verify`](#verifying)) — the same as a bad
+`split_by`. That name check can't run on a pure LLM method, which takes any keyword as an input; a transform's own
+shape (its `instance_exec(value, **inputs, &transform)` calling convention, like a field's `validate:` rule) is
+always checked, even then.
+
+An exception the transform itself raises is your own code's: it propagates like any other error on the challenger's
+call, reverting to the champion only when it's one of the challenger's `revert_on:` (or a Squishling error worth a
+retry) — the same as an error from `squish!`'s own overrides.
 
 #### Why field types are frozen
 
@@ -514,6 +551,7 @@ The hypothesis, the goal, the experiment's name, and the arm never go to the pro
 - a `squish:` rule takes the inputs, and `squish: false` has Ruby to run (the challenger's `implementation:`, else the method's own)
 - an `implementation:` method exists and can be called with what the method is called with
 - each `output_schema_override` field exists and keeps its type
+- each `arguments:` key names an input the method has, and each transform's shape can be called with the value and the inputs, like a field's `validate:` rule
 - the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them
 
 An experiment whose window has closed is a **warning**, in `report.warnings`. It doesn't make `verify!` fail.
