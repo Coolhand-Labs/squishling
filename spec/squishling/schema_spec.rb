@@ -222,6 +222,60 @@ RSpec.describe Squishling::Schema do
       expect(build(schema, { "stops" => [], "billing" => { "city" => "Rome" } }).billing.city).to eq("Rome")
     end
 
+    def rows_schema(*prefix)
+      rows = { "type" => %w[array null], "prefixItems" => prefix, "items" => { "$ref" => "#/$defs/row" } }
+      row = { "type" => "object", "properties" => { "id" => { "type" => "integer" } } }
+      strict("type" => "object", "properties" => { "rows" => rows }, "$defs" => { "row" => row })
+    end
+
+    it "types the prefix separately from the remaining rows on both paths" do
+      raw = rows_schema(address)
+      schema = described_class.new(raw)
+      data = { "rows" => [{ "city" => "Oslo" }, { "id" => 7 }] }
+      expect(schema.validate(data)).to be_empty
+      expect(schema.validate({ "rows" => [{ "id" => 7 }] })).not_to be_empty
+
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema raw
+        squish_when { |remote:, **| remote }
+
+        def call(rows:, **) = { rows: }
+      end
+      stub_llm(data)
+
+      [false, true].each do |remote|
+        result = operation.call(rows: data["rows"], remote:)
+        expect(result.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+        expect(result.rows.first).to have_attributes(city: "Oslo", squished?: remote)
+        expect(result.rows.last).to have_attributes(id: 7, squished?: remote)
+      end
+    end
+
+    it "keeps each prefix position, including a boolean schema, even for a short array" do
+      schema = described_class.new(rows_schema(true, address))
+      rows = [{ "note" => "start" }, { "city" => "Oslo" }, { "id" => 7 }]
+
+      expect(schema.build({ "rows" => rows }, squished: true).to_h)
+        .to eq(rows: [{ note: "start" }, { city: "Oslo" }, { id: 7 }])
+      expect(schema.build({ "rows" => rows.take(1) }, squished: true).to_h).to eq(rows: [{ note: "start" }])
+      expect(schema.build({ "rows" => [] }, squished: true).rows).to eq([])
+      expect(schema.build({ "rows" => nil }, squished: true).rows).to be_nil
+    end
+
+    it "uses items throughout when an older draft only reaches prefixItems through a reference" do
+      schema = rows_schema(true, address).merge("$schema" => "https://json-schema.org/draft/2019-09/schema")
+      schema["properties"]["home"] = { "$ref" => "#/properties/rows/prefixItems/1" }
+      schema["required"] << "home"
+      data = { "home" => { "city" => "Oslo" }, "rows" => [{ "id" => 7 }, { "id" => 8 }] }
+
+      result = described_class.new(schema).build(data, squished: true)
+      expect(result.rows.map(&:id)).to eq([7, 8])
+    end
+
     it "resolves a ref through nested definition paths" do
       schema = {
         "type" => "object",

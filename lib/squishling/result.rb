@@ -171,13 +171,26 @@ module Squishling
         schema = canonical(schema)
         return @array_converters[schema] if @array_converters.key?(schema)
 
+        prefix = []
         item = IDENTITY
-        converter = ->(value, squished) { value.is_a?(Array) ? value.map { |v| item.call(v, squished) } : value }
+        converter = lambda do |value, squished|
+          next value unless value.is_a?(Array)
+
+          value.map.with_index { |v, index| prefix.fetch(index, item).call(v, squished) }
+        end
         @array_converters[schema] = converter
+        prefix = prefix_converters(schema)
         items = schema.parsed["items"].parsed
         # An older draft's tuple is an Array of schemas, left untyped.
         item = converter_for(items) if items.is_a?(JSONSchemer::Schema)
         converter
+      end
+
+      def prefix_converters(schema)
+        prefix = schema.parsed["prefixItems"]
+        return [] if prefix.nil? || prefix.is_a?(JSONSchemer::Schema::UNKNOWN_KEYWORD_CLASS)
+
+        prefix.parsed.map { |position| converter_for(position) }
       end
 
       # The single non-null branch of an anyOf/oneOf. Unions with several non-null branches are
