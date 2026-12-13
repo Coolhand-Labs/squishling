@@ -37,6 +37,17 @@ RSpec.describe Squishling::IntegerValues do
       expect(JSON.generate(result.to_h)).to eq('{"n":3,"m":0,"k":1000}')
     end
 
+    it "types integer fields in a symbol-keyed reply without changing the reply" do
+      klass = klass_for({ "n" => integer, "ratio" => { "type" => "number" } })
+      reply = { n: 3.0, ratio: 3.0 }.freeze
+
+      result = llm(klass, reply)
+
+      expect(result.n).to be(3)
+      expect(result.ratio).to be_a(Float)
+      expect(reply.fetch(:n)).to be_a(Float)
+    end
+
     it "parses a JSON string reply the same way" do
       klass = klass_for({ "n" => integer })
       stub_llm('{"n": 3.0}')
@@ -88,12 +99,12 @@ RSpec.describe Squishling::IntegerValues do
               "additionalProperties" => false }
       klass = klass_for({ "inner" => row, "rows" => { "type" => "array", "items" => row } })
 
-      result = llm(klass, { "inner" => { "id" => 7.0 }, "rows" => [{ "id" => 8.0 }, { "id" => 9 }] })
+      result = llm(klass, { "inner" => { "id" => 7.0 }, "rows" => [{ "id" => 8.0 }, { "id" => 9 }, { id: 10.0 }] })
 
       expect(result.inner.id).to be_an(Integer)
-      expect(result.rows.map(&:id)).to eq([8, 9])
+      expect(result.rows.map(&:id)).to eq([8, 9, 10])
       expect(result.rows.map { |r| r.id.class }).to all(eq(Integer))
-      expect(result.to_h).to eq(inner: { id: 7 }, rows: [{ id: 8 }, { id: 9 }])
+      expect(result.to_h).to eq(inner: { id: 7 }, rows: [{ id: 8 }, { id: 9 }, { id: 10 }])
     end
 
     it "types integers behind a $ref" do
