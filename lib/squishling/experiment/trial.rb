@@ -265,9 +265,13 @@ module Squishling
       def replaced?(setting, settings, overrides)
         return overrides.key?(:model) || overrides.key?(:escalation) if PATH.include?(setting)
         return false if setting == :append_to_purpose # squish!'s sections add to the challenger's
-        return (settings[:params].keys - overrides.fetch(:params, {}).keys).empty? if setting == :params
+        return (param_keys(settings[:params]) - param_keys(overrides.fetch(:params, {}))).empty? if setting == :params
 
         overrides.key?(setting)
+      end
+
+      def param_keys(params)
+        params.keys.map { |key| Params.symbolize(key, "#{@label} squish! params") }
       end
 
       # Tells the outer-loop agent about the exposure. quietly: when the call is already raising, an exception from the

@@ -1233,6 +1233,12 @@ RSpec.describe "Squishling experiments" do
           "params: all of the challenger's keys" => [
             { params: { temperature: 0.5, top_p: 0.4 } }, { params: { temperature: 0.2, top_p: 0.9 } }
           ],
+          "params: a String replacing a Symbol" => [
+            { params: { "temperature" => 0.5 } }, { params: { temperature: 0.2 } }
+          ],
+          "params: a Symbol unsetting a String" => [
+            { params: { temperature: nil } }, { params: { "temperature" => 0.2 } }
+          ],
           "purpose:, which replaces the challenger's" => [{ purpose: "Mine." }, { purpose: "Theirs." }],
           "an escalation:, when the challenger changes the model" => [
             { escalation: [{ model: "opus" }] }, { model: "haiku" }
@@ -1273,6 +1279,24 @@ RSpec.describe "Squishling experiments" do
             end
           end
         end
+      end
+
+      it "falls back without repeating the request for an equivalent param key", :aggregate_failures do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, params: { temperature: 0.2 }
+        end
+        klass.define_method(:call) { |**| squish!(params: { "temperature" => 0.5 }) }
+        klass.squish_fallback { |_error, **| { priority: "fallback" } }
+        chats = stub_llm(Squishling::LLMError.new("down"), { "priority" => "second" })
+
+        answer = forced(klass) { klass.call(text: "x") }
+
+        expect(chats.map(&:params)).to eq([{ temperature: 0.5 }])
+        expect(answer.priority).to eq("fallback")
+        expect(agent.exposures).to be_empty
+        expect(log.string).to include(covered_notice)
       end
 
       it "adds squish!'s append_to_purpose sections to the challenger's, so it is still an exposure" do
