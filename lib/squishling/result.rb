@@ -186,6 +186,7 @@ module Squishling
         converter
       end
 
+      # One converter per prefixItems position. An older draft doesn't know the keyword, so its positions don't apply.
       def prefix_converters(schema)
         prefix = schema.parsed["prefixItems"]
         return [] if prefix.nil? || prefix.is_a?(JSONSchemer::Schema::UNKNOWN_KEYWORD_CLASS)

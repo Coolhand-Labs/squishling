@@ -255,6 +255,41 @@ RSpec.describe Squishling::Schema do
       end
     end
 
+    it "types the first positions of a DSL tuple apart from its of: rows" do
+      row = Class.new(Schematist::Schema) { integer :id }
+      klass = squishling_class do
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema { tuple(:rows, of: row) { object { string :city } } }
+        def call = { rows: [{ city: "Oslo" }, { id: 7 }] }
+      end
+
+      expect(klass.new.call.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+    end
+
+    it "types the first positions of a tuple whose rest is a scalar, and holds them to the reserved names" do
+      tuple = lambda do |name|
+        header = { "type" => "object", "properties" => { name => { "type" => "string" } } }
+        rows = { "type" => "array", "prefixItems" => [header], "items" => { "type" => "string" } }
+        { "type" => "object", "properties" => { "rows" => rows } }
+      end
+      rows = build(tuple.call("city"), { "rows" => [{ "city" => "Oslo" }, "a"] }).rows
+
+      expect(rows.first.city).to eq("Oslo")
+      expect(rows.last).to eq("a")
+      expect { compile(tuple.call("class")) }
+        .to raise_error(Squishling::ConfigurationError, /clash with methods the result needs: class/)
+    end
+
+    it "types an array that leads back to itself through its first positions and its items" do
+      itself = { "$ref" => "#/$defs/tree" }
+      tree = { "type" => "array", "prefixItems" => [address, itself], "items" => itself }
+      schema = { "type" => "object", "properties" => { "tree" => itself }, "$defs" => { "tree" => tree } }
+      data = { "tree" => [{ "city" => "Oslo" }, [{ "city" => "Rome" }], [{ "city" => "Lima" }]] }
+
+      expect(build(schema, data).to_h).to eq(tree: [{ city: "Oslo" }, [{ city: "Rome" }], [{ city: "Lima" }]])
+    end
+
     it "keeps each prefix position, including a boolean schema, even for a short array" do
       schema = described_class.new(rows_schema(true, address))
       rows = [{ "note" => "start" }, { "city" => "Oslo" }, { "id" => 7 }]
