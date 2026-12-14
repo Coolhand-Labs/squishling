@@ -64,22 +64,20 @@ module Squishling
     # what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or invisible characters, within
     # CallId::MAX_LENGTH.
     def person_id(person)
-      return if person.nil? || blank_person?(person)
+      return if person.nil?
 
       raise ConfigurationError, person_type_message(person) unless person.is_a?(String) || person.is_a?(Integer)
 
-      text = person.to_s
+      text = Experiment.utf8(person.to_s)
+      return if text && text.strip.empty?
       return text.dup.freeze if usable_person?(text)
 
       raise ConfigurationError, "record_outcome person: must be valid text of at most #{CallId::MAX_LENGTH} " \
                                 "characters with no control or invisible characters"
     end
 
-    # A String is only read for blankness when it is valid text, which String#strip needs.
-    def blank_person?(person) = person.is_a?(String) && person.valid_encoding? && person.strip.empty?
-
     def usable_person?(text)
-      text.valid_encoding? && text.length <= CallId::MAX_LENGTH && !text.match?(CallId::INVISIBLE)
+      text && text.length <= CallId::MAX_LENGTH && !text.match?(CallId::INVISIBLE)
     end
 
     def person_type_message(person)

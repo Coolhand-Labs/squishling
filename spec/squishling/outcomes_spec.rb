@@ -132,6 +132,30 @@ RSpec.describe Squishling::Outcomes do
       expect(sole(agent.outcomes).person).to be_nil
     end
 
+    it "checks for a blank person after converting to UTF-8" do
+      Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: "  ".encode(Encoding::UTF_16LE))
+
+      expect(sole(agent.outcomes).person).to be_nil
+    end
+
+    [Encoding::UTF_8, Encoding::BINARY, Encoding::UTF_16LE].each do |encoding|
+      it "keeps a person's 250 characters from #{encoding} and freezes only the UTF-8 copy" do
+        id = " #{'é' * 248} "
+        person = encoding == Encoding::BINARY ? id.b : id.encode(encoding)
+        original = person.dup
+
+        Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person:)
+
+        expect(person).not_to be_frozen
+        expect(person.encoding).to eq(original.encoding)
+        expect(person).to eq(original)
+        reported = sole(agent.outcomes).person
+        expect(reported).to eq(id)
+        expect(reported.encoding).to eq(Encoding::UTF_8)
+        expect(reported).to be_frozen
+      end
+    end
+
     it "refuses an answer JSON can't hold, naming the argument and not the value" do
       expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: Float::NAN }) }
         .to raise_error(Squishling::ConfigurationError, /chosen: can't be written as JSON/)
@@ -273,6 +297,16 @@ RSpec.describe Squishling::Outcomes do
     it "refuses a person that isn't a String or an Integer" do
       expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: Object.new) }
         .to raise_error(Squishling::ConfigurationError, /person: must be a String or Integer/)
+    end
+
+    it "refuses invalid UTF-8 bytes in a binary person id without reporting the outcome" do
+      person = "sample-\xFF".b.freeze
+
+      expect { Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person:) }
+        .to raise_error(Squishling::ConfigurationError, /person: must be valid text/) do |error|
+          expect(error.message).not_to include("sample-")
+        end
+      expect(agent.outcomes).to be_empty
     end
 
     it "refuses a person that is not text a client id can hold, without echoing it" do
