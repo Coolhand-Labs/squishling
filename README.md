@@ -177,6 +177,9 @@ sees it right where the value goes, and the purpose stays short and about the go
   [RubyLLM](https://rubyllm.com) adapter (OpenAI, Anthropic Claude, Google Gemini, AWS Bedrock, OpenRouter, and more),
   the OpenAI-compatible adapter (OpenAI, Ollama, vLLM, LM Studio, Together, Groq, … over plain HTTP), or write your
   own in one method.
+  To develop and test locally with no API key, no network, and no token cost, add
+  [`squishling-apple_fm`](https://github.com/Coolhand-Labs/squishling-apple-fm-adapter), which runs your calls on the
+  on-device Apple Intelligence model on macOS 26+.
 - **Any provider and model**: set a universal, per-class, per-method, or per-call model, plus layered generation params (temperature,
   reasoning effort, top_p, …) and [prompt caching](docs/configuration.md#prompt-caching) (on by default, up to the end of the system prompt; opt out per class, method, or call).
 - **Model escalation**: declare an `escalation:` instead of a `model:`, with per-step `attempts:`, `priority:` (models tied on priority take turns going first), provider,
