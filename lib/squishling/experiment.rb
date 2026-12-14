@@ -149,7 +149,7 @@ module Squishling
       end
 
       # A String as valid UTF-8 text, or nil when it isn't valid text: one of another encoding is converted, and
-      # binary bytes that are valid UTF-8 are read as it. For a unit and a goal; not public API.
+      # binary bytes that are valid UTF-8 are read as it. For a unit, a goal, and an outcome's person; not public API.
       def utf8(text)
         converted = case text.encoding
                     when Encoding::UTF_8 then text

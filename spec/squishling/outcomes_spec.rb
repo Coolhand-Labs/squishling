@@ -133,7 +133,7 @@ RSpec.describe Squishling::Outcomes do
     end
 
     it "checks for a blank person after converting to UTF-8" do
-      Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: "  ".encode(Encoding::UTF_16LE))
+      Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person: "  ".encode(Encoding::UTF_16))
 
       expect(sole(agent.outcomes).person).to be_nil
     end

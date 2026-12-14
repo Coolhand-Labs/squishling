@@ -60,9 +60,9 @@ module Squishling
                                 "the comparison, not the whole record"
     end
 
-    # The person's id as a String, or nil (also for a blank one). It is the app's own identifier, so it is only held to
-    # what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or invisible characters, within
-    # CallId::MAX_LENGTH.
+    # The person's id as a frozen UTF-8 String (see Experiment.utf8), or nil (also for a blank one). It is the app's own
+    # identifier, so it is only held to what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or
+    # invisible characters, within CallId::MAX_LENGTH.
     def person_id(person)
       return if person.nil?
 

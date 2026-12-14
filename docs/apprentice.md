@@ -280,11 +280,12 @@ Squishling.record_outcome(
   [Coolhand one](coolhand.md#reporting-what-a-person-did) does), so it is safe to leave in place when Coolhand is off.
 - It raises `ConfigurationError` for naming neither or both of `request_id:` and `call_id:`, a `request_id` that isn't a String of
   up to 255 characters (a `call_id`, 250) without control or invisible characters, a `nil` `chosen`, an answer that isn't
-  plain data or is over 64KB as JSON (below), or a `person:` that isn't a String or Integer.
-- Squishling sends the `person:` id as a UTF-8 String and leaves out a blank id. It converts other text encodings to
-  UTF-8 and reads binary strings as UTF-8 bytes. Invalid text, more than 250 characters, or control or invisible
-  characters in a nonblank id raise `ConfigurationError`. This makes mistakes visible before a dropped outcome can skew
-  the comparison.
+  plain data or is over 64KB as JSON (below), or a `person:` that isn't a
+  String or Integer or isn't usable text (next): a mistake you can see, where an outcome silently dropped would skew the
+  comparison.
+- The `person:` id is sent as a UTF-8 String (a blank one is left out). Text in another encoding is converted, and a binary
+  String is read as UTF-8 bytes, so pass a binary UUID in its text form. Text that isn't valid, is over 250 characters, or
+  has control or invisible characters is refused.
 - **`chosen:` and `apprentice:` are plain data, and at most 64KB as JSON.** They are read the way a method's arguments are:
   a result, a Hash, an Array, a `Struct` or `Data`, and JSON's own types go through; a class that defines
   [`to_squishling`](inputs.md) is sent as what that returns. A model (an ActiveRecord object, say) is refused, naming its
