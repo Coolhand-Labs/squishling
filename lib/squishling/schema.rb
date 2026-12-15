@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "weakref"
-
 module Squishling
   # Normalizes the supported output-schema forms into a JSON Schema, validates data against it,
   # and builds typed results.
@@ -87,7 +85,7 @@ module Squishling
         "strict" => true
       }.compact
       @validator = validator_for(@json_schema)
-      @validators_source = validators_source_of(raw.is_a?(Class) ? raw : raw.class)
+      @validators_source = WeakSource.of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@validator)
       # Last, so the more specific errors above (a bad $ref, a property name the result can't take, a missing
@@ -99,12 +97,10 @@ module Squishling
     # Read from the schema class when asked, never held here: a rule is a closure that holds the schema class, and this
     # Schema is the value of a cache keyed weakly by that class, so holding it would keep the class alive.
     def field_validators
-      source = @validators_source
-      own = source&.weakref_alive? ? source.squishling_field_validators : {}
+      own = WeakSource.validators(@validators_source)
       return own unless @override_fields
 
-      override = @override_source
-      own.except(*@override_fields).merge(override&.weakref_alive? ? override.squishling_field_validators : {})
+      own.except(*@override_fields).merge(WeakSource.validators(@override_source))
     end
 
     # How much of a JSON pointer an error message keeps: the pointer can hold a key the model chose.
@@ -182,7 +178,7 @@ module Squishling
         copy.instance_variable_set(:@llm_schema, @llm_schema.merge("schema" => provider_schema(json)))
         copy.instance_variable_set(:@validator, validator_for(json))
         copy.instance_variable_set(:@override_fields, redeclared.json_schema.fetch("properties", {}).keys.map(&:to_sym))
-        copy.instance_variable_set(:@override_source, validators_source_of(override))
+        copy.instance_variable_set(:@override_source, WeakSource.of(override))
         copy.instance_variable_set(:@overridden, nil)
       end
     end
@@ -202,9 +198,6 @@ module Squishling
 
       message.include?(pointer) ? message.sub(pointer) { safe } : "schema error at `#{safe}`"
     end
-
-    # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
-    def validators_source_of(klass) = (WeakRef.new(klass) if klass.respond_to?(:squishling_field_validators))
 
     # The json_schemer validator, with every pattern checked (see Patterns) and every $ref resolved now, so one that
     # points nowhere (a remote URI, a missing $defs entry) fails at build and in Squishling.verify, not on the first

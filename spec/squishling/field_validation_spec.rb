@@ -313,4 +313,33 @@ RSpec.describe Squishling::FieldValidation do
     expect(held.none? { |value| value.equal?(rule) }).to be(true) # not include(rule): Proc#=== would call it
     expect(schema.field_validators).to eq(a: rule)
   end
+
+  describe "when the schema class is collected between the liveness check and the read" do
+    # The race, without GC: the reference still says it is alive, then the class is gone by the time it is read.
+    def collected_after_alive_check(source)
+      reference = source.instance_variable_get(:@ref)
+      allow(reference).to receive(:weakref_alive?).and_return(true)
+      allow(reference).to receive(:squishling_field_validators).and_raise(WeakRef::RefError, "Invalid Reference")
+    end
+
+    it "reads as no rules instead of raising" do
+      schema = Squishling::Schema.new(described_class.create { string :a, validate: ->(_v, **) { "bad" } })
+      collected_after_alive_check(schema.instance_variable_get(:@validators_source))
+
+      expect(schema.field_validators).to eq({})
+    end
+
+    it "reads a collected override as no override rules, and keeps the schema's rules for other fields" do
+      own = ->(_v, **) { "bad" }
+      schema = Squishling::Schema.new(described_class.create do
+        string :a, validate: own
+        string :b, validate: own
+      end)
+      override = described_class.create { string :a, validate: ->(_v, **) { "worse" } }
+      changed = schema.with_overrides(override, "Triage#call")
+      collected_after_alive_check(changed.instance_variable_get(:@override_source))
+
+      expect(changed.field_validators).to eq(b: own)
+    end
+  end
 end
