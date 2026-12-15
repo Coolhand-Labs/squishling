@@ -52,7 +52,10 @@ module Squishling
         properties = node.parsed["properties"]&.parsed
         return hash unless properties.is_a?(Hash)
 
-        hash.to_h { |key, value| [key, properties.key?(key) ? call(properties[key], value) : value] }
+        hash.to_h do |key, value|
+          property = properties[key.to_s]
+          [key, property ? call(property, value) : value]
+        end
       end
 
       def items(node, list)
