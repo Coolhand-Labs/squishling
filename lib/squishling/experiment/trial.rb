@@ -265,9 +265,15 @@ module Squishling
       def replaced?(setting, settings, overrides)
         return overrides.key?(:model) || overrides.key?(:escalation) if PATH.include?(setting)
         return false if setting == :append_to_purpose # squish!'s sections add to the challenger's
-        return (settings[:params].keys - overrides.fetch(:params, {}).keys).empty? if setting == :params
+        return (param_keys(settings[:params]) - param_keys(overrides.fetch(:params, {}))).empty? if setting == :params
 
         overrides.key?(setting)
+      end
+
+      # The keys of params as layering spells them. Params.normalize is the check Definition#for_call makes of a squish!
+      # call's params, so a value that isn't a Hash is the same ConfigurationError here, a line before for_call.
+      def param_keys(params)
+        Params.normalize(params, "#{@label} squish! params").keys
       end
 
       # Tells the outer-loop agent about the exposure. quietly: when the call is already raising, an exception from the
