@@ -270,8 +270,10 @@ module Squishling
         overrides.key?(setting)
       end
 
+      # The keys of params as layering spells them. Params.normalize is the check Definition#for_call makes of a squish!
+      # call's params, so a value that isn't a Hash is the same ConfigurationError here, a line before for_call.
       def param_keys(params)
-        params.keys.map { |key| Params.symbolize(key, "#{@label} squish! params") }
+        Params.normalize(params, "#{@label} squish! params").keys
       end
 
       # Tells the outer-loop agent about the exposure. quietly: when the call is already raising, an exception from the

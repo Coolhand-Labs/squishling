@@ -1299,6 +1299,23 @@ RSpec.describe "Squishling experiments" do
         expect(log.string).to include(covered_notice)
       end
 
+      [["an Array", %w[secret-value], "Array"], ["a String", "secret-value", "String"]].each do |what, params, name|
+        it "refuses #{what} for params: as squish! does, without echoing it", :aggregate_failures do
+          klass = triage_class do
+            hypothesis "x", lowers: :cost
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50, params: { temperature: 0.2 }
+          end
+          klass.define_method(:call) { |**| squish!(params:) }
+          chats = stub_llm({ "priority" => "low" })
+
+          expect { forced(klass) { klass.call(text: "x") } }.to raise_error(
+            Squishling::ConfigurationError, /\A\S+#call squish! params must be a Hash, got #{name}\z/
+          )
+          expect(chats).to be_empty
+        end
+      end
+
       it "adds squish!'s append_to_purpose sections to the challenger's, so it is still an exposure" do
         chats, exposures = hand_off({ append_to_purpose: "From squish!." }, append_to_purpose: "From the challenger.")
 
