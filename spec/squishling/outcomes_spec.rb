@@ -154,6 +154,19 @@ RSpec.describe Squishling::Outcomes do
         expect(reported.encoding).to eq(Encoding::UTF_8)
         expect(reported).to be_frozen
       end
+
+      it "reports a copy of a #{encoding} person that the caller can't change afterwards" do
+        id = "person-é"
+        person = encoding == Encoding::BINARY ? id.b : id.encode(encoding)
+
+        Squishling.record_outcome(request_id: "a.1", chosen: { priority: "low" }, person:)
+        reported = sole(agent.outcomes).person
+        person.clear
+
+        expect(reported).not_to equal(person)
+        expect(reported).to eq(id)
+        expect(reported).to be_frozen
+      end
     end
 
     it "refuses an answer JSON can't hold, naming the argument and not the value" do

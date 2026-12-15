@@ -68,12 +68,20 @@ module Squishling
 
       raise ConfigurationError, person_type_message(person) unless person.is_a?(String) || person.is_a?(Integer)
 
-      text = Experiment.utf8(person.to_s)
+      text = Experiment.utf8(private_copy(person))
       return if text && text.strip.empty?
-      return text.dup.freeze if usable_person?(text)
+      return text.freeze if usable_person?(text)
 
       raise ConfigurationError, "record_outcome person: must be valid text of at most #{CallId::MAX_LENGTH} " \
                                 "characters with no control or invisible characters"
+    end
+
+    # The person's id as a String nobody else holds: the caller's String is copied once, first (String.new, so a
+    # subclass's own methods never run), and everything after reads and freezes that copy, so what is checked is
+    # exactly what is sent even if another thread changes the caller's String meanwhile. Experiment.utf8 returns a
+    # UTF-8 copy as it is and makes a new String for any other encoding, so the result is never the caller's.
+    def private_copy(person)
+      person.is_a?(String) ? String.new(person) : person.to_s
     end
 
     def usable_person?(text)
