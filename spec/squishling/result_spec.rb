@@ -119,6 +119,20 @@ RSpec.describe Squishling::Result do
       expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
     end
 
+    it "rejects a prefixItems position before typed items" do
+      list = { "type" => "array", "prefixItems" => [untyped], "items" => { "type" => "string" } }
+
+      expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
+    end
+
+    it "rejects a prefixItems position of a tuple without items, or with items: false" do
+      [{}, { "items" => false }].each do |closed|
+        list = { "type" => "array", "prefixItems" => [untyped] }.merge(closed)
+
+        expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
+      end
+    end
+
     it "rejects the object branch of an optional property" do
       optional = { "anyOf" => [untyped, { "type" => "null" }] }
 

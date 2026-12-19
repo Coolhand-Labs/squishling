@@ -161,23 +161,42 @@ module Squishling
           typed_converter(branch, chain)
         elsif (klass = object_class(resolve(schema)))
           ->(value, squished) { value.is_a?(Hash) ? klass.from_h(value, squished:) : value }
-        elsif schema.parsed["items"]&.value
+        elsif typed_array?(schema)
           array_converter(schema)
         end
       end
+
+      # An array is typed through its `items` or its `prefixItems` positions. A tuple without `of:` has no `items` (or
+      # `items: false`), and its first positions are typed all the same.
+      def typed_array?(schema) = [schema.parsed["items"]&.value, prefix_keyword(schema)].any?
 
       # Memoized before its items are typed, so an array whose items lead back to it stops too.
       def array_converter(schema)
         schema = canonical(schema)
         return @array_converters[schema] if @array_converters.key?(schema)
 
+        prefix = []
         item = IDENTITY
-        converter = ->(value, squished) { value.is_a?(Array) ? value.map { |v| item.call(v, squished) } : value }
+        converter = lambda do |value, squished|
+          next IDENTITY.call(value, squished) unless value.is_a?(Array)
+
+          value.map.with_index { |v, index| prefix.fetch(index, item).call(v, squished) }
+        end
         @array_converters[schema] = converter
-        items = schema.parsed["items"].parsed
+        prefix = prefix_converters(schema)
+        items = schema.parsed["items"]&.parsed
         # An older draft's tuple is an Array of schemas, left untyped.
         item = converter_for(items) if items.is_a?(JSONSchemer::Schema)
         converter
+      end
+
+      # One converter per prefixItems position.
+      def prefix_converters(schema) = prefix_keyword(schema)&.parsed&.map { |position| converter_for(position) } || []
+
+      # The prefixItems keyword, nil where there is none or an older draft doesn't know it (its positions don't apply).
+      def prefix_keyword(schema)
+        prefix = schema.parsed["prefixItems"]
+        prefix unless prefix.nil? || prefix.is_a?(JSONSchemer::Schema::UNKNOWN_KEYWORD_CLASS)
       end
 
       # The single non-null branch of an anyOf/oneOf. Unions with several non-null branches are
