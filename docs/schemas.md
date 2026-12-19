@@ -138,8 +138,9 @@ Squishling validates every result itself. See [Failure handling](failures.md).
 ## Typed results
 
 Object schemas produce `Data` result classes, and nested objects become nested `Data`. Both paths of a
-squished method return the same class. In a `tuple` with `of:` (`prefixItems` with an `items` other than `false`), each
-of the first positions is typed by its own schema and the rest by `of:`.
+squished method return the same class. In a `tuple`, each of the first positions (`prefixItems`) is typed by its
+own schema, so an object there is a nested `Data` too, and the rest, when the tuple has `of:` (`items`), by `of:`.
+A tuple without `of:` has only its first positions.
 
 ```ruby
 r = InvoiceParser.call(client_name: "globex", data: csv)
@@ -161,15 +162,15 @@ fields; rename them (`class` to `ticket_class`). The reserved names are `class`,
 `to_h`, `members`, `with`, `dup`, `send`, `public_send`, `eql?`, `==`, `[]`, `squished?`, `object_id`,
 `deconstruct_keys`, and a few Ruby and Squishling internals (`initialize*`, `__send__`, `squishling_squished`).
 Other names, such as `method`, `format`, or `type`, work as usual. This applies to nested objects and array items too,
-including the first positions of a `tuple` with `of:`.
+including the first positions of a `tuple`, with or without `of:`.
 
 With a hand-written Hash schema, every object schema that becomes a result (and so a nested result) must also say
 `type: "object"`; `allOf` parts and unions with several non-null branches aren't typed, so they are exempt. A schema with
 `properties` alone accepts a String or Array too (JSON Schema applies `properties` only to objects), which would end
 up in the typed result where a nested result belongs. Squishling raises `ConfigurationError` when the schema is built
-(and `Squishling.verify` reports it) for the root, a nested property, array `items` (and the `prefixItems` before
-them), the object branch of an `optional`, or a `$ref` target. A union that includes it, like `["object", "null"]`, is
-fine. The DSL always sets the type for you.
+(and `Squishling.verify` reports it) for the root, a nested property, array `items`, the first positions of a
+`tuple` (`prefixItems`, with or without `of:`), the object branch of an `optional`, or a `$ref` target. A union that
+includes it, like `["object", "null"]`, is fine. The DSL always sets the type for you.
 
 On the deterministic path, return a `Hash` or build the result with `result(...)`. Either way it's validated
 against the schema, and so is anything else you return (`nil`, a string, another schema's result), which raises
