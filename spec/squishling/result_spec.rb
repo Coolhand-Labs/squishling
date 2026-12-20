@@ -70,7 +70,7 @@ RSpec.describe Squishling::Result do
     it "reserves every inherited method name that would break the result" do
       inherited = (Data.public_instance_methods + Data.private_instance_methods +
                    Object.public_instance_methods + Kernel.private_instance_methods).uniq
-      names = inherited.grep(/\A[a-z_][a-z_0-9]*\??\z/) - described_class::RESERVED_NAMES
+      names = inherited.grep(/\A[a-z_][a-z_0-9]*[?!]?\z/) - described_class::RESERVED_NAMES
 
       broken = names.reject { |name| contract_intact?(name) }
 

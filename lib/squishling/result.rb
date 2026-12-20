@@ -9,7 +9,8 @@ module Squishling
     # Ruby adds can't slip through unreserved.
     RESERVED_NAMES = %i[
       squished? squishling_squished []
-      class is_a? kind_of? inspect to_s to_h hash == eql? members deconstruct_keys with dup
+      class is_a? kind_of? instance_of? inspect to_s to_h hash == != ! eql? equal? members deconstruct_keys with dup
+      to_ary to_str to_hash to_proc
       send public_send
       __send__ object_id __id__
       initialize initialize_copy initialize_dup initialize_clone respond_to_missing?

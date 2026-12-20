@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.1] - 2026-12-20
 
-A patch release of fixes to how results are typed and how edge-case inputs are checked, plus one behavior change to read
-before upgrading: an object in a `tuple`'s first positions is now a typed result, not a Hash.
+A patch release of fixes to how results are typed and how edge-case inputs are checked, plus two behavior changes to read
+before upgrading: an object in a `tuple`'s first positions is now a typed result, not a Hash, and a few more method names
+(`equal?`, `to_str`, `to_ary`, …) can't be a result field.
 
 ### Changed
 
@@ -26,6 +27,11 @@ before upgrading: an object in a `tuple`'s first positions is now a typed result
   built (and `Squishling.verify` reports it): rename the field or add the type. Not changed: older drafts that don't know
   `prefixItems`, array-form `items` of an older draft, and unions with several non-null branches stay untyped. See
   [Schemas](docs/schemas.md#typed-results). (#238, thanks @yorzi)
+- **More property names are reserved on a result.** `equal?`, `!`, `!=`, `instance_of?`, `to_ary`, `to_str`, `to_hash` and
+  `to_proc` can no longer be an `output_schema` field name: a result with such a member broke when it was passed back in as
+  an input (`equal?` raised a bare `ArgumentError`), and the implicit conversions change how Ruby treats the result. A
+  schema that uses one now raises `ConfigurationError` when it is built, naming the field; rename it (`to_str` to
+  `text`). See [Schemas](docs/schemas.md#typed-results).
 
 ### Fixed
 

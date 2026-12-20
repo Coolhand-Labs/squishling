@@ -251,6 +251,7 @@
     <li>🔢 <strong>Integers stay integers:</strong> an <code>integer</code> field is an Integer even when an adapter or a scripted test reply uses Symbol keys (<a href="https://github.com/yorzi">@yorzi</a>)</li>
     <li>🌐 <strong>Outcome ids in any encoding:</strong> <code>record_outcome</code>'s <code>person:</code> is converted to UTF-8 before it is checked, so it never raises an encoding error (<a href="https://github.com/yorzi">@yorzi</a>)</li>
     <li>🧪 <strong>Experiments handle both param spellings:</strong> <code>"temperature"</code> and <code>:temperature</code> are the same param when deciding whether a call is part of an experiment (<a href="https://github.com/yorzi">@yorzi</a>)</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> <code>equal?</code>, <code>to_str</code>, <code>to_ary</code>, <code>to_hash</code>, <code>to_proc</code>, <code>instance_of?</code>, <code>!</code> and <code>!=</code> can no longer be a result field name; a schema that uses one is refused when it is built, so rename the field</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.10.1">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
