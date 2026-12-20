@@ -1250,6 +1250,9 @@ RSpec.describe "Squishling experiments" do
           ],
           "a model: and every param the challenger changes" => [
             { model: "opus", params: { temperature: 0.5 } }, { model: "haiku", params: { temperature: 0.2 } }
+          ],
+          "a model:, when the challenger declares params: nil" => [
+            { model: "opus", params: { temperature: 0.5 } }, { model: "haiku", params: nil }
           ]
         },
         exposure: {

@@ -47,10 +47,14 @@ deploys from `site/**` changes on `main`, not tags, so it is not part of this.
    - On the PR head, `CHANGELOG.md` has a `## [X.Y.Z] - <date>` heading and
      `Gemfile.lock` has `squishling (X.Y.Z)`. CI installs the lockfile frozen,
      so a stale one is a bad release.
-   - The PR is open, not a draft, `mergeable` and `mergeStateStatus` is `CLEAN`.
-     `main` is not branch-protected, so a green merge button proves little:
-     run `gh pr checks <n>` and require every check (CI matrix, RuboCop,
-     exhale) to be passing, not pending.
+   - The PR is open, not a draft, and `mergeable` is `MERGEABLE`.
+     `mergeStateStatus` is `CLEAN`, or `BLOCKED` with nothing but the
+     "only maintainers can merge" ruleset behind it (no failing or pending
+     check, no requested changes: `reviewDecision` is empty or `APPROVED`),
+     since that ruleset blocks a plain merge here even when everything is
+     green. Any other state (`BEHIND`, `DIRTY`, `UNSTABLE`, ...) stops the run.
+     The merge state proves little, so run `gh pr checks <n>` and require
+     every check (CI matrix, RuboCop, exhale) to be passing, not pending.
    - The PR body does not flag unfinished validation. `/prep-release` writes
      live-example results there, and a release PR can say they were "NOT run"
      because no API keys were available. If so, show the user and confirm
@@ -67,8 +71,12 @@ deploys from `site/**` changes on `main`, not tags, so it is not part of this.
    --body-file "$TMPDIR/squishling-release-pr-<n>.md"`. The commit title drops
    the PR's `chore:` prefix (`--subject` is used verbatim, so keep the `(#N)`
    suffix), with the PR body as the commit body verbatim. Add no AI attribution
-   (`AGENTS.md`). Never `--admin`, never bypass a check. If the merge is
-   refused, stop and report.
+   (`AGENTS.md`). Add `--admin`: the repo's "only maintainers can merge"
+   ruleset blocks a plain merge even when every check is green, and invoking
+   `/finish-release` is the user's standing approval to get past it, for this
+   one release PR only. `--admin` skips that ruleset, not the Phase 1
+   checks, so never use it with a check failing or pending, and never merge
+   any other PR with it here. If the merge is still refused, stop and report.
 3. `git fetch origin main --tags`. Take the merge commit from
    `gh pr view <n> --json mergeCommit` and confirm
    `git show <sha>:lib/squishling/version.rb` still says `X.Y.Z`.
@@ -150,8 +158,8 @@ State, in the final message:
 
 - *"The version file on my branch says X.Y.Z, close enough."* Read it from the
   PR head, then from the merge commit. A stale checkout publishes the wrong code.
-- *"Checks are probably green."* Run `gh pr checks`. Nothing else gates the
-  merge: `main` has no branch protection.
+- *"Checks are probably green."* Run `gh pr checks`. `--admin` skips the
+  merge ruleset, so nothing else gates the merge.
 - *"I'll use the default squash message."* The title and body are the permanent
   record of the release; pass `--subject` and `--body-file`.
 - *"`main` has moved on, I'll just tag HEAD."* The release PR was validated at
