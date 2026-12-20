@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-20
+
+A patch release of fixes to how results are typed and how edge-case inputs are checked, plus one behavior change to read
+before upgrading: an object in a `tuple`'s first positions is now a typed result, not a Hash.
+
+### Changed
+
+- **A `tuple`'s first positions are typed by their own schema.** Before, the result builder typed every element of a tuple
+  with `of:` (`prefixItems` with `items`) by `items`, so an object in a first position that had passed validation was
+  rebuilt with the fields of the rest: its own fields were dropped and the others were `nil`, on both paths and without an
+  error. Now each first position is typed by its own schema and the rest by `items`, whether or not the tuple has `of:`. An
+  object in a first position is a typed result like any nested object (`row.city`, `row[:city]`, symbol keys in `to_h`, the
+  same class from the Ruby path and the LLM path). **Migration:** an object in a first position used to be a plain Hash with
+  String keys when the rest was a scalar (`tuple :event, of: :string`) or the tuple had no `of:`; code that calls Hash
+  methods on it (`fetch`, `["key"]`) needs `to_h` first. A reserved or invalid property name, or a raw schema with
+  `properties` and no `type: "object"`, inside a tuple's first positions now raises `ConfigurationError` when the schema is
+  built (and `Squishling.verify` reports it): rename the field or add the type. Not changed: older drafts that don't know
+  `prefixItems`, array-form `items` of an older draft, and unions with several non-null branches stay untyped. See
+  [Schemas](docs/schemas.md#typed-results). (#238, thanks @yorzi)
+
+### Fixed
+
+- An `integer` field is an Integer when an adapter returns a parsed Hash with Symbol keys (custom adapters and scripted
+  replies in tests), as it already was for String keys: the reply passed validation but kept `3.0`. A `number` field keeps
+  its Float, and the reply itself is not changed. (#244, thanks @yorzi)
+- `Squishling.record_outcome`'s `person:` is converted to UTF-8 before it is checked, so a String with non-ASCII bytes in
+  another encoding (a binary UUID, ISO-8859-1 text) is accepted as text or raises the documented `ConfigurationError`,
+  never Ruby's `Encoding::CompatibilityError`. A binary String is read as UTF-8 bytes, so pass a binary UUID in its text
+  form. See [Apprentice mode](docs/apprentice.md#reporting-what-a-person-did). (#242, thanks @yorzi)
+- An experiment's check that a `squish!` call's own `params:` replace everything the challenger changes compares the names
+  as the request does, so `"temperature"` and `:temperature` are the same param. Before, such a call counted as part of the
+  experiment: a failure sent the identical request twice, went to the champion before `squish_fallback`, and was recorded as
+  a loss for the challenger. (#240, thanks @yorzi)
+- `Schema#field_validators` no longer raises `WeakRef::RefError` when GC collects a schema's class (or an experiment
+  challenger's override class) between the liveness check and the read; a collected class reads as no rules. (#249)
+
+### Internal
+
+- Dependency bumps: webmock 5.1 (#248) and `ruby/setup-ruby` 1.349.0 (#247).
+- The redeclared-field experiment spec keeps its schema class alive, so it no longer fails at random under GC. (#245, thanks @yorzi)
+- The README's "Bring your own adapter" entry links the `squishling-apple_fm` adapter, for local development and testing
+  with no API key. (#246)
+
+### Thanks
+
+- Thank you to @yorzi for #238 (a `tuple`'s first positions are typed by their own schema), #244 (integer fields in
+  Symbol-keyed replies), #242 (UTF-8 conversion of an outcome's `person:`), #240 (experiment handoff compares params by
+  their normalized names) and #245 (a flaky experiment spec).
+
 ## [0.10.0] - 2026-12-11
 
 Apprentice mode grows up. A shadow run is now tagged as an arm of its own, can classify how the two answers disagree,
