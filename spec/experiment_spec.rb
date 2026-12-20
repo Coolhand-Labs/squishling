@@ -1139,10 +1139,12 @@ RSpec.describe "Squishling experiments" do
       own = ->(value, **) { "must not be x" if value == "x" }
       own.define_singleton_method(:description) { "Never x." }
       theirs = ->(value, **) { "must not be y" if value == "y" }
-      schema = Squishling::Schema.for(Squishling::FieldValidation.create do
+      # Kept in a variable because a Schema holds its class, and so the class's rules, only weakly.
+      source = Squishling::FieldValidation.create do
         string :priority, validate: own, description: "Old."
         string :team, validate: own
-      end)
+      end
+      schema = Squishling::Schema.for(source)
       override = Squishling::FieldValidation.create { string :priority, validate: theirs, description: "New." }
 
       changed = schema.with_overrides(override, "Triage#call")
