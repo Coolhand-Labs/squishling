@@ -78,6 +78,8 @@ module Squishling
       raise ConfigurationError, "Squishling only supports strict output schemas (got strict: false)" if strict == false
 
       @json_schema = body.except("strict")
+      # First, so a keyword of the wrong shape is a ConfigurationError, not a NoMethodError from what reads it.
+      Structure.check!(@json_schema)
       @llm_schema = {
         "name" => hash["name"] || body["title"],
         "description" => hash["description"] || body["description"],
@@ -204,8 +206,9 @@ module Squishling
     # response.
     def validator_for(json_schema)
       Patterns.check!(json_schema)
-      validator = JSONSchemer.schema(json_schema, regexp_resolver: REGEXP_RESOLVER)
-      resolve_refs!(validator, {}.compare_by_identity)
+      # json_schemer parses a $ref's target as it resolves it, so a keyword of the wrong shape there fails now.
+      validator = Structure.guarding { JSONSchemer.schema(json_schema, regexp_resolver: REGEXP_RESOLVER) }
+      Structure.guarding { resolve_refs!(validator, {}.compare_by_identity) }
       refuse_endless!(validator)
       validator
     rescue *REF_ERRORS => e
@@ -266,7 +269,7 @@ module Squishling
     # The Schema objects that parsed keywords lead to: the targets of their references, and those directly under them.
     def targets(keywords)
       keywords.each_value.flat_map do |keyword|
-        referenced = keyword.respond_to?(:ref_schema) ? [keyword.ref_schema] : []
+        referenced = keyword.respond_to?(:ref_schema) ? [Structure.target!(keyword.ref_schema)] : []
         referenced + subschemas(keyword.parsed)
       end
     end

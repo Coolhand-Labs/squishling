@@ -40,7 +40,8 @@ RSpec.describe Squishling::SchemaStrictness do
     end
 
     it "refuses `required` that isn't a list" do
-      expect(refusal_of(strict_object.merge("required" => "a"))).to include("doesn't list a, n in `required`")
+      expect { build(strict_object.merge("required" => "a")) }
+        .to raise_error(Squishling::ConfigurationError, %r{#/required must be a list of Strings})
     end
 
     it "refuses an object without additionalProperties, so extra keys would be dropped silently" do
