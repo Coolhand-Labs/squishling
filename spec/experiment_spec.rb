@@ -1235,6 +1235,12 @@ RSpec.describe "Squishling experiments" do
           "params: all of the challenger's keys" => [
             { params: { temperature: 0.5, top_p: 0.4 } }, { params: { temperature: 0.2, top_p: 0.9 } }
           ],
+          "params: a String replacing a Symbol" => [
+            { params: { "temperature" => 0.5 } }, { params: { temperature: 0.2 } }
+          ],
+          "params: a Symbol unsetting a String" => [
+            { params: { temperature: nil } }, { params: { "temperature" => 0.2 } }
+          ],
           "purpose:, which replaces the challenger's" => [{ purpose: "Mine." }, { purpose: "Theirs." }],
           "an escalation:, when the challenger changes the model" => [
             { escalation: [{ model: "opus" }] }, { model: "haiku" }
@@ -1274,6 +1280,41 @@ RSpec.describe "Squishling experiments" do
               expect(log.string).not_to include(covered_notice)
             end
           end
+        end
+      end
+
+      it "falls back without repeating the request for an equivalent param key", :aggregate_failures do
+        klass = triage_class do
+          hypothesis "x", lowers: :cost
+          window ends_at: "2999-01-01"
+          challenger traffic_percent: 50, params: { temperature: 0.2 }
+        end
+        klass.define_method(:call) { |**| squish!(params: { "temperature" => 0.5 }) }
+        klass.squish_fallback { |_error, **| { priority: "fallback" } }
+        chats = stub_llm(Squishling::LLMError.new("down"), { "priority" => "second" })
+
+        answer = forced(klass) { klass.call(text: "x") }
+
+        expect(chats.map(&:params)).to eq([{ temperature: 0.5 }])
+        expect(answer.priority).to eq("fallback")
+        expect(agent.exposures).to be_empty
+        expect(log.string).to include(covered_notice)
+      end
+
+      [["an Array", %w[secret-value], "Array"], ["a String", "secret-value", "String"]].each do |what, params, name|
+        it "refuses #{what} for params: as squish! does, without echoing it", :aggregate_failures do
+          klass = triage_class do
+            hypothesis "x", lowers: :cost
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50, params: { temperature: 0.2 }
+          end
+          klass.define_method(:call) { |**| squish!(params:) }
+          chats = stub_llm({ "priority" => "low" })
+
+          expect { forced(klass) { klass.call(text: "x") } }.to raise_error(
+            Squishling::ConfigurationError, /\A\S+#call squish! params must be a Hash, got #{name}\z/
+          )
+          expect(chats).to be_empty
         end
       end
 
