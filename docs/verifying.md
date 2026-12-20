@@ -27,7 +27,8 @@ the problems but don't make `ok?` false, so `verify!` doesn't raise for them. `v
 
 For each squished method (inherited ones too, with the subclass's settings) it checks:
 
-- **The output schema:** that it builds (and is strict), is valid JSON Schema, and produces a typed result, so a
+- **The output schema:** that it builds (and is strict, with every keyword holding the kind of value JSON Schema gives
+  it), is valid JSON Schema, and produces a typed result, so a
   property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, an
   object with `properties` that doesn't list them all in `required` and set `additionalProperties: false` (see
   [what a raw schema must say](schemas.md#what-squishling-checks-in-a-raw-schema)), or a `$ref` that doesn't resolve

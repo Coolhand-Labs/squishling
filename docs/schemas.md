@@ -135,6 +135,18 @@ to each object it names, and turn a field that may be missing into a nullable on
 Not every provider enforces strict mode server-side (Anthropic, for example, doesn't receive the flag), so
 Squishling validates every result itself. See [Failure handling](failures.md).
 
+### Keywords must hold the right kind of value
+
+A raw schema's keywords have to hold what JSON Schema gives them: a schema (an object, or `true`/`false`) for `items`,
+`not`, `contains`, `additionalProperties` and the like; a list of schemas for `anyOf`, `oneOf`, `allOf`, and
+`prefixItems`; a map of names to schemas for `properties`, `patternProperties`, `$defs`/`definitions`, and
+`dependentSchemas`; a list of Strings for `required`; a list for `enum`; a String or list of Strings for `type`; a
+String for `$ref`; and a number for the numeric limits (`minItems`, `maximum`, ...). One that doesn't (`properties: "x"`,
+`items: 5`) raises a `ConfigurationError` when the schema is built, and `Squishling.verify` reports it, naming the JSON path
+(`#/properties/tags/prefixItems must be a list of schemas`) and never the value. Boolean schemas and the older drafts'
+list form of `items` are fine. Data (`enum`, `const`, `default`, `examples`, and extension keywords such as `x-ui`) isn't
+checked.
+
 ## Typed results
 
 Object schemas produce `Data` result classes, and nested objects become nested `Data`. Both paths of a

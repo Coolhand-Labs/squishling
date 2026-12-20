@@ -773,7 +773,7 @@ RSpec.describe Squishling::Schema do
       end
     end
 
-    it "leaves a malformed properties to Squishling.verify's schema check" do
+    it "reports a malformed properties in Squishling.verify, by its path" do
       operation = Class.new do
         include Squishling
 
@@ -784,7 +784,9 @@ RSpec.describe Squishling::Schema do
         def call(city:) = { city: }
       end
 
-      expect(Squishling.verify(operation).problems.map(&:message)).to contain_exactly(/not an object/)
+      messages = Squishling.verify(operation).problems.map(&:message)
+
+      expect(messages).to contain_exactly(%r{#/properties/city/properties must be an object})
     end
 
     it "accepts a union that a discriminator in an OpenAPI dialect picks the branch of" do
