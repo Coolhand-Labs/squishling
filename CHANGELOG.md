@@ -40,6 +40,9 @@ before upgrading: an object in a `tuple`'s first positions is now a typed result
   as the request does, so `"temperature"` and `:temperature` are the same param. Before, such a call counted as part of the
   experiment: a failure sent the identical request twice, went to the champion before `squish_fallback`, and was recorded as
   a loss for the challenger. (#240, thanks @yorzi)
+- A `squish!` hand-off no longer fails the call when the experiment's challenger was declared with `params: nil`: the
+  check that `squish!`'s own `params:` replace everything the challenger changes reads a nil as no params, instead of
+  raising `ConfigurationError`.
 - `Schema#field_validators` no longer raises `WeakRef::RefError` when GC collects a schema's class (or an experiment
   challenger's override class) between the liveness check and the read; a collected class reads as no rules. (#249)
 

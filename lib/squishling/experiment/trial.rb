@@ -271,8 +271,11 @@ module Squishling
       end
 
       # The keys of params as layering spells them. Params.normalize is the check Definition#for_call makes of a squish!
-      # call's params, so a value that isn't a Hash is the same ConfigurationError here, a line before for_call.
+      # call's params, so a value that isn't a Hash is the same ConfigurationError here, a line before for_call. A nil
+      # (a challenger declared with `params: nil`, which layering skips) has no keys.
       def param_keys(params)
+        return [] if params.nil?
+
         Params.normalize(params, "#{@label} squish! params").keys
       end
 
