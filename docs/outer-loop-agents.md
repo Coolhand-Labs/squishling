@@ -203,7 +203,7 @@ An outer-loop agent that also responds to `outcome(outcome)` is told when the ap
 - `call_id`: the id the app gave the call, or `nil` when it named a request. Exactly one of the two is set.
 - `chosen`: the answer the person chose, as plain JSON data (at most 64KB serialized; a non-plain object is refused).
 - `apprentice`: the apprentice's result as plain JSON data (the same limits), or `nil` when the app didn't pass it.
-- `person`: the app's own id for the person, as a String, or `nil`.
+- `person`: the app's own id for the person, as a UTF-8 String, or `nil`.
 
 These are values the app passed in on purpose: Squishling reads no model output for them. The call raises nothing for an agent
 without the method, and the agent's own exceptions propagate. The [Coolhand outer-loop agent](coolhand.md#reporting-what-a-person-did)

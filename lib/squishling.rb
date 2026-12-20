@@ -132,8 +132,9 @@ module Squishling
     # side it matched. A no-op without an outer-loop agent that takes outcomes. Returns nil. Raises ConfigurationError
     # for naming neither or both, an id Coolhand can't take, a nil chosen, an answer that isn't plain data (a model, a
     # file, a value that holds itself or nests past 100 levels, NaN) or is over 64KB as JSON, or a person that isn't a
-    # String or Integer. chosen and apprentice are the app's own disclosure: report_baseline_output: false doesn't gate
-    # them. See docs/apprentice.md.
+    # String or Integer, or that can't be sent as UTF-8 text of at most 250 characters with no control or invisible
+    # characters. chosen and apprentice are the app's own disclosure: report_baseline_output: false doesn't gate them.
+    # See docs/apprentice.md.
     def record_outcome(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
       Outcomes.record(chosen:, request_id:, call_id:, apprentice:, person:)
     end

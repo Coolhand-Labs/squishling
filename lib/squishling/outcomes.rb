@@ -60,26 +60,32 @@ module Squishling
                                 "the comparison, not the whole record"
     end
 
-    # The person's id as a String, or nil (also for a blank one). It is the app's own identifier, so it is only held to
-    # what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or invisible characters, within
-    # CallId::MAX_LENGTH.
+    # The person's id as a frozen UTF-8 String (see Experiment.utf8), or nil (also for a blank one). It is the app's own
+    # identifier, so it is only held to what Coolhand's creator_unique_id takes: valid UTF-8 text with no control or
+    # invisible characters, within CallId::MAX_LENGTH.
     def person_id(person)
-      return if person.nil? || blank_person?(person)
+      return if person.nil?
 
       raise ConfigurationError, person_type_message(person) unless person.is_a?(String) || person.is_a?(Integer)
 
-      text = person.to_s
-      return text.dup.freeze if usable_person?(text)
+      text = Experiment.utf8(private_copy(person))
+      return if text && text.strip.empty?
+      return text.freeze if usable_person?(text)
 
       raise ConfigurationError, "record_outcome person: must be valid text of at most #{CallId::MAX_LENGTH} " \
                                 "characters with no control or invisible characters"
     end
 
-    # A String is only read for blankness when it is valid text, which String#strip needs.
-    def blank_person?(person) = person.is_a?(String) && person.valid_encoding? && person.strip.empty?
+    # The person's id as a String nobody else holds: the caller's String is copied once, first (String.new, so a
+    # subclass's own methods never run), and everything after reads and freezes that copy, so what is checked is
+    # exactly what is sent even if another thread changes the caller's String meanwhile. Experiment.utf8 returns a
+    # UTF-8 copy as it is and makes a new String for any other encoding, so the result is never the caller's.
+    def private_copy(person)
+      person.is_a?(String) ? String.new(person) : person.to_s
+    end
 
     def usable_person?(text)
-      text.valid_encoding? && text.length <= CallId::MAX_LENGTH && !text.match?(CallId::INVISIBLE)
+      text && text.length <= CallId::MAX_LENGTH && !text.match?(CallId::INVISIBLE)
     end
 
     def person_type_message(person)
