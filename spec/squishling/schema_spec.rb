@@ -222,6 +222,181 @@ RSpec.describe Squishling::Schema do
       expect(build(schema, { "stops" => [], "billing" => { "city" => "Rome" } }).billing.city).to eq("Rome")
     end
 
+    def rows_schema(*prefix)
+      rows = { "type" => %w[array null], "prefixItems" => prefix, "items" => { "$ref" => "#/$defs/row" } }
+      row = { "type" => "object", "properties" => { "id" => { "type" => "integer" } } }
+      strict("type" => "object", "properties" => { "rows" => rows }, "$defs" => { "row" => row })
+    end
+
+    it "types the prefix separately from the remaining rows on both paths" do
+      raw = rows_schema(address)
+      schema = described_class.new(raw)
+      data = { "rows" => [{ "city" => "Oslo" }, { "id" => 7 }] }
+      expect(schema.validate(data)).to be_empty
+      expect(schema.validate({ "rows" => [{ "id" => 7 }] })).not_to be_empty
+
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema raw
+        squish_when { |remote:, **| remote }
+
+        def call(rows:, **) = { rows: }
+      end
+      stub_llm(data)
+
+      [false, true].each do |remote|
+        result = operation.call(rows: data["rows"], remote:)
+        expect(result.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+        expect(result.rows.first).to have_attributes(city: "Oslo", squished?: remote)
+        expect(result.rows.last).to have_attributes(id: 7, squished?: remote)
+      end
+    end
+
+    it "types the first positions of a DSL tuple apart from its of: rows" do
+      row = Class.new(Schematist::Schema) { integer :id }
+      klass = squishling_class do
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema { tuple(:rows, of: row) { object { string :city } } }
+        def call = { rows: [{ city: "Oslo" }, { id: 7 }] }
+      end
+
+      expect(klass.new.call.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+    end
+
+    it "types the objects of a DSL tuple without of: on both paths" do
+      operation = squishling_class do
+        squishling model: "test-model"
+        purpose "Locate the trip."
+        output_schema do
+          tuple(:trip) do
+            object { string :city }
+            string
+            object { integer :id }
+          end
+        end
+        squish_when { |remote:, **| remote }
+        def call(**) = { trip: [{ city: "Oslo" }, "via", { id: 7 }] }
+      end
+      stub_llm({ "trip" => [{ "city" => "Oslo" }, "via", { "id" => 7 }] })
+
+      [false, true].each do |remote|
+        result = operation.new.call(remote:)
+        expect(result.trip.first).to have_attributes(city: "Oslo", squished?: remote)
+        expect(result.trip.first[:city]).to eq("Oslo")
+        expect(result.trip[1]).to eq("via")
+        expect(result.trip.last).to have_attributes(id: 7, squished?: remote)
+        expect(result.to_h).to eq(trip: [{ city: "Oslo" }, "via", { id: 7 }])
+      end
+    end
+
+    it "types the prefix of a raw tuple with items: false, or with no items at all" do
+      [{ "items" => false }, {}].each do |closed|
+        rows = { "type" => %w[array null], "prefixItems" => [address, true] }.merge(closed)
+        schema = described_class.new(strict("type" => "object", "properties" => { "rows" => rows }))
+        data = { "rows" => [{ "city" => "Oslo" }, { "note" => "x" }] }
+        result = schema.build(data, squished: true)
+
+        expect(result.rows.first).to have_attributes(city: "Oslo", squished?: true)
+        expect(result.to_h).to eq(rows: [{ city: "Oslo" }, { note: "x" }])
+        expect(schema.build({ "rows" => [{ "city" => "Oslo" }] }, squished: true).rows.first.city).to eq("Oslo")
+        expect(schema.build({ "rows" => [] }, squished: true).rows).to eq([])
+        expect(schema.build({ "rows" => nil }, squished: true).rows).to be_nil
+      end
+    end
+
+    it "does not fail on a position past the prefix of a closed tuple" do
+      rows = { "type" => "array", "prefixItems" => [address], "items" => false }
+      schema = described_class.new(strict("type" => "object", "properties" => { "rows" => rows }))
+      data = { "rows" => [{ "city" => "Oslo" }, { "city" => "Rome" }, 3] }
+
+      expect(schema.validate(data)).not_to be_empty
+      expect(schema.build(data, squished: true).to_h).to eq(rows: [{ city: "Oslo" }, { city: "Rome" }, 3])
+    end
+
+    it "types the first positions of a closed tuple that leads back to itself" do
+      itself = { "$ref" => "#/$defs/pair" }
+      pair = { "type" => "array", "prefixItems" => [address, { "anyOf" => [itself, { "type" => "null" }] }] }
+      schema = { "type" => "object", "properties" => { "pair" => itself }, "$defs" => { "pair" => pair } }
+      data = { "pair" => [{ "city" => "Oslo" }, [{ "city" => "Rome" }, nil]] }
+
+      expect(build(schema, data).to_h).to eq(pair: [{ city: "Oslo" }, [{ city: "Rome" }, nil]])
+    end
+
+    it "holds the objects of a tuple without of: to the reserved names and to type: object" do
+      tuple = lambda do |name, type|
+        header = { "properties" => { name => { "type" => "string" } } }
+        header["type"] = type if type
+        { "type" => "object", "properties" => { "rows" => { "type" => "array", "prefixItems" => [header] } } }
+      end
+
+      expect { compile(tuple.call("city", "object")) }.not_to raise_error
+      expect { compile(tuple.call("class", "object")) }
+        .to raise_error(Squishling::ConfigurationError, /clash with methods the result needs: class/)
+      expect { compile(tuple.call("city", nil)) }
+        .to raise_error(Squishling::ConfigurationError, /`properties` whose `type` isn't "object"/)
+    end
+
+    it "reports a bad object in a tuple without of: through Squishling.verify" do
+      operation = squishling_class do
+        squishling model: "test-model"
+        purpose "Locate the trip."
+        output_schema do
+          tuple(:trip) { object { string :class } }
+        end
+        def call = { trip: [{ class: "x" }] }
+      end
+
+      expect(Squishling.verify(operation).problems.map(&:message)).to include(/clash with methods the result needs/)
+    end
+
+    it "types the first positions of a tuple whose rest is a scalar, and holds them to the reserved names" do
+      tuple = lambda do |name|
+        header = { "type" => "object", "properties" => { name => { "type" => "string" } } }
+        rows = { "type" => "array", "prefixItems" => [header], "items" => { "type" => "string" } }
+        { "type" => "object", "properties" => { "rows" => rows } }
+      end
+      rows = build(tuple.call("city"), { "rows" => [{ "city" => "Oslo" }, "a"] }).rows
+
+      expect(rows.first.city).to eq("Oslo")
+      expect(rows.last).to eq("a")
+      expect { compile(tuple.call("class")) }
+        .to raise_error(Squishling::ConfigurationError, /clash with methods the result needs: class/)
+    end
+
+    it "types an array that leads back to itself through its first positions and its items" do
+      itself = { "$ref" => "#/$defs/tree" }
+      tree = { "type" => "array", "prefixItems" => [address, itself], "items" => itself }
+      schema = { "type" => "object", "properties" => { "tree" => itself }, "$defs" => { "tree" => tree } }
+      data = { "tree" => [{ "city" => "Oslo" }, [{ "city" => "Rome" }], [{ "city" => "Lima" }]] }
+
+      expect(build(schema, data).to_h).to eq(tree: [{ city: "Oslo" }, [{ city: "Rome" }], [{ city: "Lima" }]])
+    end
+
+    it "keeps each prefix position, including a boolean schema, even for a short array" do
+      schema = described_class.new(rows_schema(true, address))
+      rows = [{ "note" => "start" }, { "city" => "Oslo" }, { "id" => 7 }]
+
+      expect(schema.build({ "rows" => rows }, squished: true).to_h)
+        .to eq(rows: [{ note: "start" }, { city: "Oslo" }, { id: 7 }])
+      expect(schema.build({ "rows" => rows.take(1) }, squished: true).to_h).to eq(rows: [{ note: "start" }])
+      expect(schema.build({ "rows" => [] }, squished: true).rows).to eq([])
+      expect(schema.build({ "rows" => nil }, squished: true).rows).to be_nil
+    end
+
+    it "uses items throughout when an older draft only reaches prefixItems through a reference" do
+      schema = rows_schema(true, address).merge("$schema" => "https://json-schema.org/draft/2019-09/schema")
+      schema["properties"]["home"] = { "$ref" => "#/properties/rows/prefixItems/1" }
+      schema["required"] << "home"
+      data = { "home" => { "city" => "Oslo" }, "rows" => [{ "id" => 7 }, { "id" => 8 }] }
+
+      result = described_class.new(schema).build(data, squished: true)
+      expect(result.rows.map(&:id)).to eq([7, 8])
+    end
+
     it "resolves a ref through nested definition paths" do
       schema = {
         "type" => "object",
@@ -587,6 +762,15 @@ RSpec.describe Squishling::Schema do
       schema = { "type" => "object", "properties" => { "pair" => { "prefixItems" => [address], "items" => false } } }
 
       expect(build(schema, { "pair" => { "a" => 1 } }).pair).to eq(a: 1)
+    end
+
+    it "symbolizes a Hash the same under any array schema that has typed positions" do
+      closed = { "prefixItems" => [address], "items" => false }
+      [closed, { "prefixItems" => [address] }, { "items" => address }].each do |keywords|
+        schema = { "type" => "object", "properties" => { "pair" => keywords } }
+
+        expect(build(schema, { "pair" => { "a" => 1 } }).pair).to eq(a: 1)
+      end
     end
 
     it "leaves a malformed properties to Squishling.verify's schema check" do
