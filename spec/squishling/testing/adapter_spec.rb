@@ -35,6 +35,12 @@ RSpec.describe Squishling::Testing::Adapter do
       expect(fake.requests.size).to eq(3)
     end
 
+    it "returns an Integer for an integer field in a symbol-keyed reply" do
+      fake_squishling { |llm| llm.step(:any).reply({ label: "ok", score: 3.0 }) }
+
+      expect(klass.call(text: "x").score).to be(3)
+    end
+
     it "runs out of answers when the rule is once" do
       fake_squishling { |llm| llm.step(:any).reply(answer).once }
 

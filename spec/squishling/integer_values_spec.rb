@@ -37,6 +37,53 @@ RSpec.describe Squishling::IntegerValues do
       expect(JSON.generate(result.to_h)).to eq('{"n":3,"m":0,"k":1000}')
     end
 
+    it "types integer fields in a symbol-keyed reply without changing the reply" do
+      klass = klass_for({ "n" => integer, "ratio" => { "type" => "number" } })
+      reply = { n: 3.0, ratio: 3.0 }.freeze
+
+      result = llm(klass, reply)
+
+      expect(result.n).to be(3)
+      expect(result.ratio).to be_a(Float)
+      expect(reply.fetch(:n)).to be_a(Float)
+    end
+
+    it "types a symbol-keyed reply through a $ref target" do
+      row = { "type" => "object", "properties" => { "id" => integer }, "required" => ["id"],
+              "additionalProperties" => false }
+      props = { "n" => { "$ref" => "#/$defs/count" }, "row" => { "$ref" => "#/$defs/row" } }
+      klass = klass_for(props, defs: { "count" => integer, "row" => row })
+
+      result = llm(klass, { n: 2.0, row: { id: 3.0 } })
+
+      expect(result.to_h).to eq(n: 2, row: { id: 3 })
+      expect([result.n, result.row.id]).to all(be_an(Integer))
+    end
+
+    it "types a symbol-keyed reply through a union and a nullable branch" do
+      row = { "type" => "object", "properties" => { "id" => integer }, "required" => ["id"],
+              "additionalProperties" => false }
+      klass = klass_for({ "item" => { "anyOf" => [{ "type" => "string" }, row] },
+                          "maybe" => { "anyOf" => [row, { "type" => "null" }] } })
+
+      result = llm(klass, { item: { id: 4.0 }, maybe: { id: 5.0 } })
+
+      expect(result.to_h).to eq(item: { id: 4 }, maybe: { id: 5 })
+      expect([result.item[:id], result.maybe[:id]]).to all(be_an(Integer))
+      expect(llm(klass, { item: "a", maybe: nil }).to_h).to eq(item: "a", maybe: nil)
+    end
+
+    it "rejects a reply that spells one key as both a String and a Symbol, in either order" do
+      klass = klass_for({ "n" => integer })
+
+      [{ "n" => 3.0, n: 4.0 }, { n: 4.0, "n" => 3.0 }].each do |reply|
+        stub_llm(reply)
+
+        expect { klass.call(text: "x") }
+          .to raise_error(Squishling::InvalidOutputError, /value JSON can't represent/)
+      end
+    end
+
     it "parses a JSON string reply the same way" do
       klass = klass_for({ "n" => integer })
       stub_llm('{"n": 3.0}')
@@ -88,12 +135,12 @@ RSpec.describe Squishling::IntegerValues do
               "additionalProperties" => false }
       klass = klass_for({ "inner" => row, "rows" => { "type" => "array", "items" => row } })
 
-      result = llm(klass, { "inner" => { "id" => 7.0 }, "rows" => [{ "id" => 8.0 }, { "id" => 9 }] })
+      result = llm(klass, { "inner" => { "id" => 7.0 }, "rows" => [{ "id" => 8.0 }, { "id" => 9 }, { id: 10.0 }] })
 
       expect(result.inner.id).to be_an(Integer)
-      expect(result.rows.map(&:id)).to eq([8, 9])
+      expect(result.rows.map(&:id)).to eq([8, 9, 10])
       expect(result.rows.map { |r| r.id.class }).to all(eq(Integer))
-      expect(result.to_h).to eq(inner: { id: 7 }, rows: [{ id: 8 }, { id: 9 }])
+      expect(result.to_h).to eq(inner: { id: 7 }, rows: [{ id: 8 }, { id: 9 }, { id: 10 }])
     end
 
     it "types integers behind a $ref" do
