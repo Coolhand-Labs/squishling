@@ -3,8 +3,8 @@
 The Swift port of [Squishling](../../README.md). It is written against the [Ruby reference](ruby-reference.md) and follows
 the [translation guide](translation-guide.md). Feature IDs are `F-AREA-NN`; invariants are `INV-NN`. Every snippet is
 **illustrative**: package names, product names, URLs, and diagnostic ids (`SQZ####`) are placeholders, and no library code
-exists yet. The snippets were syntax-checked with `swiftc -parse` (Swift 6.4); macro-dependent code cannot be type-checked
-without the library, so semantics stand on this document, not on a compiler.
+exists yet. The snippets were syntax-checked with `swiftc -parse` and formatted and linted with `swift format` (Swift 6.4, the profile in
+section 13.6); macro-dependent code cannot be type-checked without the library, so semantics stand on this document, not on a compiler.
 
 Priority when goals conflict: faithful to the invariants > native to Swift > lean > the rest.
 
@@ -90,11 +90,14 @@ extension SquishPolicy {
     static let support = SquishPolicy(
         escalation: [Step("claude-haiku-4-5", attempts: 2), "claude-sonnet-5-5"],
         params: ["temperature": 0],
-        maxTotalOutputTokens: 50_000)
+        maxTotalOutputTokens: 50_000
+    )
 }
 
-@Squishling(policies: [.support], params: ["temperature": nil])   // nil unsets an inherited key
-struct BillingTriager { /* ... */ }
+@Squishling(policies: [.support], params: ["temperature": nil])  // nil unsets an inherited key
+struct BillingTriager {
+    // ...
+}
 ```
 
 `policies:` lists parents base first, then the unit's own arguments overlay them (F-DECL-08, F-LAYER-06). Process-wide
@@ -128,32 +131,35 @@ The reference scenario, Stages A and B and the handoff variant.
 import Squishling
 
 @SquishResult
-enum Priority: String { case low, medium, high }             // wire: "low" | "medium" | "high"
+enum Priority: String {
+    case low, medium, high  // wire: "low" | "medium" | "high"
+}
 
 @SquishResult
 struct Triage: Equatable {
     var priority: Priority
     var team: String
     @Field(description: "Anything unusual, or null.")
-    var note: String?                                         // Optional: nullable, key still required
+    var note: String?  // Optional: nullable, key still required
 }
 
 @Squishling(
     escalation: [Step("claude-haiku-4-5", attempts: 2), "claude-sonnet-5-5"],
     params: ["temperature": 0],
-    maxTotalOutputTokens: 25_000)
+    maxTotalOutputTokens: 25_000
+)
 struct TicketTriager {
-    @SquishContext let customerTier: String                   // sent under "context"
+    @SquishContext let customerTier: String  // sent under "context"
 
     @Squish("Assign a priority and a team to a support ticket.")
     func triage(ticketText: String) async throws -> Triage
 
-    @SquishValidate                                           // runs on schema-valid LLM output only
+    @SquishValidate  // runs on schema-valid LLM output only
     func enterpriseNeverLow(_ result: Triage) -> Check {
         customerTier == "enterprise" && result.priority == .low ? "enterprise tickets are never low" : .ok
     }
 
-    @SquishFallback                                           // absorbs InvalidOutputError and LLMError
+    @SquishFallback  // absorbs InvalidOutputError and LLMError
     func fallback(_ failure: SquishFailure) -> Triage {
         Triage(priority: .medium, team: "support", note: nil)
     }
@@ -162,11 +168,11 @@ struct TicketTriager {
 
 ```swift
 let triager = TicketTriager(customerTier: "enterprise")
-let t = try await triager.triage(ticketText: "Checkout is down")      // Triage
-t.priority                                                             // .high
+let triage = try await triager.triage(ticketText: "Checkout is down")  // Triage
+let priority = triage.priority  // .high
 
-let d = try await triager.triageDetailed(ticketText: "Checkout is down")   // P12 sibling
-d.isSquished                                                           // true
+let detailed = try await triager.triageDetailed(ticketText: "Checkout is down")  // P12 sibling
+let wasSquished = detailed.isSquished  // true
 ```
 
 ### Stage B: hardened (additive)
@@ -178,12 +184,12 @@ Nothing above changes. These members are added to the same declaration, and call
      ...
 +    private static let routine = ["password reset", "invoice copy"]
 +
-+    @SquishWhen                                              // decided BEFORE the implementation runs
++    @SquishWhen  // decided BEFORE the implementation runs
 +    func needsModel(ticketText: String) -> Bool {
 +        !Self.routine.contains { ticketText.localizedCaseInsensitiveContains($0) }
 +    }
 +
-+    @SquishImpl                                              // the deterministic path
++    @SquishImpl  // the deterministic path
 +    func triageRoutine(ticketText: String) -> Triage {
 +        Triage(priority: .low, team: "support", note: nil)
 +    }
@@ -197,7 +203,10 @@ Both paths return `Triage`. A hand-built value is round-tripped through the sche
 
 ```swift
 @SquishResult
-struct InvoiceData { var invoiceNumber: String; var total: Decimal }
+struct InvoiceData {
+    var invoiceNumber: String
+    var total: Decimal
+}
 
 @Squishling(model: "claude-sonnet-5-5")
 struct InvoiceReader {
@@ -209,10 +218,13 @@ struct InvoiceReader {
         do {
             let invoice = try VendorFormats.parser(for: vendor).parse(document)
             return InvoiceData(invoiceNumber: invoice.number, total: invoice.total)
-        } catch let error as ParseError {                      // anything else propagates unwrapped (INV-08)
-            return try await handoff.squish(.init(
+        } catch let error as ParseError {  // anything else propagates unwrapped (INV-08)
+            // The error is sent as class and message only.
+            let options = HandoffOptions(
                 appendToPurpose: ["The parser failed; the error is in the context."],
-                context: ["parse_error": ErrorContext(error)])) // an error is sent as class and message only
+                context: ["parse_error": ErrorContext(error)]
+            )
+            return try await handoff.squish(options)
         }
     }
 }
@@ -358,10 +370,10 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 
 | ID | Swift form | Tier | Notes |
 |---|---|---|---|
-| F-OBS-01 | `@Squawk(on: [.rejections, .final]) func report(_ r: SquawkReport) async throws`; `SquishlingConfig.squawk` | Core | Runs inline on the caller's task. Its errors propagate. |
+| F-OBS-01 | `@Squawk(on: [.rejections, .final]) func report(_ report: SquawkReport) async throws`; `SquishlingConfig.squawk` | Core | Runs inline on the caller's task. Its errors propagate. |
 | F-OBS-02 | `SquawkOn: OptionSet` (`.all`, `.rejections`, `.retries`, `.final`) | Core | Resolves independently of the hook. |
 | F-OBS-03 | One final report for a budget or disagreement stop | Core | INV-13. |
-| F-OBS-04 | `CallID` (UUID). `Squishling.withCallId("id") { handle in ... }`. `callId: .input("orderId")` | Core (generated), Extended (supplied) | Task-local, claimed by the first squished call in the block. |
+| F-OBS-04 | `CallID` (UUID). `Squishling.withCallID("id") { handle in ... }`. `callID: .input("orderId")` | Core (generated), Extended (supplied) | Task-local, claimed by the first squished call in the block. |
 | F-OBS-05 | `protocol OuterLoopAgent` plus optional sub-protocols | Extended | Section 10.3. |
 | F-OBS-06 | `protocol SquishLogger`; `os.Logger` bridge in core, swift-log bridge optional | Core | Section 10.1. |
 | F-OBS-07 | `Usage` struct | Core | `cacheReadTokens`, `cacheWriteTokens`, `thinkingTokens` are optional. |
@@ -406,17 +418,18 @@ The result type is the single source of the strict schema (P4). `@SquishResult` 
 
 ```swift
 public protocol SquishInputValue: Sendable {
-    func squishValue() -> JSONValue                         // plain data going out (INV-16)
+    func squishValue() -> JSONValue  // plain data going out (INV-16)
 }
+
 public protocol SquishSchemaType: SquishInputValue {
-    static func squishSchema(into builder: inout SchemaBuilder) -> SchemaNode   // the strict schema
-    init(squishing json: JSONValue) throws                  // reader: input is already schema-valid
-    func squishJSON() -> JSONValue                          // writer: explicit nulls, wire names, declared order
+    static func squishSchema(into builder: inout SchemaBuilder) -> SchemaNode  // the strict schema
+    init(squishing json: JSONValue) throws  // reader: input is already schema-valid
+    func squishJSON() -> JSONValue  // writer: explicit nulls, wire names, declared order
 }
 ```
 
 Built-in types conform in `SquishlingCore`. A struct's macro emits one line per stored property
-(`.property("priority", Priority.squishSchema(into: &b))`), and the compiler resolves each type. There is no reflection, no
+(`.property("priority", Priority.squishSchema(into: &builder))`), and the compiler resolves each type. There is no reflection, no
 `Mirror`, and no dependence on synthesized `Codable`. The reader is generated rather than `JSONDecoder` because Codable
 synthesis **omits** a nil optional on encode (strict mode needs an explicit `null`), applies a key strategy and a
 default-values policy of its own, and its errors can echo input text (INV-09). A type may also be `Codable` for the app; the
@@ -456,14 +469,25 @@ Computed properties, `static` members, and stored `let` properties with an initi
 ### 5.2 Nullability and optionality
 
 ```swift
-@SquishResult struct Triage { var priority: Priority; var team: String; var note: String? }
+@SquishResult
+struct Triage {
+    var priority: Priority
+    var team: String
+    var note: String?
+}
 ```
+
 ```json
-{ "type": "object",
-  "properties": { "priority": {"type":"string","enum":["low","medium","high"]},
-                  "team":     {"type":"string"},
-                  "note":     {"anyOf":[{"type":"string"},{"type":"null"}]} },
-  "required": ["priority","team","note"], "additionalProperties": false }
+{
+  "type": "object",
+  "properties": {
+    "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+    "team": { "type": "string" },
+    "note": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+  },
+  "required": ["priority", "team", "note"],
+  "additionalProperties": false
+}
 ```
 
 `String?` makes the key required with a nullable value. A non-optional `String` cannot be `null`: the schema check rejects the
@@ -477,8 +501,17 @@ recursive. Every `$defs` target is strict. `SchemaBuilder` carries a `visiting` 
 mutual recursion terminates.
 
 ```swift
-@SquishResult struct Category { var name: String; var children: [Category] }     // recursive through an array
-@SquishResult indirect enum Expr { case number(value: Double); case sum(left: Expr, right: Expr) }
+@SquishResult
+struct Category {
+    var name: String
+    var children: [Category]  // recursive through an array
+}
+
+@SquishResult
+indirect enum Expr {
+    case number(value: Double)
+    case sum(left: Expr, right: Expr)
+}
 ```
 
 A struct cannot contain itself directly in Swift (infinite size), so recursion goes through arrays or `indirect` enums, which
@@ -494,7 +527,7 @@ An enum with associated values is Swift's native tagged union, and the port type
 enum TicketAction {
     case refund(amount: Decimal)
     case escalate(team: String, reason: String?)
-    case close                                                   // an object with only `type`
+    case close  // an object with only `type`
 }
 ```
 
@@ -537,7 +570,7 @@ One attribute (`@Field`) carries every property-level setting, including `wire:`
 The same policy names `arguments` keys, `context` keys, enum values, and discriminator values. The macro writes the final
 names into the schema, the reader, and the writer, and rejects two members with one wire name. Enum values and free-form
 keys are never converted. `JSONEncoder.keyEncodingStrategy` is never consulted: the core does not use `JSONEncoder`.
-`Squishling.printWire(for: TicketTriager.self)` (and `swift run squishling-verify --print-wire`) shows the mapping.
+`Squishling.printWire(for: TicketTriager.self)` (and `swift run verify --print-wire`) shows the mapping.
 
 ### 5.8 `pattern` is ECMA-262, not ICU
 
@@ -555,7 +588,7 @@ case with a trailing `\n` (INV-05).
 
 ### 5.9 One result type from both paths (INV-04)
 
-```
+```text
 LLM reply text -> JSONValue -> schema validate -> T(squishing:) -> field checks -> @SquishValidate -> T
 @SquishImpl / @SquishFallback T -> t.squishJSON() -> schema validate -> T(squishing:) -> T        (no @SquishValidate)
 ```
@@ -572,8 +605,13 @@ is `try await xDetailed(...).value`.
 ```swift
 public struct Squished<T: Sendable>: Sendable {
     public let value: T
-    public let isSquished: Bool          // false for @SquishImpl and @SquishFallback
-    public let callID: String, requestID: String?, usage: Usage?, model: String?, provider: String?, models: [String]
+    public let isSquished: Bool  // false for @SquishImpl and @SquishFallback
+    public let callID: String
+    public let requestID: String?
+    public let usage: Usage?
+    public let model: String?
+    public let provider: String?
+    public let models: [String]
 }
 ```
 
@@ -610,10 +648,10 @@ public final class Handoff<R: SquishSchemaType>: Sendable {
 public struct HandoffOptions: Sendable {
     public var purpose: String?
     public var appendToPurpose: [String] = []
-    public var context: [String: any SquishInputValue] = [:]         // plain data only, INV-16
-    public var model: ModelChoice?                                    // .model("m") or .escalation([...]); replaces, never merges
+    public var context: [String: any SquishInputValue] = [:]  // plain data only, INV-16
+    public var model: ModelChoice?  // .model("m") or .escalation([...]); replaces, never merges
     public var provider: String?
-    public var params: Params?                                        // merges key by key
+    public var params: Params?  // merges key by key
     public var cache: CacheSetting?
     public var harness: Harness?
     public var maxTotalOutputTokens: Budget.Limit?
@@ -646,12 +684,26 @@ public struct Step: Sendable, ExpressibleByStringLiteral {
     public var cache: CacheSetting?
     public var forwardRejected: Bool = true
     public var retryTemperature: Double?
-    public var includeWhen: HookReference?                      // a @SquishIncludeWhen method's name
-    public init(_ model: String, attempts: Int = 1, priority: Int? = nil, rotate: Bool = true,
-                provider: String? = nil, adapter: String? = nil, params: Params? = nil,
-                cache: CacheSetting? = nil, forwardRejected: Bool = true,
-                retryTemperature: Double? = nil, includeWhen: HookReference? = nil)
-    public init(stringLiteral model: String) { self.init(model) }
+    public var includeWhen: HookReference?  // a @SquishIncludeWhen method's name
+
+    // swiftlint:disable:next function_parameter_count -- one initializer carries every Step option (F-MODEL-02 to -11)
+    public init(
+        _ model: String,
+        attempts: Int = 1,
+        priority: Int? = nil,
+        rotate: Bool = true,
+        provider: String? = nil,
+        adapter: String? = nil,
+        params: Params? = nil,
+        cache: CacheSetting? = nil,
+        forwardRejected: Bool = true,
+        retryTemperature: Double? = nil,
+        includeWhen: HookReference? = nil
+    )
+
+    public init(stringLiteral model: String) {
+        self.init(model)
+    }
 }
 ```
 
@@ -671,9 +723,14 @@ budgets merge limit by limit; `squawk` and `squawkOn` resolve independently; san
 public enum Harness: Sendable {
     case escalation
     case squishsum(compare: HookReference? = nil)
-    case judgedSquishsum(judge: Step? = nil, kind: JudgeKind = .chat, minConfidence: Double = 0.8,
-                         instructions: String? = nil, compare: HookReference? = nil)
-    case custom(name: String, options: JSONValue = .null)       // a registered harness; options validated at declaration
+    case judgedSquishsum(
+        judge: Step? = nil,
+        kind: JudgeKind = .chat,
+        minConfidence: Double = 0.8,
+        instructions: String? = nil,
+        compare: HookReference? = nil
+    )
+    case custom(name: String, options: JSONValue = .null)  // a registered harness; options validated at declaration
 }
 ```
 
@@ -693,7 +750,10 @@ macros. It lives in `SquishlingCore`, and it is what the conformance suite uses:
 ```swift
 let triage = SquishMethod<TriageInputs, Triage>("TicketTriager#triage") {
     Purpose("Assign a priority and a team to a support ticket.")
-    Escalation { Step("claude-haiku-4-5", attempts: 2); Step("claude-sonnet-5-5") }
+    Escalation {
+        Step("claude-haiku-4-5", attempts: 2)
+        Step("claude-sonnet-5-5")
+    }
     Params(["temperature": 0])
     MaxTotalOutputTokens(25_000)
     Context("customer_tier", tier)
@@ -702,7 +762,7 @@ let triage = SquishMethod<TriageInputs, Triage>("TicketTriager#triage") {
     Validate { result, _ in tier == "enterprise" && result.priority == .low ? "enterprise tickets are never low" : .ok }
     Fallback { _, _ in Triage(priority: .medium, team: "support", note: nil) }
 }
-let t = try await triage(TriageInputs(ticketText: text))
+let result = try await triage(TriageInputs(ticketText: text))
 ```
 
 It is a result builder, which is how Swift reads declarative configuration. `TriageInputs` and `Triage` conform to
@@ -713,7 +773,7 @@ semantics the macros lack, and it needs no swift-syntax.
 
 ### 8.1 The error hierarchy
 
-```
+```text
 SquishlingError : Error, Sendable
 ├── ConfigurationError            never retried, escalated, or given to a fallback
 │   ├── RequestRejectedError      providerStatus, providerCode
@@ -736,10 +796,14 @@ pattern per family, and protocols would duplicate payloads. For exhaustive `swit
 
 ```swift
 public enum SquishFailure: Sendable {
-    case invalidOutput(InvalidOutputError)      // DisagreementError and BudgetExhaustedError included
-    case llm(LLMError)                          // RateLimitError included
+    case invalidOutput(InvalidOutputError)  // DisagreementError and BudgetExhaustedError included
+    case llm(LLMError)  // RateLimitError included
+
     public var error: SquishlingError {
-        switch self { case .invalidOutput(let e): return e; case .llm(let e): return e }
+        switch self {
+        case .invalidOutput(let error): return error
+        case .llm(let error): return error
+        }
     }
 }
 ```
@@ -771,7 +835,7 @@ It flows across `await` and into child tasks (`async let`, task groups), but **n
 A call that arrives while the frame is for the same unit and method in the `.predicate`, `.fallback`, or `.purpose` phase is **nested**
 and runs the implementation directly. `super.triage(...)` from an override (Extended) reaches a base level that differs from the frame's, so it is
 one call. A recursive call re-enters the most-derived level and is routed independently (F-ROUTE-05). `Squishling.withRuntime`,
-`withCallId`, and `Testing` scopes are the same mechanism.
+`withCallID`, and `Testing` scopes are the same mechanism.
 
 ### 8.4 Callbacks and concurrency (INV-21)
 
@@ -842,8 +906,9 @@ static, and fields are labels, steps, attempts, paths, and positions, never a re
 ### 10.2 Squawk
 
 ```swift
+// The report carries output (a ModelOutput?), error (a SquishlingError?), and metadata.
 @Squawk(on: [.rejections, .final])
-func report(_ r: SquawkReport) async throws                    // r.output: String?, r.error: SquishlingError?, r.metadata
+func report(_ report: SquawkReport) async throws
 ```
 
 `SquawkMetadata` holds `label`, `attempt`, `attempts`, `final`, `repeated`, `model`, `provider`, `params`, `input` (the sanitized payload), `usage`,
@@ -855,15 +920,34 @@ disagreement stop is sent once (INV-13) by the invoker, for built-in and custom 
 
 ```swift
 public protocol OuterLoopAgent: Sendable {
-    // Wraps one provider request. `proceed` returns usage only: never input or output (INV-22).
+    /// Wraps one provider request. `proceed` returns usage only: never input or output (INV-22).
     func around(_ call: OuterLoopCall, _ proceed: () async throws -> Usage) async throws
 }
-public protocol OuterLoopReporting: OuterLoopAgent       { func report(_ r: SquawkReport) async throws }   // the only output channel
-public protocol InvalidOutputObserving: OuterLoopAgent   { func invalidOutput(_ r: Rejection) async throws }
-public protocol ApprenticeObserving: OuterLoopAgent      { func apprentice(_ r: ApprenticeReview) async throws }
-public protocol OutcomeObserving: OuterLoopAgent         { func outcome(_ o: Outcome) async throws }
-public protocol ExperimentObserving: OuterLoopAgent      { func exposure(_ e: Exposure) async throws; func ended(_ e: ExperimentEnd) async throws }
-public protocol ExperimentGating: OuterLoopAgent         { func isRunning(key: String, fingerprint: String) -> Bool? }
+
+public protocol OuterLoopReporting: OuterLoopAgent {
+    func report(_ report: SquawkReport) async throws  // the only output channel
+}
+
+public protocol InvalidOutputObserving: OuterLoopAgent {
+    func invalidOutput(_ rejection: Rejection) async throws
+}
+
+public protocol ApprenticeObserving: OuterLoopAgent {
+    func apprentice(_ review: ApprenticeReview) async throws
+}
+
+public protocol OutcomeObserving: OuterLoopAgent {
+    func outcome(_ outcome: Outcome) async throws
+}
+
+public protocol ExperimentObserving: OuterLoopAgent {
+    func exposure(_ exposure: Exposure) async throws
+    func ended(_ ending: ExperimentEnd) async throws
+}
+
+public protocol ExperimentGating: OuterLoopAgent {
+    func isRunning(key: String, fingerprint: String) -> Bool?
+}
 ```
 
 F-OBS-05's "called only when defined" is Swift's conformance test: the runtime calls a hook only if the agent conforms (`agent as? any OuterLoopReporting`).
@@ -880,18 +964,24 @@ Swift has no in-box tracing API like .NET's `ActivitySource`, so:
 **Apprentice and experiments (Extended).**
 
 ```swift
-@Squish("Assign a priority and a team to a support ticket.",
-        apprentice: .init(goal: "Replace routing rules", when: .samplePercent(10)))
+// Inside TicketTriager's primary declaration.
+@Squish(
+    "Assign a priority and a team to a support ticket.",
+    apprentice: .init(goal: "Replace routing rules", when: .samplePercent(10))
+)
 func triage(ticketText: String) async throws -> Triage
 
-@ApprenticeCompare func sameTeam(_ ruby: Triage, _ llm: Triage) -> Bool { ruby.team == llm.team }
+@ApprenticeCompare
+func sameTeam(_ ruby: Triage, _ llm: Triage) -> Bool {
+    ruby.team == llm.team
+}
 
 extension TicketTriager {
     static let cheaperModel = Experiment.on(TicketTriager.self, .triage)
         .goal("Cut cost without losing accuracy")
         .hypothesis(.lowers("cost"), .holds("accuracy"))
         .window(starts: startDate, ends: endDate)
-        .splitBy { (i: TriageInputs) in i.ticketText }
+        .splitBy { (inputs: TriageInputs) in inputs.ticketText }
         .challenger(trafficPercent: 10) { $0.escalation([Step("claude-haiku-4-5")]).revertOn(TimeoutError.self) }
 }
 ```
@@ -921,12 +1011,12 @@ public protocol SquishAdapter: Sendable {
     var name: String { get }
     func complete(_ request: AdapterRequest) async throws -> AdapterResponse
 
-    // optional capabilities: protocol-extension defaults, still dynamically dispatched
-    func isAvailable() async -> Bool                              // default: true
-    var supportsImages: Bool { get }                              // default: false
-    var supportsJudgments: Bool { get }                           // default: false
-    func mediaTypes(for step: Step) -> Set<String>                // default: []
-    func judge(_ request: JudgeRequest) async throws -> JudgeResponse   // default: throws ConfigurationError
+    // Optional capabilities: protocol-extension defaults, still dynamically dispatched.
+    func isAvailable() async -> Bool  // default: true
+    var supportsImages: Bool { get }  // default: false
+    var supportsJudgments: Bool { get }  // default: false
+    func mediaTypes(for step: Step) -> Set<String>  // default: []
+    func judge(_ request: JudgeRequest) async throws -> JudgeResponse  // default: throws ConfigurationError
 }
 ```
 
@@ -938,22 +1028,24 @@ Adapters are stateless (value types or actors), `Sendable`, raise only the taxon
 ### 11.2 `ScriptedAdapter`
 
 ```swift
-import Testing
 import Squishling
 import SquishlingTesting
+import Testing
 
 @Test func escalatesOnRateLimit() async throws {
+    // A typed reply goes through the generated writer.
     let fake = ScriptedAdapter()
         .step(model: "claude-haiku-4-5") { $0.fail(.rateLimit(retryAfter: .seconds(30))) }
-        .step(model: "claude-sonnet-5-5") { $0.reply(Triage(priority: .high, team: "api", note: nil)) }   // typed: through the generated writer
+        .step(model: "claude-sonnet-5-5") { $0.reply(Triage(priority: .high, team: "api", note: nil)) }
 
-    let t = try await Squishling.withRuntime(.testing(adapter: fake)) {        // task-local, so tests run in parallel
+    let triage = try await Squishling.withRuntime(.testing(adapter: fake)) {  // task-local, so tests run in parallel
         try await TicketTriager(customerTier: "free").triage(ticketText: "API down")
     }
 
-    #expect(t.priority == .high)
+    let expectedUserJSON = #"{"arguments":{"ticket_text":"API down"},"context":{"customer_tier":"free"}}"#
+    #expect(triage.priority == .high)
     #expect(fake.requests.count == 2)
-    #expect(fake.requests[0].userJSON == #"{"arguments":{"ticket_text":"API down"},"context":{"customer_tier":"free"}}"#)
+    #expect(fake.requests[0].userJSON == expectedUserJSON)
 }
 ```
 
@@ -973,7 +1065,7 @@ class. `unit.squishPreview(TriageInputs(ticketText: "..."))` returns the system 
 ## 12. Verification
 
 **Runtime (F-VERIFY-01).** `Squishling.verify(units:)` returns a `VerificationReport` (`problems`, `warnings`) and `verifyOrThrow` throws `VerificationError`. It checks, with **no request and no user
-callback run** (INV-20): every Definition's schema is strict and its patterns are in the ECMA subset, resolved escalation, params, cache, and harness are valid, harness and adapter names resolve, `callId`
+callback run** (INV-20): every Definition's schema is strict and its patterns are in the ECMA subset, resolved escalation, params, cache, and harness are valid, harness and adapter names resolve, `callID`
 inputs exist, `@SquishRescue` types are admissible, and adapters are buildable and `isAvailable()` (it builds the default adapter but never calls `complete`). Hook signatures need no runtime check: the compiler
 type-checks the generated thunks.
 
@@ -982,18 +1074,21 @@ type-checks the generated thunks.
 a target for `@Squishling` and generates `let allSquishUnits: [any SquishUnit.Type]`.
 
 ```swift
-// Sources/Verify/main.swift: `swift run verify` in CI
+// Sources/Verify/Verify.swift: run with `swift run verify` in CI.
+// Flags: --print-wire, --json. Exit code 1 with the problem list (paths, never values).
 import Squishling
 import SquishlingVerify
 
-@main struct Verify: SquishVerifyCommand {
-    static let units: [any SquishUnit.Type] = [TicketTriager.self, InvoiceReader.self]   // or allSquishUnits
+@main
+struct Verify: SquishVerifyCommand {
+    static let units: [any SquishUnit.Type] = [TicketTriager.self, InvoiceReader.self]  // or allSquishUnits
 }
-// flags: --print-wire, --json. Exit code 1 with the problem list (paths, never values).
 ```
 
 ```swift
-@Test func squishUnitsAreValid() throws { try Squishling.verifyOrThrow(units: [TicketTriager.self, InvoiceReader.self]) }
+@Test func squishUnitsAreValid() throws {
+    try Squishling.verifyOrThrow(units: [TicketTriager.self, InvoiceReader.self])
+}
 ```
 
 **Build time (a bonus, not a replacement).** The macros report compiler diagnostics (ids illustrative):
@@ -1027,29 +1122,35 @@ Dynamic registration (the builder, configuration-driven steps) bypasses the comp
 
 ```swift
 // swift-tools-version: 6.0
-import PackageDescription
 import CompilerPluginSupport
+import PackageDescription
 
 let package = Package(
     name: "squishling-swift",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
-        .library(name: "Squishling", targets: ["Squishling"]),                          // macros + core (the usual import)
-        .library(name: "SquishlingCore", targets: ["SquishlingCore"]),                  // engine, builder, OpenAI-compatible adapter; no macros
+        // Macros and core: the usual import.
+        .library(name: "Squishling", targets: ["Squishling"]),
+        // Engine, builder, and OpenAI-compatible adapter; no macros.
+        .library(name: "SquishlingCore", targets: ["SquishlingCore"]),
         .library(name: "SquishlingTesting", targets: ["SquishlingTesting"]),
         .library(name: "SquishlingVerify", targets: ["SquishlingVerify"]),
         .library(name: "SquishlingFoundationModels", targets: ["SquishlingFoundationModels"]),
         .library(name: "SquishlingAnthropic", targets: ["SquishlingAnthropic"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", "600.0.0"..<"700.0.0"),   // build-time, macro target only
+        // Build-time, macro target only.
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", "600.0.0"..<"700.0.0")
     ],
     targets: [
-        .macro(name: "SquishlingMacros", dependencies: [
-            .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-            .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
-        ]),
-        .target(name: "SquishlingCore"),                                                 // no dependencies
+        .macro(
+            name: "SquishlingMacros",
+            dependencies: [
+                .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+                .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+            ]
+        ),
+        .target(name: "SquishlingCore"),  // no dependencies
         .target(name: "Squishling", dependencies: ["SquishlingCore", "SquishlingMacros"]),
         .target(name: "SquishlingTesting", dependencies: ["SquishlingCore"]),
         .target(name: "SquishlingVerify", dependencies: ["SquishlingCore"]),
@@ -1068,7 +1169,7 @@ let package = Package(
 - **Packages with third-party dependencies are separate packages.** SwiftPM resolves every dependency of a package, even for a product you do not import, unlike Maven, NuGet, or npm optional dependencies. So `SquishlingSwiftLog`, `SquishlingOpenTelemetry`,
   `SquishlingVapor`, `SquishlingHummingbird`, `SquishlingAnyLanguageModel`, and `SquishlingTestingTraits` live in their own repositories. Products that need only the platform (FoundationModels, the native Anthropic adapter) are products of the main package.
   Package traits (SE-0450, Swift 6.1) could fold these together later (open question Q-7).
-- Versions track the shared spec version, with per-package patch levels. Releases are tagged, and the resolved set is committed as `Package.resolved` for applications, never for the library.
+- Versions track the shared spec version, with per-package patch levels. Releases are tagged. `Package.resolved` is committed for this repository's own CI, which pins swift-syntax (SwiftPM ignores it for consumers, so it never constrains them, section 13.6); an application commits its own.
 
 ### 13.2 Dependency budget
 
@@ -1159,6 +1260,207 @@ SDK adds a dependency and a second error classification for no reach.
   The FoundationModels product requires the OS 26 generation at its own availability annotation.
 - **Linux**: Swift 6.0+ on Ubuntu and Amazon Linux, CI-tested, with `FoundationNetworking`. **Windows**: Swift 6 builds, best effort and Extended (a CI job once a user needs it); `URLSession` goes through `FoundationNetworking`. WebAssembly and Embedded Swift are not targeted (no `URLSession`); a custom adapter could serve them.
 - **Source layout**: `Sources/Squishling` (umbrella and macro declarations), `Sources/SquishlingMacros`, `Sources/SquishlingCore` (`Definition`, engine, `JSON`, `Schema`, `Adapters`, `Errors`, `Secret`), and `Tests`. Public API is reviewed with `swift package diagnose-api-breaking-changes`.
+
+### 13.6 Tooling and style
+
+Everything here is **development-only**: none of it is a runtime dependency, none of it is a row of the dependency budget (13.2), and
+the package's own dependency graph stays exactly `swift-syntax` (INV-26). The Ruby gem's bar is `bundle exec rake` plus the exhale gate. The
+Swift port's bar is one command, `Scripts/check`, that does the same jobs with the ecosystem's own tools. Tool versions are pinned in the
+repository, so a clean checkout behaves like CI.
+
+**Formatter choice.** Apple's **swift-format**, not SwiftFormat (Nick Lockwood). It ships in the toolchain from Swift 6.0 as `swift format`
+(nothing to install, and its version moves with the compiler), it is built on the same swift-syntax the macros use, and it is the
+formatter the Swift project maintains. SwiftFormat has more rules, but it is a second parser to install and pin. The profile is the
+default one with two settings changed: **4-space indentation** (the spec's snippets and Xcode's default) and a **120-column** line (the
+default of 100 splits the long labeled signatures a macro-based API has). Every code block in this spec has been passed through
+`swift format` with this profile and `swift format lint --strict`, which is the rule the guide sets.
+
+| Concern | Tool, settings, and thresholds | Why |
+|---|---|---|
+| Formatter | swift-format (toolchain `swift format`), `.swift-format` below: 4 spaces, 120 columns, `respectsExistingLineBreaks`. CI check mode: `swift format lint --strict --recursive Package.swift Sources Tests` (exits non-zero on any diff or diagnostic). `.editorconfig` mirrors the width and indent for other editors. | The ecosystem default, no install, and the same parser as the macros. One formatter, and SwiftLint's layout rules are disabled so no second tool disagrees. |
+| Linter and static analysis | swift-format's lint rules (including `NeverForceUnwrap`, `NeverUseForceTry`, `NeverUseImplicitlyUnwrappedOptionals`, `OrderedImports`) plus **SwiftLint** in `strict: true` mode (a warning is an error), with the opt-in rules and three custom rules in `.swiftlint.yml` below. Suppressions are `// swiftlint:disable:next <rule> -- <reason>` only, and `Scripts/check-suppressions` fails any `swiftlint:disable` that has no `--` reason or is file-wide, and any `swift-format-ignore` with no reason comment above it. | swift-format lints style, SwiftLint catches the semantic smells (`first_where`, `unhandled_throwing_task`). The custom rules turn three design invariants into lint: no `Mirror(reflecting:)` (section 1), no `JSONEncoder` or `JSONDecoder` in core (D-10), and `URLSession` only inside adapters (INV-02). |
+| Type and nullability checking | The compiler, **Swift 6 language mode** (`swiftLanguageModes: [.v6]`: complete data-race safety, so `Sendable` and isolation errors are errors), `-Xswiftc -warnings-as-errors` in CI, and the upcoming features `ExistentialAny` (every protocol type is spelled `any P`) and `InternalImportsByDefault`. Optionals are the nullability system: force unwrap, `try!`, and implicitly unwrapped optionals are lint errors in `Sources` (tests use `try #require`). | Section 8.4's concurrency guarantees are checked by the compiler, not by convention. Strict flags go in CI, never in `Package.swift` as `unsafeFlags`, which would make the package unusable as a dependency. |
+| Test framework | **swift-testing** for every test: `@Test`, `#expect`, `try #require`, parameterized `arguments:`, and tags. XCTest only where Testing has no equivalent: `assertMacroExpansion` (swift-syntax's macro test support) and performance `measure`. The scripted adapter is installed per test with `Squishling.withRuntime(.testing(adapter: fake))` (task-local, so tests run in parallel), and `forbidProviderCalls()` is the default for a suite that is not a live test (11.2). | The ecosystem default for Swift 6, and a task-local runtime needs no global reset between tests. |
+| Property or fuzz tests | Seeded, in-tree generators over a `SplitMix64` `RandomNumberGenerator` and parameterized `@Test(arguments:)`, with the seed in the failure message. Targets: the JSON parser (round trip, depth guard, errors never quote input), the schema validator against the generated reader (13.3), the reply parser (code fences, truncation), and `EcmaPattern` against a reference ECMA engine (JavaScriptCore on Apple, the golden corpus on Linux). A nightly Linux job runs the same targets as libFuzzer (`-sanitize=fuzzer`) for a fixed time budget. | No property-testing dependency to pin, and a failing seed replays anywhere. The fuzz job is not a pull-request gate. |
+| Conformance runner | One `@Test(arguments:)` over the shared fixtures in `Tests/SquishlingTests/Fixtures/conformance/` (a pinned git submodule of the shared repo, loaded as a test resource). Each case decodes its `definition` into a `SquishDefinition` through the builder (7.5), scripts a `ScriptedAdapter`, and checks the result or error and the recorded requests. The case `id` is the test's display name, and a case with a `covers` ID absent from this spec fails the run. | The builder is what the suite uses (7.5), so the suite needs no macros and runs on the fast job. |
+| Coverage | `swift test --enable-code-coverage`, then `llvm-cov` via SwiftPM's codecov JSON (`swift test --show-codecov-path`) and `jq`. Floor: **90% of lines** over `Sources/`, the Ruby gem's own SimpleCov floor, and never lowered to get green. Region coverage is reported, not gated. | llvm-cov is the toolchain's own, and the macro target counts because `assertMacroExpansion` runs it in-process. |
+| Duplication and complexity | **jscpd** for duplication (`minLines` 8, `minTokens` 70, `threshold` 0, whole-codebase sweep, tests included, fixtures ignored), and SwiftLint for complexity: `cyclomatic_complexity` 10 (case statements ignored, so a `switch` over the error taxonomy is not penalized), `function_body_length` 40, `function_parameter_count` 6, `type_body_length` 300, `file_length` 500. With `strict`, the warning level is the gate. | The stand-in for exhale. SwiftLint ships the complexity metrics, and jscpd is the common token-based duplicate finder that reads Swift. A rare exception is a named suppression with a reason. |
+| Supply chain | `Package.resolved` committed and enforced with `--force-resolved-versions` (it pins swift-syntax for this repository's own builds, and SwiftPM ignores it for consumers). `osv-scanner scan --lockfile Package.resolved` fails on a known advisory. Dependabot (`package-ecosystem: swift`) opens bump pull requests. `Scripts/check-dependencies` runs `swift package show-dependencies --format json` and fails unless the graph is exactly `swift-syntax` with an Apache-2.0 license. Release tags are signed. | SwiftPM has no audit command, so the lockfile is audited by OSV. The dependency check enforces INV-26 as code and doubles as the license check. |
+| CI matrix | GitHub Actions: macOS (Xcode with Swift 6.0, the floor, and the latest Xcode) and Linux (`swift:6.0` and latest `swift` containers on Ubuntu 24.04, plus Amazon Linux 2023 on release tags). Every leg runs `swift build` and `swift test`. Format, lint, coverage, duplication, and docs run once, on the latest Linux leg, because swift-format output varies between toolchain versions. A release job builds the sample consumer package from a clean checkout of the tag and runs `swift package diagnose-api-breaking-changes` (13.5). Windows is added with its job (Q-12). A nightly job runs `swift package update` and the full tests to catch dependency drift. | The floor and the latest toolchain bound the supported range (13.5), and both operating systems run the platform-specific code (`FoundationNetworking`, `os`). |
+| One command | `Scripts/check` (below). The inner loop alone is `swift build && swift test`. It also compiles the Swift code fences of the README and `docs/` (`Scripts/check-docs`: `swiftc -typecheck` against the built modules and the macro plugin), so the docs cannot rot. | The equivalent of `bundle exec rake`: one command, the same one CI runs. |
+
+**Why no snapshot-testing package.** Prompts, schemas, and request bodies are asserted exactly, as text, by conformance fixtures, and macro
+expansions are asserted inline by `assertMacroExpansion`. A snapshot library would add a second golden-file mechanism and a dev dependency
+for no new coverage.
+
+**Configuration sketch.** The key lines of each file. `.swift-format`:
+
+```json
+{
+  "version": 1,
+  "lineLength": 120,
+  "indentation": { "spaces": 4 },
+  "respectsExistingLineBreaks": true,
+  "prioritizeKeepingFunctionOutputTogether": true,
+  "rules": {
+    "NeverForceUnwrap": true,
+    "NeverUseForceTry": true,
+    "NeverUseImplicitlyUnwrappedOptionals": true
+  }
+}
+```
+
+`.editorconfig`:
+
+```ini
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.swift]
+indent_style = space
+indent_size = 4
+max_line_length = 120
+
+[*.{json,yml}]
+indent_style = space
+indent_size = 2
+```
+
+`.swiftlint.yml`:
+
+```yaml
+strict: true  # every warning fails the run
+included: [Sources, Tests]
+
+# swift-format owns layout; no second tool may disagree with it.
+disabled_rules:
+  - line_length
+  - opening_brace
+  - statement_position
+  - trailing_comma
+  - trailing_whitespace
+  - vertical_whitespace
+
+opt_in_rules:
+  - fatal_error_message
+  - file_name
+  - first_where
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - private_over_fileprivate
+  - redundant_nil_coalescing
+  - unhandled_throwing_task
+
+cyclomatic_complexity: { warning: 10, error: 15, ignores_case_statements: true }
+function_body_length: { warning: 40, error: 60 }
+function_parameter_count: { warning: 6, error: 8 }
+type_body_length: { warning: 300, error: 500 }
+file_length: { warning: 500, error: 800 }
+
+custom_rules:
+  no_mirror:
+    name: "No runtime reflection"
+    regex: '\bMirror\(reflecting:'
+    message: "Reflection is banned (section 1); the macro emits the schema."
+  no_json_coders:
+    name: "No JSONEncoder or JSONDecoder in core"
+    regex: '\bJSON(En|De)coder\b'
+    message: "Use the in-house JSONValue (D-10, INV-09)."
+    included: "Sources/SquishlingCore"
+  urlsession_only_in_adapters:
+    name: "URLSession only in adapters"
+    regex: '\bURLSession\b'
+    message: "Only an adapter touches a provider (INV-02)."
+    included: "Sources"
+    excluded: "Sources/(SquishlingCore/Adapters|SquishlingAnthropic)/"
+```
+
+`.jscpd.json`:
+
+```json
+{
+  "path": ["Sources", "Tests"],
+  "format": ["swift"],
+  "ignore": ["**/Fixtures/**"],
+  "minLines": 8,
+  "minTokens": 70,
+  "threshold": 0,
+  "gitignore": true,
+  "reporters": ["console"]
+}
+```
+
+The compiler settings, as a fragment of `Package.swift` (13.1 shows the whole manifest). Warnings-as-errors is a CI flag and is not here,
+because `unsafeFlags` would stop other packages from depending on this one. When the floor reaches Swift 6.2, the per-target setting
+`.treatAllWarnings(as: .error)` (SE-0480) can replace it, which also keeps a dependency's own warnings from failing this build.
+
+```swift
+let strictSettings: [SwiftSetting] = [
+    .enableUpcomingFeature("ExistentialAny"),
+    .enableUpcomingFeature("InternalImportsByDefault"),
+]
+
+let package = Package(
+    name: "squishling-swift",
+    targets: [
+        .target(name: "SquishlingCore", swiftSettings: strictSettings),
+        .target(name: "SquishlingTesting", dependencies: ["SquishlingCore"], swiftSettings: strictSettings),
+    ],
+    swiftLanguageModes: [.v6]
+)
+```
+
+`Scripts/check`, the one command (`Scripts/check-coverage 90` runs the `jq` filter that sums covered and total lines of `/Sources/` files in
+the codecov JSON and fails below the floor):
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Format (check mode) and lint. Any diagnostic fails the run.
+swift format lint --strict --recursive Package.swift Sources Tests
+swiftlint lint --strict --quiet
+Scripts/check-suppressions
+
+# Build and test: warnings are errors, dependencies exactly as pinned.
+flags=(--force-resolved-versions -Xswiftc -warnings-as-errors -Xswiftc -skipMacroValidation)
+swift build "${flags[@]}"
+swift test "${flags[@]}" --enable-code-coverage
+
+# Gates on the result.
+Scripts/check-coverage 90
+Scripts/check-dependencies
+Scripts/check-docs
+npx --yes "jscpd@${JSCPD_VERSION}" --config .jscpd.json
+```
+
+**Style conventions** (the formatter settles layout, so these cover only what it cannot):
+
+- **Names follow the Swift API Design Guidelines, with acronyms in capitals**: `callID`, `requestID`, `allowInsecureHTTP`, `JSONValue`,
+  `withCallID`. A unit is a noun for its role (`TicketTriager`, `InvoiceReader`), an entry point is a verb phrase (`triage(ticketText:)`),
+  a `@SquishWhen` hook reads as the condition (`needsModel`), and a `@SquishValidate` or `@SquishCheck` hook names the rule it enforces
+  (`enterpriseNeverLow`). Result types and enum cases are `UpperCamelCase` and `lowerCamelCase`. Never write a snake_case Swift identifier
+  to get a wire name: the wire spelling comes from the one policy (5.7) or an explicit `wire:`.
+- **Wire names appear only as string literals**: in `@Field(wire:)`, `@SquishContext(wire:)`, fixtures, and test expectations (the
+  `ticket_text` key in the 11.2 test). Production code never builds a key by string concatenation.
+- **Attributes sit on their own line** above a `func`, `struct`, or `enum`. A trailing comment has two spaces before `//` and is never
+  aligned with its neighbours, and a long one moves above the line. There is no hand alignment anywhere, since the formatter would
+  not keep it.
+- **One primary type per file, and the file is named for it** (SwiftLint `file_name`), so an `@main` command is `Verify.swift`, never
+  `main.swift` (`@main` is an error in a file named `main.swift`).
+- **Test names state behavior**: `@Test func escalatesOnRateLimit()` in a suite named for its subject (`EscalationTests`). A test that
+  pins an invariant or feature says so in its display name (`@Test("INV-06: attempts come from the steps")`), and conformance cases use
+  the fixture `id`. Tests never use `try!`, a force unwrap, or a skipped assertion to pass.
+- **A suppression names its rule and its reason on one line**: `// swiftlint:disable:next <rule> -- <why>`, citing a feature,
+  invariant, or deviation ID where one applies (the `Step` initializer in 7.1 is the one planned example). Never file-wide, never
+  unexplained, and a suppression is a review item.
+- **Public API is documented with `///`** (DocC; this spec's snippets elide the comments), a `// MARK:` splits a long unit, and a `///`
+  comment is never a purpose (F-DECL-02).
 
 ## 14. Invariant conformance
 
