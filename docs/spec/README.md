@@ -45,10 +45,14 @@ language spec has the same 15 sections, so they can be compared section by secti
 | **Build-time checks** | Annotation-processor errors | Roslyn analyzer diagnostics | `pyright` / `mypy` + `python -m squishling verify` | Types + a `verify` CLI |
 | **Min runtime** | Java 21 | .NET 8 | Python 3.11 | Node 20.19, TS 5 |
 | **Required runtime deps** | One JSON Schema validator (candidate `dev.harrel:json-schema`, pending a spike), plus an in-house JSON parser | **None** (an in-house validator for a closed keyword set) | `jsonschema` (Pydantic is an extra) | **None** (the Standard Schema interface is vendored as a type, and validation is the schema library's own) |
+| **Formatter** | Spotless with google-java-format (AOSP, 4-space) | `dotnet format` with `.editorconfig` | Ruff (88 columns) | Prettier 3 (100 columns) |
+| **Static analysis** | Error Prone with NullAway, warnings as errors | Roslyn analyzers `latest-all`, nullable on, warnings as errors | `ruff check`, `mypy --strict`, pyright strict | ESLint `strictTypeChecked`, `tsc` strict |
+| **Tests** | JUnit 5, AssertJ, jqwik | xUnit v3, FsCheck | pytest, Hypothesis | vitest, fast-check |
+| **One command** (the port's `rake`) | `./gradlew check` | `pwsh ./check.ps1` | `uv run nox` | `npm run check` |
 | **HTTP** | `java.net.http` | `HttpClient` | stdlib `http.client` + `ssl` | global `fetch` |
 | **Ecosystem adapter (optional package)** | Spring AI | `Microsoft.Extensions.AI` `IChatClient` | LiteLLM (httpx transport optional) | Vercel AI SDK |
 
-In every port, **no provider SDK and no HTTP-client library is a required dependency** (INV-02, INV-26).
+In every port, **no provider SDK and no HTTP-client library is a required dependency** (INV-02, INV-26). Tooling is development-only and each port states it in a "Tooling and style" table (the rules are in [the guide](translation-guide.md#tooling-and-style-every-port-defines)).
 
 ## Adapters every port supports
 
