@@ -42,14 +42,36 @@ package.
   namespace (`when`, `validate`, `fallback`). Brand words stay: `squish`, `squawk`, `harness`, `apprentice`,
   `experiment`, `escalation`.
 
-Public surface, in one import line:
+Public surface, in one import statement:
 
 ```python
 from squishling import (
-    squish, Unit, Step, Cache, Context, Handoff, Rescue, Meta, Squished, Image, Document,
-    Escalation, Squishsum, JudgedSquishsum, Judgment, SquawkOn,
-    configure, verify, with_call_id, record_outcome,
-    SquishlingError, ConfigurationError, InputRejectedError, InvalidOutputError, LLMError, RateLimitError,
+    Cache,
+    ConfigurationError,
+    Context,
+    Document,
+    Escalation,
+    Handoff,
+    Image,
+    InputRejectedError,
+    InvalidOutputError,
+    JudgedSquishsum,
+    Judgment,
+    LLMError,
+    Meta,
+    RateLimitError,
+    Rescue,
+    SquawkOn,
+    Squished,
+    SquishlingError,
+    Squishsum,
+    Step,
+    Unit,
+    configure,
+    record_outcome,
+    squish,
+    verify,
+    with_call_id,
 )
 ```
 
@@ -90,20 +112,28 @@ first call.
 Two constructs share policy, both lowering to the same `Definition` layer ("class level" in F-LAYER):
 
 ```python
-support = squish.defaults(                       # function form: a pre-configured decorator
+# Function form: a pre-configured decorator.
+support = squish.defaults(
     escalation=[Step("claude-haiku-4-5", attempts=2), "claude-sonnet-5-5"],
     params={"temperature": 0},
     max_total_output_tokens=25_000,
 )
 
-@support                                         # same keyword surface as @squish
+
+# The same keyword surface as @squish.
+@support
 async def summarize(text: str) -> Summary: ...
 ```
 
 ```python
-class SupportUnit(Unit, escalation=[Step("claude-haiku-4-5", attempts=2), "claude-sonnet-5-5"],
-                  params={"temperature": 0}, max_total_output_tokens=25_000):
+class SupportUnit(
+    Unit,
+    escalation=[Step("claude-haiku-4-5", attempts=2), "claude-sonnet-5-5"],
+    params={"temperature": 0},
+    max_total_output_tokens=25_000,
+):
     """Policy shared by every support unit."""
+
 
 class TicketTriager(SupportUnit, context=("customer_tier",)):
     def __init__(self, customer_tier: str) -> None:
@@ -117,9 +147,14 @@ class TicketTriager(SupportUnit, context=("customer_tier",)):
     def enterprise_never_low(self, result: Triage, **_: object) -> str | None:
         if self.customer_tier == "enterprise" and result.priority == "low":
             return "enterprise tickets are never low"
+        return None
+
 
 async def demo() -> None:
-    reply = await TicketTriager(customer_tier="enterprise").triage(ticket_text="Checkout is down")
+    reply = await TicketTriager(customer_tier="enterprise").triage(
+        ticket_text="Checkout is down"
+    )
+    assert reply.priority == "high"
 ```
 
 - Class keyword arguments are the F-DECL-07 settings. They are typed with `Unpack[ClassSettings]`, so a typo is a type
@@ -175,9 +210,12 @@ async def triage(ticket_text: str, customer_tier: Context[str]) -> Triage:
 
 
 @triage.validate
-def enterprise_never_low(result: Triage, *, customer_tier: str, **_: object) -> str | None:
+def enterprise_never_low(
+    result: Triage, *, customer_tier: str, **_: object
+) -> str | None:
     if customer_tier == "enterprise" and result.priority == "low":
         return "enterprise tickets are never low"
+    return None
 
 
 @triage.fallback
@@ -187,25 +225,37 @@ def safe_default(error: SquishlingError, **_: object) -> Triage:
 
 async def demo() -> None:
     r = await triage(ticket_text="Checkout is down", customer_tier="enterprise")
-    r.priority                                  # "high"   (a str from the Literal)
-    d = await triage.detailed(ticket_text="Checkout is down", customer_tier="enterprise")
-    d.value.priority, d.squished                # ("high", True)
+    assert r.priority == "high"  # a str from the Literal
+    d = await triage.detailed(
+        ticket_text="Checkout is down", customer_tier="enterprise"
+    )
+    assert (d.value.priority, d.squished) == ("high", True)
 ```
 
 **Stage B: hardened.** The diff is purely additive: no existing line changes, and callers are untouched.
 
 ```diff
 +import re
+ from dataclasses import dataclass
+ from typing import Annotated, Literal
+
+ from squishling import Context, Meta, SquishlingError, Step, squish
+
++ROUTINE = re.compile(r"password reset|invoice copy", re.IGNORECASE)
 +
-+ROUTINE = re.compile(r"password reset|invoice copy", re.I)
-+
+
+ @dataclass(frozen=True, slots=True)
+ class Triage:
+     ...
+
  @squish(
      escalation=[Step("claude-haiku-4-5", attempts=2), "claude-sonnet-5-5"],
      ...
  )
  async def triage(ticket_text: str, customer_tier: Context[str]) -> Triage:
      """Assign a priority and a team to a support ticket."""
-+    return Triage(priority="low", team="support", note=None)   # routine tickets, in Python
++    # Routine tickets are answered in Python, with no model call.
++    return Triage(priority="low", team="support", note=None)
 +
 +
 +@triage.when
@@ -228,7 +278,9 @@ class Invoice:
 
 
 @squish(model="claude-sonnet-5-5")
-async def parse_invoice(handoff: Handoff[Invoice], vendor: str, document: str) -> Invoice:
+async def parse_invoice(
+    handoff: Handoff[Invoice], vendor: str, document: str
+) -> Invoice:
     """Extract the invoice number and total from a vendor document."""
     try:
         parsed = VendorFormats.fetch(vendor).parse(document)
@@ -245,8 +297,13 @@ The declarative equivalent hands off only the parse failure and keeps the body f
 ```python
 @squish(
     model="claude-sonnet-5-5",
-    rescue=[Rescue(VendorParseError, as_="parse_error",
-                   append_to_purpose="The parser failed; the error is in the context.")],
+    rescue=[
+        Rescue(
+            VendorParseError,
+            as_="parse_error",
+            append_to_purpose="The parser failed; the error is in the context.",
+        )
+    ],
 )
 async def parse_invoice(vendor: str, document: str) -> Invoice:
     """Extract the invoice number and total from a vendor document."""
@@ -404,10 +461,12 @@ metadata such as `Ge` and `MinLen`) so that one derivation owns strictness and t
 front ends and across ports.
 
 ```python
-class Triage(BaseModel):                          # the Pydantic form of the section 3 result
+# The Pydantic form of the section 3 result.
+class Triage(BaseModel):
     priority: Literal["low", "medium", "high"]
     team: str
-    note: str | None = Field(description="Anything unusual, or null.")   # nullable, still required on the wire
+    # Nullable, and still required on the wire.
+    note: str | None = Field(description="Anything unusual, or null.")
 ```
 
 ### Derivation table
@@ -471,9 +530,11 @@ value the caller receives is always rebuilt from the validated data, never the i
 @dataclass(frozen=True, slots=True)
 class Squished(Generic[T]):
     value: T
-    squished: bool                  # True only when the LLM produced the value (F-ROUTE-07)
+    # True only when the LLM produced the value (F-ROUTE-07).
+    squished: bool
     call_id: str
-    request_id: str | None          # the request whose output was accepted; None on deterministic paths
+    # The request whose output was accepted; None on deterministic paths.
+    request_id: str | None
     model: str | None
     usage: Usage | None
 ```
@@ -494,8 +555,9 @@ Routing order for one call, all of it on the caller's context:
 @triage.when
 def not_routine(ticket_text: str, **_: object) -> bool: ...
 
-@triage.when
-async def vip_lookup(customer_tier: str) -> bool: ...        # async predicates are awaited
+
+@parse_invoice.when
+async def known_vendor(vendor: str) -> bool: ...  # async predicates are awaited
 ```
 
 - **Predicate (F-ROUTE-01).** `@unit.when` registers the function and returns it unchanged. Registering twice is a
@@ -533,7 +595,8 @@ class Step:
     model: str
     _: KW_ONLY
     attempts: int = 1
-    priority: int | None = None                  # give every step one, or none; ties form a tier
+    # Give every step one, or none; ties form a tier.
+    priority: int | None = None
     rotate: bool = True
     include_when: Callable[..., bool] | None = None
     provider: str | None = None
@@ -550,8 +613,11 @@ class Step:
         Step("claude-haiku-4-5", attempts=2, params={"temperature": 0}),
         Step("claude-sonnet-5-5", forward_rejected=False, cache=Cache(scope="system")),
     ],
-    harness=JudgedSquishsum(compare=lambda a, b, **_: a.team == b.team,
-                            judge=Step("claude-sonnet-5-5"), judge_instructions="Prefer the safer team."),
+    harness=JudgedSquishsum(
+        compare=lambda a, b, **_: a.team == b.team,
+        judge=Step("claude-sonnet-5-5"),
+        judge_instructions="Prefer the safer team.",
+    ),
     cache="system",
     squawk_on=SquawkOn.REJECTIONS | SquawkOn.FINAL,
     max_total_output_tokens=25_000,
@@ -632,15 +698,23 @@ only two effects that differ:
 The sync twin is driven by hand, with no `asyncio.run` and no loop:
 
 ```python
+from collections.abc import Coroutine
+from typing import Any, TypeVar, cast
+
+T = TypeVar("T")
+
+
 def drive(coro: Coroutine[Any, Any, T]) -> T:
     try:
         while True:
             yielded = coro.send(None)
-            if yielded is not None:                 # it awaited a real event-loop future
+            if yielded is not None:  # it awaited a real event-loop future
                 coro.close()
-                raise ConfigurationError("a blocking call awaited the event loop; use the async entry point")
+                raise ConfigurationError(
+                    "a blocking call awaited the event loop; use the async entry point"
+                )
     except StopIteration as stop:
-        return stop.value
+        return cast("T", stop.value)
 ```
 
 An `async def` callback that never truly suspends (the common case) runs fine under `drive`. One that does suspend
@@ -700,8 +774,15 @@ other keys are masked as `[key]`. It carries no values, bytes, file names, or UR
 receive the inputs as passed. The `squawk` `input`, judges, and escalation use the sanitized payload.
 
 ```python
-def redact_email(*, value, path, reject):
+import re
+from collections.abc import Callable
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+
+
+def redact_email(*, value: object, path: str, reject: Callable[[str], None]) -> object:
     return EMAIL.sub("[email]", value) if isinstance(value, str) else value
+
 
 @squish(model="claude-sonnet-5-5", sanitize=redact_email)
 async def summarize(body: str, screenshot: Image | None = None) -> Summary:
@@ -724,10 +805,20 @@ helpers either omit the bytes or refuse (INV-15). `max_files` (20), `max_file_by
   or disagreement) sends exactly one final report with no output (INV-13), once even when it passes through an outer call.
 
 ```python
-def audit(*, output, metadata, error):
-    log.info("attempt", extra={"label": metadata["label"], "attempt": metadata["attempt"], "ok": error is None})
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+
+def audit(
+    *, output: object, metadata: Mapping[str, Any], error: Exception | None
+) -> None:
+    extra = {"label": metadata["label"], "attempt": metadata["attempt"]}
+    log.info("attempt", extra=extra | {"ok": error is None})
     if output is not None:
-        store(metadata["call_id"], output)               # the app's own opt-in disclosure
+        store(metadata["call_id"], output)  # the app's own opt-in disclosure
 ```
 
 - **Outer-loop agent (INV-22).** A `Protocol` with `around(call) -> ContextManager[Scope]`, where `Scope.usage` is set
@@ -752,19 +843,30 @@ def audit(*, output, metadata, error):
 library and no test framework is imported. `squishling.testing` is never imported by `squishling/__init__`.
 
 ```python
+from triage import triage
+
 from squishling.testing import FakeAdapter
+
+LOW = {"priority": "low", "team": "api", "note": None}
+HIGH = {"priority": "high", "team": "api", "note": None}
+
 
 async def test_enterprise_low_is_retried() -> None:
     fake = FakeAdapter()
-    fake.on(model="claude-haiku-4-5", attempt=1).reply({"priority": "low", "team": "api", "note": None})
+    fake.on(model="claude-haiku-4-5", attempt=1).reply(LOW)
     fake.on(model="claude-haiku-4-5", attempt=2).fail("rate_limit", retry_after=30)
-    fake.on(model="claude-sonnet-5-5").reply({"priority": "high", "team": "api", "note": None})
+    fake.on(model="claude-sonnet-5-5").reply(HIGH)
 
-    with fake.installed():                            # a ContextVar override: safe under asyncio and xdist
+    # A ContextVar override, so it is safe under asyncio and pytest-xdist.
+    with fake.installed():
         r = await triage(ticket_text="API is down", customer_tier="enterprise")
 
     assert r.priority == "high"
-    assert [q.model for q in fake.requests] == ["claude-haiku-4-5", "claude-haiku-4-5", "claude-sonnet-5-5"]
+    assert [q.model for q in fake.requests] == [
+        "claude-haiku-4-5",
+        "claude-haiku-4-5",
+        "claude-sonnet-5-5",
+    ]
     assert fake.requests[1].errors == ["enterprise tickets are never low"]
 ```
 
@@ -801,8 +903,9 @@ and asking `available()`, never through `Testing`'s override). It returns a `Rep
 
 ```python
 import squishling
+
 report = squishling.verify()
-report.raise_for_problems()                    # or: assert_squishling_valid() in a pytest test
+report.raise_for_problems()  # or: assert_squishling_valid() in a pytest test
 ```
 
 Units are recorded in a registry of weak references (`weakref.WeakSet`, lock-guarded), so reloaded modules can be
@@ -838,7 +941,7 @@ that returns a wrong type is a static error. Two caveats:
 | `squishling-fastapi` (`fastapi`) | Optional | Lifespan (`verify()` on startup, `adrain()` on shutdown), error-to-HTTP handlers, upload normalization | Docs only | Ecosystem fit |
 | `squishling-django` | Optional | `AppConfig.ready()` verify, `SQUISHLING` settings, `UploadedFile` normalization | Docs only | Ecosystem fit |
 | `squishling-coolhand` | Optional | The Coolhand outer-loop agent | In core | Isolation of a vendor SDK |
-| Build and dev: `hatchling`, `pytest`, `mypy`, `pyright`, `ruff` | Never in the wheel | Build and quality gates | | INV-26 |
+| Build and dev: `hatchling`, and the `dev` group (`pytest`, `mypy`, `pyright`, `ruff`, and the rest of Tooling and style, below) | Never in the wheel | Build and quality gates | | INV-26 |
 
 **Core must not need a provider SDK or an HTTP client library.** `OpenAICompatible` is in core, on `http.client` and `ssl`:
 
@@ -902,7 +1005,8 @@ data), to make the wire schema.
 
 ```toml
 [project]
-name = "squishling"                       # illustrative; the PyPI name is TBD
+# Illustrative: the PyPI name is TBD.
+name = "squishling"
 requires-python = ">=3.11"
 dependencies = ["jsonschema>=4.18,<5"]
 
@@ -916,13 +1020,224 @@ squishling = "squishling.__main__:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# in squishling-litellm/pyproject.toml
+# In squishling-litellm/pyproject.toml:
 [project.entry-points."squishling.adapters"]
 litellm = "squishling_litellm:LiteLLMAdapter"
 ```
 
 A named adapter is loaded lazily from the entry-point group on first lookup, so nothing is imported at
 startup and `SQUISHLING_ADAPTER` is read only at resolution.
+
+### Tooling and style
+
+Everything here is **development-only**. The tools live in the `dev` dependency group of `pyproject.toml` (PEP 735,
+resolved by `uv`), never in `dependencies` or an extra, so none of it reaches the wheel or the Dependency budget's
+required rows (P10, INV-26). The one-command equivalent of the Ruby gem's `bundle exec rake` is `uv run nox`.
+
+| Concern | Tools, flags, and thresholds | Why |
+|---|---|---|
+| Formatter | `ruff format`, its Black-compatible profile: line width 88, 4-space indent, double quotes, magic trailing comma, LF, `docstring-code-format = true`. Check mode: `ruff format --check src tests`. Import order is lint rule `I`, not a second formatter. | The ecosystem default, and one tool in place of black and isort, so nothing can disagree with it. |
+| Linter and static analysis | `ruff check`, any finding fails CI. `select` is `E W F I N UP B A C4 C90 ANN ASYNC BLE G LOG PERF PGH PT RET RUF S SIM T20 TC`, with `target-version = "py311"`. Suppressions: a targeted `# noqa: CODE` only (`PGH004`), an unused one fails (`RUF100`), and the reason sits on the line above (see the conventions below). | One fast tool for the whole set. `S`, `BLE`, `T20`, `G`, and `LOG` back INV-09 and INV-24: no swallowed exceptions, no prints, no interpolated log text. |
+| Type and nullability checking | `mypy --strict` on `src`, `tests`, and `examples`, plus `warn_unreachable` and the error codes `ignore-without-code`, `redundant-expr`, and `truthy-bool`. `pyright` in `strict` mode on `src` and `tests/typing`, with `reportUnnecessaryTypeIgnoreComment`. `empty-body` is disabled only for modules of units (section 12). | Section 1 promises both checkers see real signatures, so both run. `X \| None` is checked as nullability, and `tests/typing` uses `assert_type` and expected-error lines to prove the `Handoff` and F-LAYER-05 type errors. |
+| Test framework | `pytest>=8` with plain `assert`, `pytest-asyncio` in `auto` mode, and `pytest-xdist` (`-n auto`). Options: `--strict-markers --strict-config`, `filterwarnings = ["error"]`, `xfail_strict = true`. An autouse `conftest.py` fixture installs `FakeAdapter` and calls `forbid_provider_calls()`, so a test that reaches a provider fails. Live tests in `examples/` carry `@pytest.mark.live`, are excluded by default, and run with `nox -s live`, never in CI. | The scripted adapter is a real adapter (INV-25), so no mocking library is needed. Warnings and stray markers are errors, never noise. |
+| Property or fuzz tests | `hypothesis>=6`, profiles `ci` (500 examples, `derandomize=True`, `deadline=None`) and `dev` (50). Targets: the reply parser (fences, `NaN`/`Infinity`, depth), strict-schema derivation and the gate (every derived schema passes, every lax mutation is refused), the ECMA-262 `pattern` translator (only `ConfigurationError`, never another exception), `Payload.build` (plain JSON out, no file bytes), and `Secret` (absent from `repr`, pickle, and `json`). | These parse or guard untrusted text, where example tests miss the odd input. A fixed seed keeps a CI failure reproducible. |
+| Conformance runner | `tests/test_conformance.py` parametrizes `conformance/**/*.json` (the shared repo as a submodule pinned to a commit) with the fixture `id` as the test id, and calls the same `run_case` as `python -m squishling.conformance`. A fixture the port cannot run is a failure, never a skip. | The suite is what proves the ports agree (guide section 8), and a pinned commit makes a new fixture a reviewed change. |
+| Coverage | `coverage.py` through `pytest-cov`, `branch = true`, `fail_under = 95`. The only exclusions are `if TYPE_CHECKING:` and `@overload`. The floor is raised as coverage grows and never lowered to get green. | Branch coverage catches the untested failure paths that matter most in an error-taxonomy library. |
+| Duplication and complexity | Ruff `C901` with `max-complexity = 10`, and `pylint --disable=all --enable=duplicate-code --min-similarity-lines=6 --ignore-imports=y --ignore-docstrings=y --ignore-comments=y src tests`. Any finding fails, and tests are included. | The counterpart of the exhale gate (`--include-tests`). `pylint` runs only this one checker, so it adds no second linter. |
+| Supply chain | `uv.lock` is committed and CI runs `uv sync --locked`. `pip-audit --strict --disable-pip` audits the `uv export --locked` output (runtime closure and dev group, separately). `pip-licenses --allow-only` (MIT, BSD, Apache-2.0, MPL-2.0, ISC, PSF) runs on a clean install of the wheel. `uv build`, `twine check --strict`, then a smoke test in a clean venv: `squishling.verify()`, `python -m squishling --help`, and an assertion that the wheel's `Requires-Dist` without extras is only `jsonschema`. Actions are pinned by commit SHA, and releases use PyPI Trusted Publishing from a version tag. | The lockfile makes CI reproducible, the audit and licenses cover the five-package closure, and the wheel check is INV-26 as a test. |
+| Docs snippets | `ruff format --check --preview README.md docs` (Markdown support is preview-only, so `ruff` is pinned in `uv.lock`), and `pytest --markdown-docs README.md docs` runs each `python` block against `FakeAdapter`. A fragment that cannot run is fenced `python notest` and is still format-checked. | The guide requires snippets that cannot rot, and the same formatter keeps them as the formatter would leave them. |
+| CI matrix | GitHub Actions. Ubuntu runs Python 3.11 (the minimum), 3.12, 3.13, 3.14 (the newest stable at the time of writing), and `3.14t` (free-threaded). macOS and Windows run 3.11 and the newest. One more 3.11 job installs with `--resolution lowest-direct` to prove the dependency floors. Format, lint, types, docs, duplication, and audit run once, on 3.11. | It covers every supported minor (section 13, Layout) and the free-threaded build behind INV-21, on the three platforms users have. |
+| One command | `uv run nox`, which runs the sessions `format`, `lint`, `types`, `tests` (every interpreter), `docs`, `dupes`, `audit`, and `build` in that order. `uv run nox -s "tests-3.12"` runs one interpreter, and CI calls the same sessions. | It is the port's `rake`: CI and a contributor run the same thing. |
+
+**Configuration sketch** (the key lines only; the real files carry the same settings).
+
+```ini
+# .editorconfig
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+```
+
+```toml
+# pyproject.toml (development settings; none of it ships in the wheel)
+[dependency-groups]
+dev = [
+    "hypothesis>=6",
+    "mypy>=1.13",
+    "nox>=2024.10",
+    "pip-audit>=2.7",
+    "pip-licenses>=5",
+    "pylint>=3.3",
+    "pyright>=1.1.380",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6",
+    "pytest-markdown-docs>=0.9",
+    "pytest-xdist>=3.6",
+    "ruff>=0.15,<0.16",
+    "twine>=5",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "N", "UP", "B", "A", "C4", "C90", "ANN", "ASYNC",
+    "BLE", "G", "LOG", "PERF", "PGH", "PT", "RET", "RUF", "S", "SIM", "T20", "TC",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.isort]
+known-first-party = ["squishling"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"examples/**" = ["T201"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+
+[[tool.mypy.overrides]]
+module = ["tests.units.*", "examples.*"]
+disable_error_code = ["empty-body"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.11"
+include = ["src", "tests/typing"]
+reportUnnecessaryTypeIgnoreComment = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers --strict-config -ra -m 'not live'"
+filterwarnings = ["error"]
+xfail_strict = true
+markers = [
+    "live: calls a real provider; never run in CI",
+    "covers(*ids): the F-* and INV-* IDs this test proves",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["squishling"]
+
+[tool.coverage.report]
+fail_under = 95
+exclude_also = ["if TYPE_CHECKING:", "@overload"]
+```
+
+```python
+# noxfile.py
+import nox
+
+nox.options.default_venv_backend = "uv"
+nox.options.sessions = [
+    "format",
+    "lint",
+    "types",
+    "tests",
+    "docs",
+    "dupes",
+    "audit",
+    "build",
+]
+PYTHONS = ["3.11", "3.12", "3.13", "3.14", "3.14t"]
+
+
+# The lint, types, docs, dupes, audit, and build sessions follow the same shape.
+def sync(session: nox.Session) -> None:
+    env = {"UV_PROJECT_ENVIRONMENT": str(session.virtualenv.location)}
+    session.run_install("uv", "sync", "--locked", env=env)
+
+
+@nox.session(name="format")
+def format_check(session: nox.Session) -> None:
+    sync(session)
+    session.run("ruff", "format", "--check", "src", "tests", "noxfile.py")
+
+
+@nox.session(python=PYTHONS)
+def tests(session: nox.Session) -> None:
+    sync(session)
+    session.run("pytest", "--cov", "-n", "auto", *session.posargs)
+```
+
+```python
+# tests/conftest.py
+import os
+from collections.abc import Iterator
+
+import pytest
+from hypothesis import settings
+
+from squishling.testing import FakeAdapter, forbid_provider_calls
+
+settings.register_profile("ci", max_examples=500, derandomize=True, deadline=None)
+settings.register_profile("dev", max_examples=50)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_provider_calls() -> None:
+    forbid_provider_calls()
+
+
+@pytest.fixture
+def fake() -> Iterator[FakeAdapter]:
+    adapter = FakeAdapter()
+    with adapter.installed():
+        yield adapter
+```
+
+**Style conventions**, fitted to this spec's API.
+
+- **Units and companions.** A unit is a `snake_case` verb phrase (`triage`, `parse_invoice`). A companion is named for the rule
+  it enforces (`enterprise_never_low`, `not_routine`, `safe_default`) and sits right after its unit, in the order `when`,
+  `validate`, `fallback`. Result types and unit classes are `CamelCase` nouns (`Triage`, `Invoice`, `TicketTriager`), and
+  results are frozen dataclasses with `slots=True`.
+- **Wire names.** A field's name is its wire name in `snake_case` (P11), so `Meta(name=...)` is used only when a wire
+  name cannot be a Python identifier. A trailing underscore escapes a keyword in a *parameter* (`as_`), never in a field.
+  No field or parameter starts with `_`.
+- **Annotations.** Write `X | None`, `list[X]`, and `collections.abc` types, never `Optional` or `typing.List`. The
+  package modules use `from __future__ import annotations`. Examples and docs do not, so a snippet runs as written. Every
+  public function is fully annotated, `Any` appears only inside a container (`Mapping[str, Any]`), and a callback typed
+  `Callable[..., X]` is the one sanctioned loose type (section 12).
+- **Tests.** Files are `test_<unit or feature>.py` and functions are `test_<subject>_<behavior>`
+  (`test_enterprise_low_is_retried`). A test that proves a feature or invariant carries
+  `@pytest.mark.covers("F-ROUTE-01", "INV-04")`, the same IDs a conformance fixture lists in `covers`. Tests use the fake
+  adapter, never `unittest.mock`, and a test is never skipped, xfailed, or loosened to get green.
+- **Suppressions.** A `# noqa` names its rule code and a `# type: ignore` names its mypy code (`ignore-without-code`).
+  The reason goes on the line above, in a comment that starts with `why:`, so a reviewer reads it before the suppression.
+  Per-file ignores live only in `pyproject.toml`, next to a comment. `except Exception: pass` is never a suppression
+  (`S110`, `BLE001`): a handler names the taxonomy classes it means (INV-24).
+- **Docstrings.** A unit's docstring is its purpose and is sent to the provider (section 2), so it is one imperative
+  sentence about the task. Other public docstrings are Google style, and code inside them is formatted by Ruff.
+- **Docs snippets.** Written as the formatter leaves them (no hand-aligned columns, no trailing comment that pushes a line
+  past 88 columns: put it on the line above). Runnable blocks import what they use. Illustrative fragments are fenced
+  `python notest`.
 
 ## 14. Invariant conformance
 
