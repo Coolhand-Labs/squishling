@@ -36,7 +36,8 @@ it is `call`). Several entry points (F-DECL-05) are several `squish()` declarati
 
 ```ts
 const triageTicket = squish({ name: "TicketTriager.call", purpose, input, output /* ... */ });
-const r = await triageTicket({ ticketText });   // r: { priority: "low" | "medium" | "high"; team: string; note: string | null }
+const r = await triageTicket({ ticketText });
+// r: { priority: "low" | "medium" | "high"; team: string; note: string | null }
 ```
 
 **Rationale (guide section 3 test: purpose, schema, LLM routing, failure behavior visible in one place).**
@@ -58,6 +59,9 @@ there is one routing, validation, and escalation engine.
 stack (reference section 5):
 
 ```ts
+import { createSquishling, squish } from "@squishling/core";
+import { openaiCompatible } from "@squishling/core/openai-compatible";
+
 // 1. Class-level settings = a layered `squish`. `.with()` returns a squish whose defaults are overlaid
 //    by the F-LAYER rules (model/escalation replaced, params merged key by key, ...). Chains compose.
 const support = squish.with({
@@ -65,12 +69,14 @@ const support = squish.with({
   params: { temperature: 0 },
   budget: { output: 25_000 },
 });
-const urgentSupport = support.with({ params: { temperature: null } });   // null unsets an inherited key
+// null unsets an inherited key
+const urgentSupport = support.with({ params: { temperature: null } });
 
 // 2. Global config = an isolated runtime. The default runtime backs the top-level exports.
-import { createSquishling } from "@squishling/core";
 const rt = createSquishling({ adapter: openaiCompatible({ baseUrl, apiKey }), squawk });
-const triage = rt.squish({ /* ... */ });          // its own registries, config, and rotation counts
+const triage = rt.squish({
+  // ... its own registries, config, and rotation counts
+});
 ```
 
 `unit.extend({ ...overrides })` derives a unit from a unit (the "subclass"). The child layers per F-LAYER, and its `run`
@@ -80,11 +86,33 @@ may call `ctx.super(input)`, which is one call and is never routed again (F-ROUT
 protected methods with fixed names, discovered by name, never by reflecting over fields (INV-16):
 
 ```ts
-class TicketTriager extends SquishUnit.of({ name: "TicketTriager.call", purpose, input, context, output, escalation }) {
-  constructor(private readonly tier: "free" | "enterprise") { super(); }
-  protected context() { return { customerTier: this.tier }; }          // squish_context
-  protected validate(r: Out) { return this.tier === "enterprise" && r.priority === "low" ? "enterprise tickets are never low" : undefined; }
+class TicketTriager extends SquishUnit.of({
+  name: "TicketTriager.call",
+  purpose,
+  input,
+  context,
+  output,
+  escalation,
+}) {
+  readonly #tier: "free" | "enterprise";
+
+  constructor(tier: "free" | "enterprise") {
+    super();
+    this.#tier = tier;
+  }
+
+  // squish_context
+  protected context() {
+    return { customerTier: this.#tier };
+  }
+
+  protected validate(r: Out) {
+    return this.#tier === "enterprise" && r.priority === "low"
+      ? "enterprise tickets are never low"
+      : undefined;
+  }
 }
+
 const r = await new TicketTriager("enterprise").call({ ticketText });
 ```
 
@@ -110,31 +138,39 @@ Callbacks receive the same value as `ctx.context` (typed), which is how `validat
 **Stage A: zero code.** No `run`, so every call goes to the LLM (illustrative):
 
 ```ts
-import { z } from "zod";
 import { squish } from "@squishling/core";
+import { z } from "zod";
 
 export const triageTicket = squish({
   name: "TicketTriager.call",
   purpose: "Assign a priority and a team to a support ticket.",
   input: z.object({ ticketText: z.string() }),
-  context: z.object({ customerTier: z.string() }),            // squish_context :customer_tier
+  context: z.object({ customerTier: z.string() }), // squish_context :customer_tier
   output: z.object({
     priority: z.enum(["low", "medium", "high"]),
     team: z.string(),
-    note: z.string().nullable().describe("Anything unusual, or null."),   // optional = nullable
+    note: z.string().nullable().describe("Anything unusual, or null."), // optional = nullable
   }),
   escalation: [{ model: "claude-haiku-4-5", attempts: 2 }, "claude-sonnet-5-5"],
   params: { temperature: 0 },
   budget: { output: 25_000 },
   validate: (r, { context }) =>
-    context.customerTier === "enterprise" && r.priority === "low" ? "enterprise tickets are never low" : undefined,
+    context.customerTier === "enterprise" && r.priority === "low"
+      ? "enterprise tickets are never low"
+      : undefined,
   fallback: () => ({ priority: "medium", team: "support", note: null }),
 });
 
-const r = await triageTicket({ ticketText: "Checkout is down" }, { context: { customerTier: "enterprise" } });
-r.priority;                                                    // "high": typed as "low" | "medium" | "high"
-const d = await triageTicket.detailed({ ticketText: "Checkout is down" }, { context: { customerTier: "enterprise" } });
-d.squished;                                                    // true (P12: metadata lives on the sibling entry point)
+const r = await triageTicket(
+  { ticketText: "Checkout is down" },
+  { context: { customerTier: "enterprise" } },
+);
+const { priority } = r; // "high", typed as "low" | "medium" | "high"
+const d = await triageTicket.detailed(
+  { ticketText: "Checkout is down" },
+  { context: { customerTier: "enterprise" } },
+);
+const { squished } = d; // true (P12: metadata lives on the sibling entry point)
 ```
 
 **Stage B: hardened.** The diff is two added properties. Nothing else changes, and callers do not change:
@@ -143,8 +179,8 @@ d.squished;                                                    // true (P12: met
  export const triageTicket = squish({
    name: "TicketTriager.call",
    ...
-+  when: ({ ticketText }) => !ROUTINE.test(ticketText),                       // F-ROUTE-01: true means use the LLM
-+  run: () => ({ priority: "low", team: "support", note: null }),             // routine tickets, in code
++  when: ({ ticketText }) => !routinePattern.test(ticketText), // F-ROUTE-01: true means use the LLM
++  run: () => ({ priority: "low", team: "support", note: null }), // routine tickets, in code
  });
 ```
 
@@ -163,11 +199,14 @@ export const readInvoice = squish({
   output: z.object({ invoiceNumber: z.string(), total: z.number() }),
   run: async ({ vendor, document }, { handoff }) => {
     try {
-      const invoice = VendorFormats.get(vendor).parse(document);
+      const invoice = parserFor(vendor).parse(document);
       return { invoiceNumber: invoice.number, total: invoice.total };
-    } catch (e) {
-      if (!(e instanceof ParseError)) throw e;                 // the user's own errors are never wrapped (INV-08)
-      return handoff({ appendToPurpose: "The parser failed; the error is in the context.", context: { parseError: e } });
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error; // the user's own errors are never wrapped (INV-08)
+      return handoff({
+        appendToPurpose: "The parser failed; the error is in the context.",
+        context: { parseError: error },
+      });
     }
   },
 });
@@ -176,8 +215,20 @@ export const readInvoice = squish({
 The declarative form (F-ROUTE-04) drops the `try/catch`:
 
 ```ts
-  rescue: [{ on: ParseError, as: "parseError", appendToPurpose: "The parser failed; the error is in the context." }],
-  run: ({ vendor, document }) => { const i = VendorFormats.get(vendor).parse(document); return { invoiceNumber: i.number, total: i.total }; },
+export const readInvoice = squish({
+  // ... name, purpose, input, and output as above
+  rescue: [
+    {
+      on: ParseError,
+      as: "parseError",
+      appendToPurpose: "The parser failed; the error is in the context.",
+    },
+  ],
+  run: ({ vendor, document }) => {
+    const invoice = parserFor(vendor).parse(document);
+    return { invoiceNumber: invoice.number, total: invoice.total };
+  },
+});
 ```
 
 ## 4. Feature mapping table
@@ -418,11 +469,18 @@ property (F-SCHEMA-12). A non-object root is a bare value to the caller, but on 
 
 ```ts
 interface Squished<T> {
-  value: T; squished: boolean;                 // false for run and fallback returns
-  callId: string; requestId: string | null;    // the accepted request, e.g. "<callId>.2"
-  model: string | null; attempts: number; usage: Usage | null; fallback: boolean;
+  value: T;
+  squished: boolean; // false for run and fallback returns
+  callId: string;
+  requestId: string | null; // the accepted request, e.g. "<callId>.2"
+  model: string | null;
+  attempts: number;
+  usage: Usage | null;
+  fallback: boolean;
 }
-const d: Squished<Out> = await triageTicket.detailed(input);   // identical routing to triageTicket(input)
+
+// identical routing to triageTicket(input)
+const d: Squished<Out> = await triageTicket.detailed(input);
 ```
 
 Messages from the library's schema issues may echo the model's value (some libraries do). They are therefore **never put in
@@ -432,7 +490,7 @@ Prefer `fields`/`validate` over `.refine` for messages meant for the model.
 
 ## 6. Routing and handoff
 
-```
+```text
 call -> parse input with the input schema                      [the caller's own typed input; see deviation 2]
      -> when(input, ctx)?  yes -> LLM path
      -> run absent?        yes -> LLM path
@@ -467,29 +525,61 @@ LLM path -> build payload (normalize, sanitize, serialize)     [caller's context
 ## 7. Escalation, harness, params and cache
 
 ```ts
-type ModelName = KnownModel | (string & {});            // autocomplete without closing the set
+// autocomplete without closing the set
+type ModelName = KnownModel | (string & {});
+
 interface Step {
-  model: ModelName; attempts?: number;                  // default 1
-  priority?: number; rotate?: boolean;
-  includeWhen?: (input: In, ctx: StepContext) => boolean;
-  provider?: string; adapter?: string;
-  params?: Params; cache?: Cache; forwardRejected?: boolean; retryTemperature?: number;
+  model: ModelName;
+  attempts?: number | undefined; // default 1
+  priority?: number | undefined;
+  rotate?: boolean | undefined;
+  includeWhen?: ((input: In, ctx: StepContext) => boolean) | undefined;
+  provider?: string | undefined;
+  adapter?: string | undefined;
+  params?: Params | undefined;
+  cache?: Cache | undefined;
+  forwardRejected?: boolean | undefined;
+  retryTemperature?: number | undefined;
 }
-type Escalation = readonly (ModelName | Step)[];        // `readonly` so `as const` arrays are accepted
 
-type ModelChoice =                                       // F-LAYER-01 as a type: one of the two, never both
-  | { model: ModelName; escalation?: never }
-  | { escalation: Escalation; model?: never };
+// `readonly` so `as const` arrays are accepted
+type Escalation = readonly (ModelName | Step)[];
 
+// F-LAYER-01 as a type: one of the two, never both
+type ModelChoice =
+  { model: ModelName; escalation?: never } | { escalation: Escalation; model?: never };
+
+interface JudgedSquishsum {
+  type: "judgedSquishsum";
+  compare?: Compare | undefined;
+  judge?: (Step & { type?: "chat" | "judgment"; minConfidence?: number }) | undefined;
+  judgeInstructions?: string | undefined;
+}
+
+// a string is a registered name, an object is a custom harness with its own options
 type Harness =
-  | "escalation" | "squishsum" | "judgedSquishsum" | { type: string; [option: string]: unknown }   // custom: registered name
-  | { type: "judgedSquishsum"; compare?: Compare; judge?: Step & { type?: "chat" | "judgment"; minConfidence?: number }; judgeInstructions?: string };
-type Cache = "system" | boolean | { scope?: "system" | "request"; [providerOption: string]: unknown };
-interface Params { temperature?: number; maxOutputTokens?: number; thinking?: unknown; [providerKey: string]: unknown }
+  | "escalation"
+  | "squishsum"
+  | "judgedSquishsum"
+  | JudgedSquishsum
+  | { type: string; [option: string]: unknown };
+
+type Cache =
+  "system" | boolean | { scope?: "system" | "request"; [providerOption: string]: unknown };
+
+interface Params {
+  temperature?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  thinking?: unknown;
+  [providerKey: string]: unknown;
+}
 ```
 
 ```ts
-const escalation = [{ model: "claude-haiku-4-5", attempts: 2 }, "claude-sonnet-5-5"] as const satisfies Escalation;
+const escalation = [
+  { model: "claude-haiku-4-5", attempts: 2 },
+  "claude-sonnet-5-5",
+] as const satisfies Escalation;
 ```
 
 - **Attempts come only from the escalation** (INV-06). There is no `retries` option. `model: "m"` is one attempt.
@@ -509,20 +599,59 @@ const escalation = [{ model: "claude-haiku-4-5", attempts: 2 }, "claude-sonnet-5
 ## 8. Errors and async/cancellation
 
 ```ts
-class SquishlingError extends Error { readonly code: string; /* "SQUISHLING_..." */ static is(e: unknown): e is SquishlingError }
-class ConfigurationError extends SquishlingError {}                      // never retried, escalated, or given to fallback
-  class RequestRejectedError extends ConfigurationError { providerStatus?: number; providerCode?: string }
-  class VerificationError extends ConfigurationError { report: Report; problems: readonly Problem[] }
-  class MissingDependencyError extends ConfigurationError {}             // Adapter::MissingGemError: a peer failed to import
-class InputRejectedError extends SquishlingError { rejections: readonly { path: string; message: string }[] }
-class InvalidOutputError extends SquishlingError {
-  errors; errorDetails; attempts; models; finishReason?; readonly truncated: boolean;
-  get raw(): string | undefined;                                         // a getter on the prototype: not enumerable, not in JSON
+declare class SquishlingError extends Error {
+  readonly code: string; // "SQUISHLING_..."
+  static is(e: unknown): e is SquishlingError;
 }
-  class DisagreementError extends InvalidOutputError { candidates; verdict?; reason? }
-  class BudgetExhaustedError extends InvalidOutputError { limit: "input" | "output"; max: number; used: number }
-class LLMError extends SquishlingError {}
-  class RateLimitError extends LLMError { retryAfter?: number }          // seconds
+
+// never retried, escalated, or given to fallback
+declare class ConfigurationError extends SquishlingError {}
+
+declare class RequestRejectedError extends ConfigurationError {
+  providerStatus?: number;
+  providerCode?: string;
+}
+
+declare class VerificationError extends ConfigurationError {
+  report: Report;
+  problems: readonly Problem[];
+}
+
+// Adapter::MissingGemError: a peer failed to import
+declare class MissingDependencyError extends ConfigurationError {}
+
+declare class InputRejectedError extends SquishlingError {
+  rejections: readonly { path: string; message: string }[];
+}
+
+declare class InvalidOutputError extends SquishlingError {
+  errors: readonly string[];
+  errorDetails: readonly ErrorDetail[];
+  attempts: number;
+  models: readonly string[];
+  finishReason?: string;
+  readonly truncated: boolean;
+  // a getter on the prototype: not enumerable, not in JSON
+  get raw(): string | undefined;
+}
+
+declare class DisagreementError extends InvalidOutputError {
+  candidates: readonly unknown[];
+  verdict?: string;
+  reason?: string;
+}
+
+declare class BudgetExhaustedError extends InvalidOutputError {
+  limit: "input" | "output";
+  max: number;
+  used: number;
+}
+
+declare class LLMError extends SquishlingError {}
+
+declare class RateLimitError extends LLMError {
+  retryAfter?: number; // seconds
+}
 ```
 
 - **`instanceof` plus `code`.** `instanceof` is the primary check. Because two copies of the package (duplicate installs, a
@@ -584,7 +713,13 @@ listing paths (identifier-shaped keys quoted, others masked as `[key]`), never v
 ## 10. Observability
 
 ```ts
-type Squawk = (report: { output: string | null; metadata: SquawkMetadata; error: SquishlingError | null }) => void | Promise<void>;
+interface SquawkReport {
+  output: string | null;
+  metadata: SquawkMetadata;
+  error: SquishlingError | null;
+}
+
+type Squawk = (report: SquawkReport) => void | Promise<void>;
 ```
 
 - **`squawk`** and **`squawkOn`** follow the reference. `metadata` carries `label`, `attempt`, `attempts`, `final`, `repeated`,
@@ -610,15 +745,23 @@ type Squawk = (report: { output: string | null; metadata: SquawkMetadata; error:
 
 ```ts
 import { createSquishling } from "@squishling/core";
-import { fakeAdapter, fail } from "@squishling/core/testing";
+import { fail, fakeAdapter } from "@squishling/core/testing";
+import { expect, it } from "vitest";
 
-const fake = fakeAdapter();                                      // a real Adapter
-fake.step({ model: "claude-haiku-4-5" }).reply({ priority: "high", team: "api", note: null });
-fake.step({ model: "claude-haiku-4-5", attempt: 2 }).reply(fail("rateLimit", { retryAfter: 30 }));
-const rt = createSquishling({ adapter: fake });                  // isolated, so no global state to reset
-const triage = rt.squish({ /* the unit under test */ });
-await triage({ ticketText: "API is down" }, { context: { customerTier: "enterprise" } });
-fake.requests[0].system;                                         // the exact prompt; .input, .schema, .conversation, .errors
+it("answers from the scripted adapter and records the prompt (F-TEST-01, F-TEST-03)", async () => {
+  const fake = fakeAdapter(); // a real Adapter
+  fake.step({ model: "claude-haiku-4-5" }).reply({ priority: "high", team: "api", note: null });
+  fake.step({ model: "claude-haiku-4-5", attempt: 2 }).reply(fail("rateLimit", { retryAfter: 30 }));
+  const rt = createSquishling({ adapter: fake }); // isolated, so no global state to reset
+  const triage = rt.squish({
+    // ... the unit under test
+  });
+
+  await triage({ ticketText: "API is down" }, { context: { customerTier: "enterprise" } });
+
+  // the exact prompt; the request also has .input, .schema, .conversation, and .errors
+  expect(fake.requests[0]?.system).toContain("Assign a priority");
+});
 ```
 
 - **Scripts** match by step, model, provider, adapter, attempt, sample, judge, apprentice, or arm. Replies are an object, a
@@ -642,9 +785,8 @@ settings and layering, checks `when`/`run`/`validate` presence rules, harness an
 exclusion, `callId` declarations, and that `fields` name real top-level properties. It collects every problem.
 
 ```ts
-const report = verify();                // all units registered in the default runtime
-report.ok; report.problems; report.warnings;
-verify.assert();                        // throws VerificationError with the whole report
+const { ok, problems, warnings } = verify(); // all units registered in the default runtime
+verify.assert(); // throws VerificationError with the whole report
 ```
 
 - **Registry.** Units register in a `Set<WeakRef<Unit>>` on their runtime, so an HMR-reloaded module's old unit can be
@@ -665,23 +807,50 @@ published to JSR as TypeScript source for Deno and Bun.
 
 **`package.json` sketch** (names TBD):
 
-```jsonc
+```json
 {
-  "name": "@squishling/core", "type": "module", "sideEffects": false, "engines": { "node": ">=20.19" },
+  "name": "@squishling/core",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=20.19" },
+  "files": ["dist"],
   "exports": {
-    ".":                  "./dist/index.js",
-    "./adapter":          "./dist/adapter.js",              // Adapter, Secret, httpFailure, sanitizedCause (authors)
-    "./openai-compatible":"./dist/openai-compatible.js",    // fetch-based adapter, zero deps
-    "./zod": "./dist/zod.js", "./valibot": "./dist/valibot.js", "./arktype": "./dist/arktype.js",   // converters
-    "./testing":          "./dist/testing.js",
-    "./node":             "./dist/node.js"                   // Image.fromFile and other node:fs helpers
+    ".": "./dist/index.js",
+    "./adapter": "./dist/adapter.js",
+    "./openai-compatible": "./dist/openai-compatible.js",
+    "./zod": "./dist/zod.js",
+    "./valibot": "./dist/valibot.js",
+    "./arktype": "./dist/arktype.js",
+    "./testing": "./dist/testing.js",
+    "./node": "./dist/node.js"
   },
-  "imports": { "#als": { "node": "./dist/als.node.js", "bun": "./dist/als.node.js", "deno": "./dist/als.node.js", "default": "./dist/als.none.js" } },
+  "imports": {
+    "#als": {
+      "node": "./dist/als.node.js",
+      "bun": "./dist/als.node.js",
+      "deno": "./dist/als.node.js",
+      "default": "./dist/als.none.js"
+    }
+  },
   "bin": { "squishling": "./dist/cli.js" },
-  "peerDependencies": { "zod": "^4", "valibot": "*", "@valibot/to-json-schema": "*", "arktype": "*" },
-  "peerDependenciesMeta": { "zod": { "optional": true }, "valibot": { "optional": true }, "@valibot/to-json-schema": { "optional": true }, "arktype": { "optional": true } }
+  "peerDependencies": {
+    "zod": "^4",
+    "valibot": "*",
+    "@valibot/to-json-schema": "*",
+    "arktype": "*"
+  },
+  "peerDependenciesMeta": {
+    "zod": { "optional": true },
+    "valibot": { "optional": true },
+    "@valibot/to-json-schema": { "optional": true },
+    "arktype": { "optional": true }
+  }
 }
 ```
+
+Subpaths, in order: `.` is the engine; `./adapter` is what adapter authors need (`Adapter`, `Secret`, `httpFailure`,
+`sanitizedCause`); `./openai-compatible` is the fetch-based adapter with zero dependencies; `./zod`, `./valibot`, and `./arktype` are
+the converters; `./testing` is the fake adapter; `./node` holds `Image.fromFile` and the other `node:fs` helpers.
 
 `sideEffects: false` plus one entry per concern keeps a Worker bundle to what it imports (target for the main entry:
 about 15 kB minified and gzipped, to be measured; the fetch adapter and converters add only if imported). Nothing runs at import: no config is read, no env var, no `AsyncLocalStorage` created (see F-ADAPT-05:
@@ -723,6 +892,230 @@ hook print `[REDACTED]`, and whose value is readable only through `Secret.reveal
 | `@squishling/next`, `/hono`, `/express` | `after()`/`waitUntil` runners for apprentice, `callId` from a request id header, env injection | peers of each framework | Serverless-safe background work |
 | `@squishling/coolhand` | The Coolhand outer-loop agent | peer `coolhand` | Feedback and experiments |
 
+### Tooling and style
+
+Everything here is **development-only**. None of it appears in `dependencies` or `peerDependencies`, and nothing changes the
+Dependency budget above (INV-26, P10). The choices follow the ecosystem default per concern, in the shape the translation guide
+requires.
+
+| Concern | Choice | Strictness and thresholds | Why |
+|---|---|---|---|
+| Formatter | **Prettier 3**, check mode `prettier --check .` | 2-space indent, double quotes, semicolons, `trailingComma: "all"`, `printWidth: 100`, LF. `.editorconfig` states the same, and Prettier reads it. `docs/**/*.md` is in `.prettierignore` (prose and tables are not re-flowed), and `scripts/check-docs.ts` runs Prettier over every `ts` and `json` fence instead | The dominant TS formatter. Biome was considered and rejected: it has no type-aware lint rules, so ESLint would still be needed and two tools would overlap |
+| Linter and static analysis | **ESLint** (flat config) with **typescript-eslint** `strictTypeChecked` and `stylisticTypeChecked`, `eslint-plugin-import-x`, `@eslint-community/eslint-plugin-eslint-comments`, `eslint-config-prettier` last | `--max-warnings 0`. `reportUnusedDisableDirectives: "error"`. `no-floating-promises`, `no-misused-promises`, and `only-throw-error` come with the preset and matter for an all-async API. `complexity` 10, `max-depth` 3. `no-restricted-imports` bans provider SDKs, HTTP clients, `ajv`, and `node:*` in `src/` outside `als.node.ts` and `node.ts` (INV-02, INV-26). Suppressions need a description (see Style conventions) | The strict, type-aware preset catches the mistakes this API invites (an unawaited `handoff`, a thrown non-`Error`), and the restricted-imports rule enforces the dependency budget mechanically |
+| Type and nullability checking | **`tsc --noEmit`** on TypeScript 5.8+ (consumers need 5+) | `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`, `isolatedDeclarations`, `erasableSyntaxOnly`. `skipLibCheck: false` | `undefined` versus `null` is part of the contract (F-LAYER-02), so optional properties must be exact. `erasableSyntaxOnly` keeps source runnable by Node type stripping (section 12), and `isolatedDeclarations` is what JSR needs |
+| Test framework | **vitest**, `expect` assertions, `expectTypeOf` for type tests | Tests run on `fakeAdapter()` passed to `createSquishling({ adapter })`, so no global state and no network. `setupFiles` calls `forbidProviderCalls()` and `reset()` in `afterEach` (F-TEST-01, F-TEST-04). `typecheck.enabled: true` | Native ESM and TS, fast, and the same runner the optional `@squishling/vitest` package extends |
+| Property or fuzz tests | **fast-check** (vitest integration) | Default 100 runs locally, 1,000 in the nightly job. A failing seed is committed as a regression case. Targets: the reply parser (fenced JSON, truncation), the structural guard against a dev-only Ajv oracle (INV-05), wire naming round-trips (5.4), `pattern` compilation, `Number.isSafeInteger` handling (F-SCHEMA-06), and the overlay laws (idempotent, `null` unsets) | These parse model output, so inputs the author did not think of are the real risk |
+| Conformance runner | `test/conformance.test.ts`, `it.each` over `conformance/**/*.json`, the shared fixtures pinned as a git submodule at the spec version | Each fixture's `definition` is lowered to a unit, its `script` is loaded into a `fakeAdapter`, and the call's result, `squished`, `requests`, and `errors` are diffed against `expect`. The test is named by the fixture `id`. A second test fails if any Core `F-*` or `INV-*` ID in section 4 or 14 is in no fixture's `covers` and not in `conformance/waivers.json` with a reason | The suite is what keeps four ports one product (guide section 8) |
+| Coverage | **`@vitest/coverage-v8`** | Floors: statements 95, functions 95, lines 95, branches 90. Per-file floors are not set. A floor is never lowered to get green | V8 coverage needs no instrumentation step and matches what runs |
+| Duplication and complexity | **jscpd** for duplication, ESLint `complexity` for complexity | jscpd: `minLines` 8, `minTokens` 80, `threshold` 1 (percent), over `src/`. ESLint: `complexity` 10, `max-depth` 3. Both fail CI | The equivalent of the Ruby repo's exhale gate, using tools already in the chain |
+| Supply chain | **`package-lock.json`** committed, `npm ci` everywhere. **`npm audit`** and **osv-scanner** for vulnerabilities. **`license-checker-rseidelsohn`** for licenses. **knip** for unused files, exports, and dependencies. **publint** and **@arethetypeswrong/cli** on the packed tarball | `npm audit --omit=dev --audit-level=high` and `npm audit signatures` block a merge. osv-scanner runs on the lockfile nightly. Allowed licenses: MIT, Apache-2.0, ISC, BSD-2-Clause, BSD-3-Clause. A test fails if the packed `package.json` has a `dependencies` key (INV-26). `publint --strict` and `attw --profile esm-only` must be clean. Published with `npm publish --provenance` from CI | Zero runtime dependencies makes the audit nearly empty, so the checks that matter are the dev tree and the shape of the published package |
+| CI matrix | GitHub Actions. **Node 20.19, 22, and 24** on Linux, plus Node 24 on macOS and Windows. **Bun** (latest) and **Deno** (2.x) smoke jobs. Optional **workerd** smoke | The smoke jobs install the packed tarball into a clean directory and run the fake-adapter conformance subset. The workerd job proves the no-`AsyncLocalStorage` path (section 8). Live provider tests (`npm run live`) are not in CI | The minimum and the latest of the supported runtimes, plus the other targets named at the top of this spec |
+| One command | **`npm run check`** | Runs, in order, `format:check`, `lint`, `typecheck`, `build`, `test:cov`, `dup`, `knip`, `pack:check`, and `docs:check`. It stops at the first failure and needs no network or key | The port's `bundle exec rake` |
+
+**Configuration sketch** (the key lines). `.editorconfig`:
+
+```ini
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+max_line_length = 100
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+```
+
+`.prettierrc.json`:
+
+```json
+{
+  "printWidth": 100,
+  "singleQuote": false,
+  "trailingComma": "all",
+  "semi": true,
+  "tabWidth": 2,
+  "endOfLine": "lf"
+}
+```
+
+`tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "verbatimModuleSyntax": true,
+    "declaration": true,
+    "isolatedDeclarations": true,
+    "erasableSyntaxOnly": true,
+    "noUncheckedSideEffectImports": true,
+    "skipLibCheck": false,
+    "noEmit": true
+  },
+  "include": ["src", "test"]
+}
+```
+
+`tsconfig.build.json` extends it with `noEmit: false`, `outDir: "dist"`, and `include: ["src"]`. The build is plain `tsc`, which keeps
+one output file per source file, so the `exports` map above points at real files and `sideEffects: false` can tree-shake them. The
+DOM lib supplies the `fetch`, `AbortSignal`, and `crypto` types only, and `no-restricted-globals` bans `window` and `document`.
+
+`eslint.config.js`:
+
+```js
+import eslint from "@eslint/js";
+import comments from "@eslint-community/eslint-plugin-eslint-comments/configs";
+import prettier from "eslint-config-prettier";
+import importX from "eslint-plugin-import-x";
+import tseslint from "typescript-eslint";
+
+const providerSdks = ["openai", "@anthropic-ai/*", "@google/*", "ajv", "axios", "undici", "uuid"];
+
+export default tseslint.config(
+  { ignores: ["dist", "coverage"] },
+  eslint.configs.recommended,
+  tseslint.configs.strictTypeChecked,
+  tseslint.configs.stylisticTypeChecked,
+  comments.recommended,
+  {
+    languageOptions: { parserOptions: { projectService: true } },
+    linterOptions: { reportUnusedDisableDirectives: "error" },
+    plugins: { "import-x": importX },
+    rules: {
+      "@eslint-community/eslint-comments/require-description": "error",
+      "@typescript-eslint/ban-ts-comment": [
+        "error",
+        { "ts-expect-error": "allow-with-description", minimumDescriptionLength: 10 },
+      ],
+      "@typescript-eslint/naming-convention": [
+        "error",
+        { selector: "default", format: ["camelCase"] },
+        { selector: "variable", modifiers: ["const"], format: ["camelCase", "UPPER_CASE"] },
+        { selector: "typeLike", format: ["PascalCase"] },
+        { selector: ["property", "import"], modifiers: ["requiresQuotes"], format: null },
+        { selector: "parameter", modifiers: ["unused"], format: null },
+      ],
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      complexity: ["error", 10],
+      "import-x/no-default-export": "error",
+      "import-x/order": ["error", { alphabetize: { order: "asc" } }],
+      "max-depth": ["error", 3],
+      "sort-imports": ["error", { ignoreDeclarationSort: true }],
+    },
+  },
+  {
+    // core imports no provider SDK, HTTP client, or node:* module (INV-02, INV-26)
+    files: ["src/**/*.ts"],
+    ignores: ["src/als.node.ts", "src/node.ts"],
+    rules: {
+      "no-restricted-globals": ["error", "window", "document"],
+      "no-restricted-imports": ["error", { patterns: ["node:*", ...providerSdks] }],
+    },
+  },
+  {
+    files: ["*.config.*"],
+    extends: [tseslint.configs.disableTypeChecked],
+    rules: { "import-x/no-default-export": "off" },
+  },
+  prettier,
+);
+```
+
+`vitest.config.ts`:
+
+```ts
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["test/**/*.test.ts"],
+    setupFiles: ["test/setup.ts"],
+    typecheck: { enabled: true },
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      thresholds: { statements: 95, branches: 90, functions: 95, lines: 95 },
+    },
+  },
+});
+```
+
+`.jscpd.json`:
+
+```json
+{ "path": ["src"], "minLines": 8, "minTokens": 80, "threshold": 1, "gitignore": true }
+```
+
+The one-command definition, in `package.json`:
+
+```json
+{
+  "scripts": {
+    "format:check": "prettier --check .",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "dup": "jscpd",
+    "knip": "knip",
+    "pack:check": "publint --strict && attw --pack . --profile esm-only",
+    "docs:check": "tsx scripts/check-docs.ts",
+    "audit:deps": "npm audit --omit=dev --audit-level=high && npm audit signatures",
+    "live": "tsx examples/run-all.ts",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run build && npm run test:cov && npm run dup && npm run knip && npm run pack:check && npm run docs:check"
+  }
+}
+```
+
+`audit:deps` runs in CI beside `check` because it needs the network, and `live` is run by hand before a release, as Ruby's
+`examples/` are. `docs:check` extracts each complete `ts` fence from `README.md` and `docs/`, formats it with Prettier, and
+compiles it with `tsc` against the built package, so a snippet cannot rot. A fence with an elision (`// ...`) is formatted but
+not compiled.
+
+**Style conventions** (the parts specific to this API):
+
+- **Units and labels.** A unit is a `camelCase` verb phrase (`triageTicket`, `readInvoice`) exported by name, and its `name` is
+  `"<Subject>.<verb>"` with a `PascalCase` subject (`"TicketTriager.call"`), the same label the Ruby gem and the other ports
+  use, so a label means one thing in `squawk` and in the conformance fixtures. Schemas are `camelCase` values with a `Schema`
+  suffix (`triageOutputSchema`), and their types are `PascalCase` and inferred (`type TriageOutput = z.infer<typeof
+  triageOutputSchema>`). Files are `kebab-case`. There are no default exports (`import-x/no-default-export`), and builtins are
+  imported with the `node:` prefix.
+- **Wire names.** TypeScript identifiers are `camelCase` only (`@typescript-eslint/naming-convention`, which allows a quoted
+  property that needs quotes). `snake_case` appears in three places: the JSON in `conformance/`, an `x-squishling-wire` override,
+  and a schema under `naming: "asDeclared"`. A test never hand-writes a wire name where `ticketText` -> `ticket_text` would do.
+- **Optional properties.** A caller-facing option is written `name?: T | undefined`, so that a consumer who turns on
+  `exactOptionalPropertyTypes` can still pass `undefined` for "not set" (F-LAYER-02). `null` is written only where it means
+  "unset an inherited value". Output-side types such as `RateLimitError.retryAfter` use plain `?:`.
+- **Imports.** Sorted by `import-x/order` (alphabetical within a group) and `sort-imports` for the named members, with type-only
+  names written `import { type Out }` (`verbatimModuleSyntax`). Source files import with the `.js` extension.
+- **Errors.** Every class ends in `Error` and extends `SquishlingError` (or `Error` for test support, INV-25). Only `Error`
+  objects are thrown (`only-throw-error`).
+- **Test names.** `describe` names the unit's label or the module, and each `it` is a sentence that states the behavior and ends
+  with the IDs it covers in parentheses, such as `it("skips the rest of a step on a rate limit (F-FAIL-03, INV-03)")`, so a
+  `grep` for an ID finds its tests. Conformance cases are named by fixture `id`.
+- **Suppressions are rare and explained.** `// eslint-disable-next-line <rule> -- <reason, and the INV or F ID if one applies>`
+  (`require-description`), and `// @ts-expect-error -- <reason>` of at least 10 characters. `@ts-ignore`, `@ts-nocheck`, and
+  file-wide disables are not used, an unused directive is an error, and no `any` or `!` appears without one. A suppression is
+  never the way to pass a failing test.
+- **Never** delete an assertion, skip a test (`it.skip`, `it.todo` left in), or catch and swallow an error to get green.
+
 ## 14. Invariant conformance
 
 | ID | How this design satisfies it |
@@ -752,7 +1145,7 @@ hook print `[REDACTED]`, and whose value is readable only through `Secret.reveal
 | INV-23 | `fallback` is the only fallback. A harness returns only a branded result its `Run` produced, and `rescue` is `handoff` from `run` only. A `SquishlingError` is never rescued. |
 | INV-24 | `ConfigurationError` and `InputRejectedError` are excluded from retry, escalation, `fallback`, and challenger revert (except the one transformed-input refusal named by the reference). |
 | INV-25 | `@squishling/core/testing` has no framework dependency. The fake is a real `Adapter`, and its errors extend `Error`, not `SquishlingError`. |
-| INV-26 | Zero required runtime dependencies. No provider SDK, HTTP client, or schema library is required. Dev-only tools (Ajv for differential tests, vitest, tsup) are not in the package. |
+| INV-26 | Zero required runtime dependencies. No provider SDK, HTTP client, or schema library is required. Dev-only tools (Ajv for differential tests, vitest, fast-check, Prettier, ESLint, tsc; see "Tooling and style" in section 13) are not in the package. |
 | INV-27 | `Secret` holds credentials in a `#private` field. Errors carry class and status only, adapters never copy a provider body or message into one, and `cause` is sanitized unless `keepCause`. |
 
 ## 15. Deviations from Ruby, and open questions
