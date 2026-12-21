@@ -181,6 +181,49 @@ The adapter contract, error classification, `Secret` handling, response caps, an
 are identical in every port. Only Ruby also has device- or CLI-specific adapters today (`squishling-apple_fm`,
 `squishling-claude_code`, separate gems); a port may add its own in the same way, as optional packages.
 
+### Tooling and style every port defines
+
+The Ruby gem is held to one command, `bundle exec rake` (RSpec, then RuboCop), plus CI gates for duplication and
+complexity. Every port spec states the equivalent in its own ecosystem, in a **Tooling and style** subsection of section 13
+(a table, plus the configuration it implies). Tooling is **development-only**: none of it is a runtime dependency (P10, INV-26).
+
+**Rules**
+
+- **Follow the ecosystem's canonical style, not a house style.** Use the language's dominant formatter with its default or
+  most common profile, so a contributor finds nothing surprising. Indentation, line width, import order, and naming are
+  whatever that formatter and the language's style guide say, and every code block in the spec is written as the formatter would
+  leave it (a snippet is never indented by hand to look nice).
+- **The formatter is enforced, not advised.** CI runs it in check mode and fails on a diff. There is one formatter per port, and no
+  second tool may disagree with it.
+- **Static analysis is strict from day one.** Warnings are errors in CI, nullability and type checking are on at their strictest
+  supported level, and each suppression carries a reason.
+- **The test pyramid is fixed**: unit tests on the scripted adapter (F-TEST-01, no provider calls, no network), the shared
+  conformance suite (section 8) run by the port's own test framework, property or fuzz tests for the parts that parse model
+  output (the reply parser, the strict-schema validator, `pattern`), and live provider tests kept apart from CI like Ruby's
+  `examples/`. Coverage is measured, and the port sets a floor it never lowers to get green.
+- **A duplication and complexity gate** is the equivalent of Ruby's exhale step, with a named tool and threshold.
+- **Supply chain**: lockfiles committed where the ecosystem has them, a dependency audit in CI, and a license check. The CI matrix runs the
+  minimum supported runtime and the latest, and the packaged artifact is built and smoke-tested from a clean checkout.
+- **Docs are tested**: snippets in the README and the docs are compiled or type-checked in CI, so they cannot rot.
+- **One command**: a single documented command runs format check, lint, build, and tests (the port's `rake`).
+- **Never** delete an assertion, skip a test, or rescue-and-swallow to get green (the same rule as Ruby's `AGENTS.md`).
+
+**What each port's table must name**
+
+| Concern | Must be stated |
+|---|---|
+| Formatter | The tool, its profile, line width, indentation, and the check-mode command |
+| Linter and static analysis | The tools, their strictness, and where suppressions are recorded |
+| Type and nullability checking | The compiler or checker flags |
+| Test framework | The runner, assertion style, and how the scripted adapter is installed |
+| Property or fuzz tests | The tool and the targets |
+| Conformance runner | How the shared fixtures are loaded and run |
+| Coverage | The tool and the floor |
+| Duplication and complexity | The tool and the thresholds |
+| Supply chain | Lockfile, audit, and license tooling |
+| CI matrix | Minimum and latest runtimes, and operating systems |
+| One command | The single check command |
+
 ## 8. Conformance: how four ports stay one product
 
 Every port must pass a **shared, language-neutral conformance suite**. A feature spec describes *what is intended*, and
@@ -241,7 +284,7 @@ Definition fields must serialize deterministically.
 5. **Derive the schema** (P4): nullable, enums, unions, nesting, recursion, descriptions, constraints, and the
    refusals (what the type system can express that INV-01 forbids).
 6. **Specify the cross-cutting decisions** (section 6).
-7. **Fill the dependency budget** (section 7), justifying every required row against an invariant.
+7. **Fill the dependency budget** (section 7), justifying every required row against an invariant, and **the tooling and style table** (section 7), so the port's formatter, linters, tests, and one check command are decided before code exists.
 8. **State how each invariant is satisfied.** One line per `INV-xx`.
 9. **Record deviations and open questions.** A deviation changes a semantic. An open question is a decision not yet
    made.
@@ -258,6 +301,7 @@ Definition fields must serialize deterministically.
 - [ ] Async and cancellation are specified, and callbacks run on the caller's context.
 - [ ] The error hierarchy mirrors the taxonomy, and the user's exceptions are not wrapped.
 - [ ] The test story is a real adapter, with no mocking library required.
+- [ ] A Tooling and style table names every item in section 7, and every code block in the spec is formatted as that formatter would leave it.
 - [ ] Wire parity: prompt, `arguments` keys, and strict schema match the reference.
 - [ ] Deviations and open questions are listed, and none is hidden in prose.
 
