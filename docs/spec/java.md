@@ -4,7 +4,9 @@ The Java port of Squishling. It follows the [translation guide](translation-guid
 [Ruby reference](ruby-reference.md): every feature (`F-*`) has a row in section 4, and every invariant (`INV-*`) has a
 line in section 14. Group and artifact coordinates (`dev.squishling:*`) and package names are **illustrative**
 until the project registers them. Every Java snippet is illustrative, and the names are consistent across the
-document (`TicketTriager`, `Triage`, `Priority`, `InvoiceExtractor`).
+document (`TicketTriager`, `Triage`, `Priority`, `InvoiceExtractor`). Snippets are laid out as google-java-format's AOSP
+profile would leave them (4-space indent, 100 columns, section 13 "Tooling and style"), and they omit imports and
+bodies except where shown.
 
 ## 1. Design goals and idioms
 
@@ -65,7 +67,7 @@ offending element.
 
 **Front ends and the Definition (P3).** There are two ways to produce the one `Definition`:
 
-```
+```text
 @Squishling types --(processor)--> TicketTriager_Meta (Definition) + TicketTriager_Squished (code) --\
                                                                                                    >-- engine
 Squishling.builder(...) ----------------------------------------------------- Definition ---------/
@@ -81,10 +83,15 @@ interfaces at the same depth that declare the same setting with different values
 joins the chain (section 7).
 
 ```java
-@Squishling(escalation = { @Step(model = "claude-haiku-4-5", attempts = 2), @Step(model = "claude-sonnet-5-5") },
-            params = @Params(temperature = 0),
-            squawkOn = SquawkOn.REJECTIONS)
-public interface SupportPolicy {}                       // policy base: no @Squish method
+// A policy base: it has no @Squish method.
+@Squishling(
+        escalation = {
+            @Step(model = "claude-haiku-4-5", attempts = 2),
+            @Step(model = "claude-sonnet-5-5")
+        },
+        params = @Params(temperature = 0),
+        squawkOn = SquawkOn.REJECTIONS)
+public interface SupportPolicy {}
 ```
 
 **Instance state for `squish_context` (F-DECL-06, INV-16).** Only **explicitly annotated accessors** are sent. Fields
@@ -102,12 +109,21 @@ The result types are shared by every stage.
 ```java
 package com.example.support;
 
-public enum Priority { LOW, MEDIUM, HIGH }                       // wire values: low, medium, high
+import dev.squishling.schema.Description;
+import org.jspecify.annotations.Nullable;
 
+/** The wire values are low, medium, and high. */
+public enum Priority {
+    LOW,
+    MEDIUM,
+    HIGH
+}
+
+/** A nullable component is an optional field: the key stays required, and its value may be null. */
 public record Triage(
         Priority priority,
         String team,
-        @Nullable @Description("Anything unusual, or null.") String note) {}   // optional = nullable
+        @Nullable @Description("Anything unusual, or null.") String note) {}
 ```
 
 ### Stage A: zero code
@@ -115,25 +131,35 @@ public record Triage(
 ```java
 @Squishling(
         purpose = "Assign a priority and a team to a support ticket.",
-        escalation = { @Step(model = "claude-haiku-4-5", attempts = 2), @Step(model = "claude-sonnet-5-5") },
+        escalation = {
+            @Step(model = "claude-haiku-4-5", attempts = 2),
+            @Step(model = "claude-sonnet-5-5")
+        },
         params = @Params(temperature = 0),
         maxTotalOutputTokens = 25_000)
 public abstract class TicketTriager {
 
     private final String customerTier;
 
-    protected TicketTriager(String customerTier) { this.customerTier = customerTier; }
+    protected TicketTriager(String customerTier) {
+        this.customerTier = customerTier;
+    }
 
-    @SquishContext                                   // instance state sent with the arguments
-    String customerTier() { return customerTier; }
+    // Instance state, sent with the arguments.
+    @SquishContext
+    String customerTier() {
+        return customerTier;
+    }
 
-    @Squish                                          // abstract: every call goes to the LLM
+    // Abstract: every call goes to the LLM.
+    @Squish
     public abstract Triage triage(String ticketText);
 
     @SquishValidate
-    String enterpriseNeverLow(Triage result, String ticketText) {
+    @Nullable String enterpriseNeverLow(Triage result, String ticketText) {
         return "enterprise".equals(customerTier) && result.priority() == Priority.LOW
-                ? "enterprise tickets are never low" : null;
+                ? "enterprise tickets are never low"
+                : null;
     }
 
     @SquishFallback
@@ -144,12 +170,13 @@ public abstract class TicketTriager {
 ```
 
 ```java
-TicketTriager triager = new TicketTriager_Squished("enterprise");     // generated; a Spring bean in practice
-Triage t = triager.triage("Checkout is down");
-t.priority();                                                         // Priority.HIGH
+// The generated class; in practice a Spring bean.
+TicketTriager triager = new TicketTriager_Squished("enterprise");
+Triage result = triager.triage("Checkout is down");
+Priority priority = result.priority(); // Priority.HIGH
 
-Squished<Triage> s = Squishling.detailed(() -> triager.triage("Checkout is down"));
-s.value().priority();  s.squished();                                  // true (P12)
+Squished<Triage> detailed = Squishling.detailed(() -> triager.triage("Checkout is down"));
+boolean viaModel = detailed.squished(); // true (P12)
 ```
 
 ### Stage B: hardened
@@ -158,18 +185,25 @@ The diff is **purely additive**. No existing line, annotation, or signature chan
 
 ```diff
  public abstract class TicketTriager {
-     ...
-     @Squish
-     public abstract Triage triage(String ticketText);
 +
 +    private static final Pattern ROUTINE =
 +            Pattern.compile("password reset|invoice copy", Pattern.CASE_INSENSITIVE);
 +
-+    @SquishWhen
-+    boolean needsModel(String ticketText) { return !ROUTINE.matcher(ticketText).find(); }
+     private final String customerTier;
+     ...
+     @Squish
+     public abstract Triage triage(String ticketText);
 +
-+    @SquishImpl                                      // routine tickets, in Java
-+    Triage routine(String ticketText) { return new Triage(Priority.LOW, "support", null); }
++    @SquishWhen
++    boolean needsModel(String ticketText) {
++        return !ROUTINE.matcher(ticketText).find();
++    }
++
++    // Routine tickets, in Java.
++    @SquishImpl
++    Triage routine(String ticketText) {
++        return new Triage(Priority.LOW, "support", null);
++    }
 ```
 
 Predicate true goes to the LLM, otherwise `routine` runs. With no `@SquishWhen`, `routine` always runs. `squished()`
@@ -183,10 +217,13 @@ created for.
 ```java
 public record Invoice(String invoiceNumber, double total) {}
 
-@Squishling(purpose = "Extract the invoice number and total from a vendor document.", model = "claude-sonnet-5-5")
+@Squishling(
+        purpose = "Extract the invoice number and total from a vendor document.",
+        model = "claude-sonnet-5-5")
 public interface InvoiceExtractor {
 
-    @Squish Invoice extract(String vendor, String document);
+    @Squish
+    Invoice extract(String vendor, String document);
 
     @SquishImpl
     default Invoice parseKnownFormat(String vendor, String document, Handoff<Invoice> handoff) {
@@ -194,14 +231,18 @@ public interface InvoiceExtractor {
             var parsed = VendorFormats.fetch(vendor).parse(document);
             return new Invoice(parsed.number(), parsed.total());
         } catch (VendorFormats.ParseException e) {
-            return handoff.squish(Overrides
-                    .appendToPurpose("The parser failed; the error is in the context.")
-                    .context("parse_error", e));          // exception goes as class + message only
+            // The exception goes to the model as its class and message only.
+            return handoff.squish(
+                    Overrides.appendToPurpose("The parser failed; the error is in the context.")
+                            .context("parse_error", e));
         }
     }
 }
+```
 
-InvoiceExtractor extractor = Squishling.create(InvoiceExtractor.class);   // stateless interface unit
+```java
+// A stateless interface unit.
+InvoiceExtractor extractor = Squishling.create(InvoiceExtractor.class);
 ```
 
 The declared form (F-ROUTE-04) is the same with no `try`: `@SquishRescue(value = VendorFormats.ParseException.class,
@@ -212,20 +253,22 @@ as = "parse_error", appendToPurpose = "...")` on the `@SquishImpl` method.
 The same Definition, built at runtime. Inputs are named, because there is no method to read names from.
 
 ```java
-UnitFunction<Triage> triage = Squishling.builder("TicketTriager#triage")
-        .purpose("Assign a priority and a team to a support ticket.")
-        .input("ticket_text", String.class)
-        .output(Triage.class)                                   // Class token; TypeRef<T> for List<Triage>
-        .escalation(Step.of("claude-haiku-4-5").attempts(2), Step.of("claude-sonnet-5-5"))
-        .params(Params.temperature(0))
-        .whenPredicate(in -> !ROUTINE.matcher(in.getString("ticket_text")).find())
-        .implementation(in -> new Triage(Priority.LOW, "support", null))
-        .build();
-Triage t = triage.call(Inputs.of("ticket_text", "Checkout is down"));
+UnitFunction<Triage> triage =
+        Squishling.builder("TicketTriager#triage")
+                .purpose("Assign a priority and a team to a support ticket.")
+                .input("ticket_text", String.class)
+                .output(Triage.class)
+                .escalation(Step.of("claude-haiku-4-5").attempts(2), Step.of("claude-sonnet-5-5"))
+                .params(Params.temperature(0))
+                .whenPredicate(in -> !ROUTINE.matcher(in.getString("ticket_text")).find())
+                .implementation(in -> new Triage(Priority.LOW, "support", null))
+                .build();
+Triage result = triage.call(Inputs.of("ticket_text", "Checkout is down"));
 ```
 
-The builder may not add semantics the Definition cannot express (guide section 4). Its callbacks take an `Inputs`
-value, because there is no method signature to type them.
+`output` takes a `Class` token, or a `TypeRef<T>` for a generic result such as `List<Triage>`. The builder may not add
+semantics the Definition cannot express (guide section 4). Its callbacks take an `Inputs` value, because there is no
+method signature to type them.
 
 ## 4. Feature mapping
 
@@ -234,21 +277,21 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | ID | Java form | Tier | Notes |
 |---|---|---|---|
 | F-DECL-01 | `@Squishling` on an abstract class or interface; processor generates `X_Squished` | Core | Section 2. |
-| F-DECL-02 | `@Squishling(purpose=…)` (text block); `@SquishPurpose String purpose()` for a callable; `Supplier<String>` in the builder | Core | Required for any LLM-capable method: processor error if none in the class, method, or chain. A javadoc is never the purpose (docs get stripped). |
-| F-DECL-03 | The `@Squish` method's **return type**: a record, enum, sealed interface, or container. Raw schema: `@Squish(rawSchema="classpath:/x.json")` returning `JsonValue` | Core (type), Extended (raw) | Section 5. The DSL block is replaced by the type (P4). |
+| F-DECL-02 | `@Squishling(purpose = …)` (text block); `@SquishPurpose String purpose()` for a callable; `Supplier<String>` in the builder | Core | Required for any LLM-capable method: processor error if none in the class, method, or chain. A javadoc is never the purpose (docs get stripped). |
+| F-DECL-03 | The `@Squish` method's **return type**: a record, enum, sealed interface, or container. Raw schema: `@Squish(rawSchema = "classpath:/x.json")` returning `JsonValue` | Core (type), Extended (raw) | Section 5. The DSL block is replaced by the type (P4). |
 | F-DECL-04 | Entry points are named by the author, so there is no default `call`. `Squishling.create(Unit.class)` replaces `Klass.call` for stateless units | Core, reshaped | Java has no class-level shorthand for an abstract type. The generated constructor serves stateful units. |
-| F-DECL-05 | More `@Squish` methods, each with attributes (`purpose`, `model`, `escalation`, `provider`, `params`, `cache`, `harness`, `maxTotal*Tokens`, `squawk`, `squawkOn`, `appendToPurpose`, `apprenticeMode`, `callId`); companions bind by `of=` | Core (basic keys), Extended (the rest) | `when`, `fallback`, `validate`, `sanitize` are companion methods with `of=`, not attributes: a method body is not an annotation value. |
+| F-DECL-05 | More `@Squish` methods, each with attributes (`purpose`, `model`, `escalation`, `provider`, `params`, `cache`, `harness`, `maxTotal*Tokens`, `squawk`, `squawkOn`, `appendToPurpose`, `apprenticeMode`, `callId`); companions bind by `of = …` | Core (basic keys), Extended (the rest) | `when`, `fallback`, `validate`, `sanitize` are companion methods with `of = …`, not attributes: a method body is not an annotation value. |
 | F-DECL-06 | `@SquishContext` on a no-argument accessor | Core | Methods, never fields (INV-16). |
 | F-DECL-07 | `@Squishling(...)` attributes; `SquishlingConfig` for global values | Core (basic), Extended (the rest) | |
 | F-DECL-08 | Java inheritance. The processor resolves the chain; `super` calls inside `@SquishImpl` are ordinary calls | Core | One call (F-ROUTE-05). |
-| F-DECL-09 | `appendToPurpose={…}` attribute; `@SquishAppend` method; `@Squishling(inheritAppended=false)` drops inherited sections | Extended | Sections add down the chain: class, subclass, method, handoff. |
-| F-DECL-10 | `@SquishAppendSource(Type.class)` or `(Type.class, method="…")` | Extended | The **processor** reads the source text through `Filer` and embeds it as a constant. No runtime parser. |
+| F-DECL-09 | `appendToPurpose = {…}` attribute; `@SquishAppend` method; `@Squishling(inheritAppended = false)` drops inherited sections | Extended | Sections add down the chain: class, subclass, method, handoff. |
+| F-DECL-10 | `@SquishAppendSource(Type.class)` or `(Type.class, method = "…")` | Extended | The **processor** reads the source text through `Filer` and embeds it as a constant. No runtime parser. |
 | F-DECL-11 | The `@SquishImpl` method returns the record; the generated wrapper still validates it (INV-04) | Core | The typed return does not skip validation: the wrapper encodes the returned record to JSON and checks it (section 5). |
 | F-DECL-12 | Not needed as a runtime feature. The processor refuses a clash instead | Ruby-only (concept kept: INV-19) | No open classes in Java. The generated subclass overrides only `@Squish` methods and adds no public member besides constructors. |
 | F-ROUTE-01 | `@SquishWhen boolean m(contract params)` | Core | Called before the code, with the raw arguments. |
 | F-ROUTE-02 | An **abstract** `@Squish` method with no `@SquishImpl` | Core, reshaped | `NotImplementedError` is not ported. Throwing `UnsupportedOperationException` from code is an ordinary bug that propagates. Use `handoff.squish()` to give up on purpose. |
 | F-ROUTE-03 | `Handoff<R> handoff` parameter of `@SquishImpl`; `handoff.squish(Overrides)` | Core, reshaped | Scope is enforced by type: a fallback has no `Handoff` parameter. A leaked handle fails at runtime (section 6). |
-| F-ROUTE-04 | `@SquishRescue(value=…, as=…, …)` (repeatable) on the `@SquishImpl` method | Extended | Same refusals, checked by the processor (section 6). |
+| F-ROUTE-04 | `@SquishRescue(value = …, as = …, …)` (repeatable) on the `@SquishImpl` method | Extended | Same refusals, checked by the processor (section 6). |
 | F-ROUTE-05 | Internal routing frame; a call from the unit's own predicate, fallback, or purpose method runs the code | Core | Section 8. |
 | F-ROUTE-06 | Wrapper validates the returned record against the schema | Core | A mismatch is `InvalidOutputException`. |
 | F-ROUTE-07 | `Squished<T>` through `Squishling.detailed(...)` or a contract returning `Squished<T>` | Core, reshaped (P12) | The user's record stays clean. |
@@ -259,22 +302,22 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-LAYER-04 | Per-setting resolution in `overlay` (harness, cache: first wins; budgets: limit by limit; squawk: per key; sanitizers: all) | Core / Extended | `-1` = inherit, `0` = lifted, for budgets in annotations; `OptionalLong` plus `Budget.LIFTED` in the builder. |
 | F-LAYER-05 | `Overrides` has no method for schema, predicate, fallback, validator, or sanitizers | Core | The contract is enforced by absence. |
 | F-LAYER-06 | Same list, resolved at build time for annotations and at startup for config | Core | |
-| F-MODEL-01 | `model=` is one attempt; `escalation={@Step…}` is the list | Core | |
-| F-MODEL-02 | `@Step(attempts=)` | Core | Default 1. |
-| F-MODEL-03 | `@Step(priority=)`; `Step.priority(int)` | Extended | Give every step one or none (processor and `verify`). |
-| F-MODEL-04 | `@Step(rotate=)`; `Rotation` with `AtomicLong` per `Unit#method` | Extended | |
-| F-MODEL-05 | `@Step(id=)` plus `@SquishInclude("id") boolean m(contract params)` | Extended | A callable cannot be an annotation value. |
-| F-MODEL-06 | `@Step(provider=)` | Extended | |
-| F-MODEL-07 | `@Step(adapter=)` names a `config.adapters` entry | Extended | An unknown name is a `ConfigurationException` at call start. |
+| F-MODEL-01 | `model = …` is one attempt; `escalation = {@Step…}` is the list | Core | |
+| F-MODEL-02 | `@Step(attempts = …)` | Core | Default 1. |
+| F-MODEL-03 | `@Step(priority = …)`; `Step.priority(int)` | Extended | Give every step one or none (processor and `verify`). |
+| F-MODEL-04 | `@Step(rotate = …)`; `Rotation` with `AtomicLong` per `Unit#method` | Extended | |
+| F-MODEL-05 | `@Step(id = …)` plus `@SquishInclude("id") boolean m(contract params)` | Extended | A callable cannot be an annotation value. |
+| F-MODEL-06 | `@Step(provider = …)` | Extended | |
+| F-MODEL-07 | `@Step(adapter = …)` names a `config.adapters` entry | Extended | An unknown name is a `ConfigurationException` at call start. |
 | F-MODEL-08 | `@Params(...)` per step, level, or config | Core | Typed keys plus `extra`. |
-| F-MODEL-09 | `@Step(cache=)` with `Cache.SYSTEM`, `REQUEST`, `OFF`; `CacheSpec` for scope and options | Extended | |
-| F-MODEL-10 | `@Step(forwardRejected=)` | Extended | Forwarded output is capped at 4,000 characters. |
-| F-MODEL-11 | `@Step(retryTemperature=)` | Extended | `NaN` = none. |
+| F-MODEL-09 | `@Step(cache = …)` with `Cache.SYSTEM`, `REQUEST`, `OFF`; `CacheSpec` for scope and options | Extended | |
+| F-MODEL-10 | `@Step(forwardRejected = …)` | Extended | Forwarded output is capped at 4,000 characters. |
+| F-MODEL-11 | `@Step(retryTemperature = …)` | Extended | `NaN` = none. |
 | F-MODEL-12 | Engine behavior (conversation semantics, `repeated`, rate-limit skip) | Core | Conformance fixtures cover it. |
 | F-MODEL-13 | `SquishlingConfig.defaultModel` / `defaultEscalation` (setting one clears the other) | Core | |
 | F-HARN-01 | `Harness.ESCALATION` (default) | Core | |
 | F-HARN-02 | `Harness.SQUISHSUM` | Extended | Two virtual-thread requests (section 8). |
-| F-HARN-03 | `Harness.JUDGED_SQUISHSUM`; `@Squish(judge=@Step(...), judgeInstructions=…)` | Extended | |
+| F-HARN-03 | `Harness.JUDGED_SQUISHSUM`; `@Squish(judge = @Step(...), judgeInstructions = …)` | Extended | |
 | F-HARN-04 | `judgeType = JudgeType.JUDGMENT`, `minConfidence` | Extended | Needs an adapter whose `judgments()` is true. |
 | F-HARN-05 | `@SquishCompare boolean m(R a, R b, contract params)` | Extended | |
 | F-HARN-06 | `interface Harness<O>`, written against `Run<R>` primitives; options are a record validated at declaration | Extended | |
@@ -294,7 +337,7 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-SCHEMA-12 | The codec injects a required `type` string property (a one-value enum) into every branch of a sealed union; the value is the snake_case branch name, `@Wire` to rename | Core | Not a record component. A component named `type` is a `ConfigurationException` that says to rename its wire name with `@Wire`. Branch values must be distinct. |
 | F-SCHEMA-13 | A non-object root (`boolean`, `String`, `List<T>`, a sealed union, …) is wrapped by the engine as `{"value": …}` and unwrapped after validation | Core | The adapter always receives an object root. Error paths are relative to the declared schema (see section 5). |
 | F-VALID-01 | `@SquishValidate` method `(R, contract params)` | Core | Return `null`, `""`, empty list, or `true` to accept; `false` is a generic rejection. |
-| F-VALID-02 | `@SquishValidate(field="priority", describedAs="…")` method `(ComponentType value, contract params)` | Core, reshaped | The record is shared and has no inputs, so the rule sits on the unit. Every failing field is reported with the field name as prefix. |
+| F-VALID-02 | `@SquishValidate(field = "priority", describedAs = "…")` method `(ComponentType value, contract params)` | Core, reshaped | The record is shared and has no inputs, so the rule sits on the unit. Every failing field is reported with the field name as prefix. |
 | F-VALID-03 | Validator messages have `source = VALIDATOR`, never `modelDerived` | Core | |
 | F-VALID-04 | Exceptions from user methods propagate unwrapped | Core | |
 | F-FAIL-01 | `SquishlingException` hierarchy (section 8) | Core | Testing errors are `AssertionError`s. |
@@ -312,7 +355,7 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-FAIL-13 | `DisagreementException.candidates()` | Extended | |
 | F-INPUT-01 | Plain-data normalizer (section 9) | Core | `Squishable.toSquishling()` is the opt-in hook; `config.converter(Class, Function)` covers types you cannot edit. |
 | F-INPUT-02 | `Payload.build`: normalize, sanitize, serialize | Core (normalize, serialize), Extended (sanitize) | |
-| F-INPUT-03 | `@SquishSanitize`, `@Squishling(sanitize=…)` and `config.sanitizer` | Extended | Nodes only, never keys. |
+| F-INPUT-03 | `@SquishSanitize`, `@Squishling(sanitize = …)` and `config.sanitizer` | Extended | Nodes only, never keys. |
 | F-INPUT-04 | `Image`, `Document` values, plus recognition of `Path`, `InputStream`, signed `byte[]`, image `URI` | Extended | Explicit types replace Ruby duck typing. |
 | F-INPUT-05 | `maxFiles` (20), `maxFileBytes` (20 MB), `maxTotalFileBytes` (100 MB) | Extended | |
 | F-INPUT-06 | `@SquishContext` and `Overrides.context(...)` only | Core | |
@@ -323,7 +366,7 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-OBS-05 | `OuterLoopAgent` plus **capability interfaces** (`ReportSink`, `RejectionSink`, …) | Extended | An agent gets output only if it implements `ReportSink` (INV-22). |
 | F-OBS-06 | `System.Logger` | Core | Bridges to SLF4J without a dependency (section 10). |
 | F-OBS-07 | `Usage` record | Core | |
-| F-APPR-01 | `@Squish(apprenticeMode=@Apprentice(...))` plus `@SquishCompare`, `@SquishKey` methods | Extended | |
+| F-APPR-01 | `@Squish(apprenticeMode = @Apprentice(...))` plus `@SquishCompare`, `@SquishKey` methods | Extended | |
 | F-APPR-02 | `Outcome` enum | Extended | |
 | F-APPR-03 | `ApprenticeRunner.INLINE`, `THREAD` (a bounded virtual-thread executor), or an `Executor`; `Apprentice.drain()` | Extended | |
 | F-APPR-04 | `Squishling.recordOutcome(...)` | Extended | |
@@ -348,7 +391,7 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-TEST-04 | `Testing.assertNoLlmCall`, `assertLlmCalls`, `forbidProviderCalls` | Core | |
 | F-TEST-05 | Implement the abstract unit by hand, or `Testing.result(Class, Map)` and `Testing.error(...)` | Core | |
 | F-TEST-06 | `Testing.validate`, `fallbackFor`, `preview`, `validReplyFor`, `invalidReplyFor` | Core | |
-| F-TEST-07 | `withApprentice`, `captureApprentice`, `withChallenger`, `withChampion`, `step(arm=…)` | Extended | |
+| F-TEST-07 | `withApprentice`, `captureApprentice`, `withChallenger`, `withChampion`, `step(arm = …)` | Extended | |
 | F-VERIFY-01 | `Squishling.verify()` and `verifyOrThrow()` | Core | |
 | F-VERIFY-02 | The annotation processor's compile errors, plus a JUnit helper `SquishlingAssertions.assertValid()` | Core | The concept is "a CI-runnable check". |
 | F-CONC-01 | Section 8 | Core (rule), Extended (samples) | |
@@ -421,7 +464,7 @@ where it can be seen at compile time:
 | Non-record classes, non-sealed interfaces, abstract classes | The deriver cannot enumerate the members. |
 | A sealed interface with a non-record branch | Cannot carry a `type` discriminator (F-SCHEMA-12 covers object branches), so it is refused. |
 | `char`, `java.util.Date`, `Calendar` | No faithful JSON form. Use `String`, `Instant`, or `LocalDate`. |
-| `strict=false` | There is no such switch. A raw schema that is not strict fails `SchemaStrictness` at build. |
+| `strict = false` | There is no such switch. A raw schema that is not strict fails `SchemaStrictness` at build. |
 | A `@Pattern` using Java-only syntax (possessive quantifiers, atomic groups, inline flags, `\A`, `\Z`, `\h`, POSIX classes, `\Q..\E`) | INV-05; `EcmaPattern` names the schema path. |
 | Jackson, Gson, or JAXB annotations | Ignored on purpose. The processor warns, because the wire name would differ from the author's expectation. |
 
@@ -445,19 +488,22 @@ so bean serializers do not walk it) holding `value()`, `squished()`, `callId()`,
 
 The generated `triage(...)` is a thin call into one engine entry point. It never contains routing logic.
 
-```
+```text
 call triage(args)
- 1. frame = Routing.current(unit, method)          // internal; thread-local on 21
- 2. if frame says "inside this method's own predicate/fallback/purpose": run @SquishImpl directly   (F-ROUTE-05)
- 3. if no @SquishImpl            -> LLM path                                   (F-ROUTE-02)
- 4. else if @SquishWhen(args)    -> LLM path                                   (F-ROUTE-01; raw args)
- 5. else run @SquishImpl(args, handoff)   // the code path gets the args as passed: no payload is built
-      handoff.squish(o)          -> LLM path with Overrides o                  (F-ROUTE-03)
-      throws declared rescue     -> handoff as if squish(), error as context   (F-ROUTE-04)
-      returns R                  -> validate (INV-04), squished = false
- LLM path (every "-> LLM path" above): first build the Payload on the caller's thread (normalize, sanitize,
-      serialize; INV-14; F-INPUT-03), then the harness. Only this path can raise InputRejectedError.
- 6. LLM path failure (InvalidOutput, LLM) -> @SquishFallback(error, args) -> validate, squished = false
+ 1. frame = Routing.current(unit, method)    // internal; a ThreadLocal on Java 21
+ 2. if the call is inside this method's own predicate, fallback, or purpose:
+      run @SquishImpl directly (F-ROUTE-05)
+ 3. if there is no @SquishImpl: LLM path (F-ROUTE-02)
+ 4. else if @SquishWhen(args): LLM path with the raw args (F-ROUTE-01)
+ 5. else run @SquishImpl(args, handoff), which gets the args as passed (no payload is built):
+      handoff.squish(o)      -> LLM path with Overrides o (F-ROUTE-03)
+      throws a declared rescue -> handoff as if squish(), with the error as context (F-ROUTE-04)
+      returns R              -> validate (INV-04), squished = false
+ LLM path (every "LLM path" above): first build the Payload on the caller's thread
+      (normalize, sanitize, serialize; INV-14; F-INPUT-03), then run the harness.
+      Only this path can raise InputRejectedError.
+ 6. LLM path failure (InvalidOutput, LLM): @SquishFallback(error, args), then validate
+      with squished = false
 ```
 
 - **Predicate.** It runs before the code and sees the raw arguments (F-INPUT-03). It is decided once, and it is a
@@ -481,11 +527,28 @@ call triage(args)
 ## 7. Escalation, harness, params and cache
 
 ```java
-public record Step(String model, int attempts, OptionalInt priority, Boolean rotate, String id,
-                   String provider, String adapter, Params params, CacheSpec cache,
-                   Boolean forwardRejected, Double retryTemperature) {
-    public static Step of(String model) { ... }            // a bare model name is a shorthand
-    public Step attempts(int n) { ... }                    // wither-style builder methods
+public record Step(
+        String model,
+        int attempts,
+        OptionalInt priority,
+        @Nullable Boolean rotate,
+        @Nullable String id,
+        @Nullable String provider,
+        @Nullable String adapter,
+        @Nullable Params params,
+        @Nullable CacheSpec cache,
+        @Nullable Boolean forwardRejected,
+        @Nullable Double retryTemperature) {
+
+    // A bare model name is a shorthand.
+    public static Step of(String model) {
+        // ...
+    }
+
+    // Wither-style builder methods.
+    public Step attempts(int attempts) {
+        // ...
+    }
 }
 ```
 
@@ -513,7 +576,7 @@ public record Step(String model, int attempts, OptionalInt priority, Boolean rot
 
 ## 8. Errors and async/cancellation/threads
 
-```
+```text
 SquishlingException  (extends RuntimeException)
 ├── ConfigurationException
 │   ├── RequestRejectedException   providerStatus(), providerCode()
@@ -593,8 +656,11 @@ name, or URL is ever quoted.
 **Files.** `Image` and `Document` are final classes, **not records**, so a bean or record serializer never walks them:
 
 ```java
-Image.fromPath(Path.of("receipt.png"));   Image.ofUrl(URI.create("https://…/a.png"), "image/png");   // never downloaded
-Document.fromPath(Path.of("contract.pdf"));   Document.fromBytes(bytes, "application/pdf");
+Image receipt = Image.fromPath(Path.of("receipt.png"));
+// The URL is never downloaded.
+Image photo = Image.fromUrl(URI.create("https://example.com/a.png"), "image/png");
+Document contract = Document.fromPath(Path.of("contract.pdf"));
+Document scan = Document.fromBytes(bytes, "application/pdf");
 ```
 
 The bytes are held in a `transient` field behind a package-private holder, and `toString()` reads
@@ -641,21 +707,30 @@ Spring's `MultipartFile` is recognized by the starter's converter.
 loads it (INV-25). It contains `ScriptedAdapter`, a real `Adapter` registered through the same `Adapters` registry.
 
 ```java
-@Test void routineTicketsNeverCallTheModel() {
-    var llm = ScriptedAdapter.install();                       // sets the adapter on the test runtime
+@Test
+void routineTicketsNeverCallTheModel() {
+    // Sets the scripted adapter on the test runtime.
+    ScriptedAdapter.install();
     var triager = new TicketTriager_Squished("free");
 
-    Testing.assertNoLlmCall(() -> assertEquals(Priority.LOW, triager.triage("password reset").priority()));
+    Testing.assertNoLlmCall(
+            () -> assertThat(triager.triage("password reset").priority()).isEqualTo(Priority.LOW));
 }
 
-@Test void escalatesPastARateLimit() {
+@Test
+void escalatesPastARateLimit() {
     var llm = ScriptedAdapter.install();
-    llm.script(s -> s
-        .step(1).fail(Failure.RATE_LIMIT.retryAfter(Duration.ofSeconds(30)))
-        .step(2).reply(new Triage(Priority.HIGH, "api", null)));       // a record is encoded by the real codec
-    var t = new TicketTriager_Squished("enterprise").triage("API is down");
-    assertEquals(Priority.HIGH, t.priority());
-    assertEquals("claude-sonnet-5-5", llm.requests().get(1).model());
+    llm.script(
+            script -> {
+                script.step(1).fail(Failure.RATE_LIMIT.retryAfter(Duration.ofSeconds(30)));
+                // A record reply is encoded by the real codec.
+                script.step(2).reply(new Triage(Priority.HIGH, "api", null));
+            });
+
+    var result = new TicketTriager_Squished("enterprise").triage("API is down");
+
+    assertThat(result.priority()).isEqualTo(Priority.HIGH);
+    assertThat(llm.requests().get(1).model()).isEqualTo("claude-sonnet-5-5");
 }
 ```
 
@@ -691,7 +766,7 @@ initializers (enum constants) run. That is the one stated limit on "runs no user
 | Check | Error |
 |---|---|
 | A `@Squish` method that is concrete, `final`, `private`, or `static` | Put code in a `@SquishImpl` method. |
-| A companion method that binds to no `@Squish` method, or to an ambiguous one | Name it with `of=`. |
+| A companion method that binds to no `@Squish` method, or to an ambiguous one | Name it with `of = …`. |
 | A companion with the wrong parameters or return type | Shows the expected signature. |
 | `@SquishFallback` with a `Handoff` parameter | A fallback cannot hand off (F-ROUTE-03). |
 | `model` and `escalation` both declared; `provider` without `model` | F-LAYER-01, F-LAYER-03. |
@@ -787,6 +862,151 @@ Builder users supply their own.
 
 **Positioning.** Squishling sits **on top of** Spring AI and LangChain4j (as adapters), not in competition with their clients. Its
 difference is the hardening path, escalation, and experiments.
+
+### Tooling and style
+
+Everything here is **development-only**: none of it is a runtime dependency, none of it appears in the Dependency budget's required
+rows, and none of it ships in an artifact (P10, INV-26). It is the Java equivalent of the Ruby gem's `bundle exec rake` plus the exhale
+gate. Style follows the ecosystem, not a house rule: **google-java-format in its AOSP profile**, which is the Google Java style with
+**4-space indentation** (8 for continuations) and a 100-column limit. The 2-space Google profile is the same tool and was the
+alternative. AOSP wins because 4 spaces is what the JDK, Spring, Jakarta, and JUnit sources use, so a contributor from the Spring side
+(the likeliest adopters, F-ADAPT-08) finds nothing unfamiliar, and because annotation-heavy declarations (`@Squishling(...)` with nested
+`@Step`s) stay readable one level deeper. Every Java block in this spec is written as that formatter leaves it.
+
+| Concern | Choice: tools, strictness, thresholds | Why |
+|---|---|---|
+| Formatter | **Spotless** running **google-java-format** with `.aosp()`: 4-space indent, 8-space continuation, 100 columns, imports in one ASCII-sorted block with statics first, no wildcards, unused imports removed. CI runs `./gradlew spotlessCheck` and fails on a diff. Fix with `./gradlew spotlessApply`. `.editorconfig` mirrors it for editors, and Kotlin-DSL build files use `ktlint` through Spotless's `kotlinGradle` step. | One formatter with no options to argue about. Spotless gives a check mode and a pinned version through one Gradle task. |
+| Linter and static analysis | **Error Prone** with every default warning promoted to an error (`javac -Werror`), plus `SuppressWarningsWithoutExplanation`, `WildcardImport`, and `MissingSummary` as errors. `-Xlint:all` on javac, `-Xdoclint:all` on `javadoc`. Generated sources are skipped (`disableWarningsInGeneratedCode`; the processor stamps `@Generated`). **No Checkstyle**: its Google ruleset overlaps google-java-format and its indentation rules disagree with the AOSP profile, so a second tool would contradict the first. | Error Prone finds real bugs at compile time and cannot disagree with the formatter. A suppression needs a comment (see the conventions below). |
+| Type and nullability checking | **NullAway** (an Error Prone plugin) as an error with `OnlyNullMarked=true` and `CheckOptionalEmptiness=true`. Every package is `@NullMarked` (JSpecify) through `package-info.java`, and `@Nullable` is JSpecify's only. javac `--release 21`, with `-Xlint:all -Werror`. `org.jspecify:jspecify` is `compileOnly` (annotations only, ignored by the JVM when absent), so the Dependency budget is unchanged. JSpecify generics mode stays off until the build toolchain is JDK 22+. | Null is the failure mode a strict-schema library must not leak, and section 5 already needs a runtime-retained `Nullable`. JSpecify's is the one reflection can read. |
+| Test framework | **JUnit 5** (Jupiter) with **AssertJ** (`assertThat`) and no mocking library. Tests install the scripted adapter (F-TEST-01) through `squishling-junit5`'s `@ExtendWith(SquishlingExtension.class)`: a fresh `ScriptedAdapter` per test, real provider calls forbidden, `Testing.reset()` afterwards. Unit tests make no network call. | This is the framework adopters use, and dogfooding the extension proves it. The scripted adapter is a real `Adapter`, so nothing else needs mocking. |
+| Property or fuzz tests | **jqwik** (`@Property(tries = 1000)`, a JUnit Platform engine) in `check`. Targets: the JSON parser and writer round trip, the reply parser (fenced blocks, trailing text), `SchemaDeriver` (over generated records and sealed unions, the result is always strict: INV-01), `EcmaPattern` (accepted syntax, and agreement with the ECMA-262 fixtures: INV-05), wire-name conversion (idempotent, `@Wire` wins), and the normalizer's depth cap. **Jazzer** (`@FuzzTest`) runs the JSON parser and `EcmaPattern` in a nightly CI job, outside `check`. | The parser and the validator take model output, which is untrusted input. Generated inputs find what examples miss. |
+| Conformance runner | `ConformanceSuite` is a JUnit 5 `@TestFactory` (tag `conformance`) that walks `conformance/**/*.json`, a git submodule pinned to the spec version. Each fixture is one `DynamicTest` named by its `id`: it builds the `Definition`, scripts a `ScriptedAdapter` from `script`, runs the call, and diffs `expect`, including the system prompt, the user-message JSON, and the strict schema. A second test fails if a Core ID has no fixture that `covers` it. Java-only cases live in `src/test/resources/conformance-local/`, and none may be skipped. | Wire parity with the reference is tested, not assumed (guide section 8). |
+| Coverage | **JaCoCo** (0.8.14 or later, which reads Java 25 class files) through `jacocoTestCoverageVerification`: **90% line and 85% branch** overall, **95% line** for `dev.squishling.json`, `EcmaPattern`, `SchemaDeriver`, and `Payload`. Generated `*_Squished` and `*_Meta` classes are excluded. The floor lives in `build.gradle.kts`, and it is never lowered to get green. | Matches the Ruby gem's 90% line floor. The parsing and validating code carries the invariants, so it gets the stricter one. |
+| Duplication and complexity | Duplication: **PMD CPD** through `de.aaschmid.cpd`, `minimumTokenCount = 100` (about 10 to 15 lines), main and test sources both, as `bin/exhale dry --include-tests` does. Complexity: **PMD 7** rules `CyclomaticComplexity` (method level 10), `CognitiveComplexity` (15), and `NPathComplexity` (200) as failures in `pmdMain`. | The Ruby CI's exhale gate, with a named tool and numbers. The whole codebase is swept, not only the diff. |
+| Supply chain | Gradle **dependency locking** (`gradle.lockfile`, all configurations) and `gradle/verification-metadata.xml` (SHA-256 plus PGP). Audit: **OSV-Scanner** on the lockfile (`osv-scanner scan source --lockfile=gradle.lockfile`), in its own CI job on every PR and weekly, so `check` stays offline. Licenses: `com.github.jk1.dependency-license-report` `checkLicense` against an allow-list (Apache-2.0, MIT, BSD, EPL-2.0). Reproducible archives (`isReproducibleFileOrder`, no timestamps). The built artifacts are smoke-tested from a clean checkout (`smokeTest`: publish to a local repo, then a scratch consumer resolves them and calls `verify()`, once on the classpath and once on the module path). | OSV needs no API key and reads Gradle lockfiles. A locked, checksummed build means a dependency cannot change under the project, and a smoke test catches a broken `module-info` or a missing `ServiceLoader` entry. |
+| CI matrix | GitHub Actions: **JDK 21** (the minimum) and **JDK 25** (the latest LTS) by **ubuntu**, **macos**, and **windows**, using Temurin. Separate jobs: `audit` (OSV, weekly and per PR), `fuzz` (Jazzer, nightly), and `live` (manual, with keys: `./gradlew liveExamples`, kept apart from CI like Ruby's `examples/`). `.gitattributes` pins LF line endings. | The two JDKs bound the supported range (section 8, ScopedValue). Windows catches path and line-ending mistakes in the file pipeline. |
+| One command | **`./gradlew check`**: `spotlessCheck`, compile with Error Prone and NullAway, unit, property, and conformance tests, `jacocoTestCoverageVerification`, `pmdMain`, `cpdCheck`, `checkLicense`, `javadoc`, `docsSnippets`, and `smokeTest`. It needs no network and no key beyond a warm dependency cache. | The equivalent of `bundle exec rake`. Contributors run one thing, and CI runs the same thing. |
+
+**Configuration sketch.** The key lines only. `.editorconfig`:
+
+```ini
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.java]
+indent_style = space
+indent_size = 4
+ij_continuation_indent_size = 8
+max_line_length = 100
+
+[*.kts]
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml}]
+indent_style = space
+indent_size = 2
+```
+
+`build.gradle.kts` (formatted by `ktlint`; the module's plugins, repositories, and publishing are omitted):
+
+```kotlin
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+spotless {
+    java {
+        target("src/**/*.java")
+        googleJavaFormat(libs.versions.googleJavaFormat.get()).aosp()
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.release = 21
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+    options.errorprone {
+        disableWarningsInGeneratedCode = true
+        error("NullAway", "SuppressWarningsWithoutExplanation", "WildcardImport", "MissingSummary")
+        option("NullAway:OnlyNullMarked", "true")
+        option("NullAway:CheckOptionalEmptiness", "true")
+    }
+}
+
+tasks.test {
+    useJUnitPlatform()
+}
+
+tasks.jacocoTestCoverageVerification {
+    violationRules {
+        rule {
+            limit {
+                counter = "LINE"
+                minimum = "0.90".toBigDecimal()
+            }
+            limit {
+                counter = "BRANCH"
+                minimum = "0.85".toBigDecimal()
+            }
+        }
+    }
+}
+
+cpd {
+    minimumTokenCount = 100
+}
+
+// The one command: `./gradlew check`.
+tasks.check {
+    dependsOn(
+        tasks.jacocoTestCoverageVerification,
+        tasks.javadoc,
+        "checkLicense",
+        "docsSnippets",
+        "smokeTest",
+    )
+}
+```
+
+`package-info.java` in every package:
+
+```java
+@NullMarked
+package dev.squishling.engine;
+
+import org.jspecify.annotations.NullMarked;
+```
+
+**Style conventions** (the ones that follow from this spec's API)
+
+- **Units and entry points.** A unit is an `UpperCamelCase` noun (`TicketTriager`, `InvoiceExtractor`), a policy base ends in `Policy`
+  (`SupportPolicy`), and an entry point is a `lowerCamelCase` verb (`triage`, `extract`). A companion method is named for what it
+  decides (`needsModel`, `routine`, `enterpriseNeverLow`), never `when`, `impl`, or `validate`. Generated types are
+  `<Unit>_Squished` and `<Unit>_Meta`, the one underscore name, following Dagger's convention. They are `@Generated`, never edited by
+  hand, and skipped by the formatter and Error Prone.
+- **Wire names.** A Java identifier is never written in `snake_case` to mimic the wire: the codec derives `ticket_text` from `ticketText` and
+  `in_progress` from `IN_PROGRESS` (P11). Write `@Wire("x")` only where the wire name must differ, and give it a test that pins the name
+  against a fixture. Enum constants and `static final` fields are `UPPER_SNAKE_CASE`.
+- **Nullability.** `@NullMarked` per package, JSpecify's `@Nullable` only (other `Nullable` annotations may be invisible to reflection, section 5).
+  `Optional` appears in result records, where it is a wire shape, and nowhere in parameters or fields of engine code.
+- **Test names.** A test method is a `lowerCamelCase` sentence about behavior with no `test` prefix (`routineTicketsNeverCallTheModel`,
+  `escalatesPastARateLimit`). A property is named for the law it checks (`roundTripsEveryTree`). A conformance fixture `id` is dotted kebab
+  case (`escalation.rate-limit-skips-step`) and is the test's display name. Assertions are AssertJ `assertThat` with static imports.
+- **Suppressions are narrow and explained.** `@SuppressWarnings` goes on the smallest declaration or local variable, one check per annotation,
+  with a comment on the line above that gives the reason and, where one applies, the invariant or issue (`// Safe: the codec checked it (INV-04).`). Error Prone enforces the comment (`SuppressWarningsWithoutExplanation`). PMD uses `// NOPMD: reason`, and CPD uses
+  `// CPD-OFF: reason` with a closing `// CPD-ON`. A check is turned off for the whole build only in `build.gradle.kts`, with a comment, in
+  a reviewed change.
+- **Comments in code.** A comment sits on its own line above the code, never trailing and never aligned in a column, because the formatter
+  does not keep alignment. This applies to the snippets in this spec too.
+- **Never trade the gate for green.** Do not delete an assertion, mark a test `@Disabled`, lower a coverage or complexity threshold, or
+  catch and swallow an exception to pass `check`. This is the same rule as the Ruby `AGENTS.md`.
+- **Docs are tested.** Java snippets in the port's README and `docs/` are extracted and compiled against core in CI (`docsSnippets`, part of
+  `check`). The snippets in this spec are illustrative and are not compiled.
 
 ## 14. Invariant conformance
 
