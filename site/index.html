@@ -222,8 +222,6 @@
   .starbtn { display: inline-flex; align-items: center; gap: 0.4rem; margin-left: auto; font-size: 0.85rem; font-weight: 600; color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.75rem; background: var(--card); }
   .starbtn:hover { border-color: var(--accent); color: var(--accent); }
   .starbtn b { font-weight: 600; color: var(--muted); border-left: 1px solid var(--line); padding-left: 0.45rem; }
-  .langbar-label { display: none; }
-  .langbar-label-unused { font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0; }
   .langbtns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .langbtns button { font: inherit; font-size: 0.85rem; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem; }
   .langbtns button small { color: var(--muted); font-size: 0.72rem; }
@@ -254,7 +252,6 @@
 
 <nav class="langbar" aria-label="Site header">
   <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-mascot.webp" width="30" height="24" alt=""><span>Squishling</span></a>
-  <p class="langbar-label">Language</p>
   <div class="langbtns" role="group" aria-label="Language">
     <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.10.1</small></button>
     <button type="button" data-lang="java" aria-pressed="false">Java <small>(proposed)</small></button>
