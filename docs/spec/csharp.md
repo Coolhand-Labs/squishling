@@ -68,8 +68,9 @@ the class, the target is inferred. With several, it is required (diagnostic `SQZ
 **The unit's three layers.**
 
 ```csharp
-// Policy and result type: one declaration (Stage A is only this)
-[Squishling]                                  // optional if nothing is shared
+// Policy and result type: one declaration (Stage A is only this).
+// [Squishling] is optional if nothing is shared.
+[Squishling]
 [Step("claude-haiku-4-5", Attempts = 2)]
 public sealed partial class TicketTriager
 {
@@ -89,7 +90,8 @@ supported, and `base.X(...)` is `super` (one call, section 8.3).
 [Squawk(nameof(Report), On = SquawkOn.Rejections | SquawkOn.Final)]
 public abstract partial class SupportUnit
 {
-    protected ValueTask Report(SquawkReport r) { /* ... */ return default; }
+    // Forward the report to your own sink.
+    protected ValueTask Report(SquawkReport r) => ValueTask.CompletedTask;
 }
 ```
 
@@ -99,14 +101,15 @@ field. The generator reads the named members only and never enumerates fields. T
 (section 9) and is read on the caller's thread when the call starts.
 
 ```csharp
-[SquishContext] public string CustomerTier { get; }
+[SquishContext]
+public string CustomerTier { get; }
 ```
 
 **Getting the runtime.** The generated code reaches the engine (`ISquishRuntime`: adapters, config, rotation counts)
 in this order:
 
 1. A runtime attached to the instance (`unit.With(runtime)`, or the one `AddSquished<T>()` attaches when DI builds the unit).
-2. The ambient `SquishRuntime.Current` (an `AsyncLocal` scope: `using var _ = SquishRuntime.Use(rt)`; the test helpers use it).
+2. The ambient `SquishRuntime.Current` (an `AsyncLocal` scope: `using IDisposable scope = SquishRuntime.Use(rt)`; the test helpers use it).
 3. `SquishRuntime.Default`, set once at startup by `AddSquishling` (or `SquishRuntime.SetDefault`). It can be set once.
 
 With none of them, the call raises `SquishConfigurationException`. So `new TicketTriager(...)` works in a script, and DI works
@@ -129,12 +132,19 @@ using Squishling;
 
 namespace Support;
 
-public enum Priority { Low, Medium, High }          // wire: "low" | "medium" | "high"
+// Wire values: "low" | "medium" | "high".
+public enum Priority
+{
+    Low,
+    Medium,
+    High,
+}
 
 public sealed record Triage(
     Priority Priority,
     string Team,
-    [property: Description("Anything unusual, or null.")] string? Note);   // string? => nullable, key still required
+    // string? makes the value nullable; the key is still required.
+    [property: Description("Anything unusual, or null.")] string? Note);
 
 [Squishling(MaxTotalOutputTokens = 25_000)]
 [Step("claude-haiku-4-5", Attempts = 2)]
@@ -142,44 +152,70 @@ public sealed record Triage(
 [Param("temperature", 0)]
 public sealed partial class TicketTriager(string customerTier)
 {
-    [SquishContext] public string CustomerTier { get; } = customerTier;
+    [SquishContext]
+    public string CustomerTier { get; } = customerTier;
 
     [Squish("Assign a priority and a team to a support ticket.")]
     public partial Task<Triage> TriageAsync(string ticketText, CancellationToken ct = default);
 
-    [SquishValidate]                                   // runs on schema-valid LLM output only
-    Check EnterpriseNeverLow(Triage result) =>
+    // Runs on schema-valid LLM output only.
+    [SquishValidate]
+    private Check EnterpriseNeverLow(Triage result) =>
         CustomerTier == "enterprise" && result.Priority == Priority.Low
             ? "enterprise tickets are never low"
             : Check.Ok;
 
-    [SquishFallback]                                   // absorbs InvalidOutputException and LlmException
-    Triage Fallback(SquishlingException error) => new(Priority.Medium, "support", null);
+    // Absorbs InvalidOutputException and LlmException. Declare a SquishlingException
+    // parameter to inspect the error; the engine fills it by type.
+    [SquishFallback]
+    private static Triage Fallback() => new(Priority.Medium, "support", null);
 }
 ```
 
 ```csharp
+// Inside an async method that has a CancellationToken named ct.
 var triager = new TicketTriager("enterprise");
-Triage t = await triager.TriageAsync("Checkout is down", ct);
-t.Priority;                                            // Priority.High
+Triage triage = await triager.TriageAsync("Checkout is down", ct);
+Console.WriteLine(triage.Priority); // High
 
-Squished<Triage> d = await triager.TriageDetailedAsync("Checkout is down", ct);   // P12 sibling
-d.IsSquished;                                          // true
+// The P12 sibling returns the same value with its metadata.
+Squished<Triage> detailed = await triager.TriageDetailedAsync("Checkout is down", ct);
+Console.WriteLine(detailed.IsSquished); // True
 ```
 
 ### Stage B: hardened (additive)
 
-Nothing above changes. These members are added, and callers do not change:
+Nothing above changes. Only the lines marked `added` are new, and callers do not change:
 
 ```csharp
+using System.ComponentModel;
+using System.Text.RegularExpressions; // added
+using Squishling;
+
+namespace Support;
+
+// ... Priority and Triage are unchanged ...
+
+[Squishling(MaxTotalOutputTokens = 25_000)]
+[Step("claude-haiku-4-5", Attempts = 2)]
+[Step("claude-sonnet-5-5")]
+[Param("temperature", 0)]
+public sealed partial class TicketTriager(string customerTier)
+{
+    // ... the Stage A members are unchanged ...
+
+    // added
     [GeneratedRegex("password reset|invoice copy", RegexOptions.IgnoreCase)]
     private static partial Regex Routine();
 
-    [SquishWhen]                                       // decided BEFORE the implementation runs
-    bool NeedsModel(string ticketText) => !Routine().IsMatch(ticketText);
+    // added: decided BEFORE the implementation runs
+    [SquishWhen]
+    private static bool NeedsModel(string ticketText) => !Routine().IsMatch(ticketText);
 
-    [SquishImpl]                                       // the deterministic path
-    Triage TriageRoutine(string ticketText) => new(Priority.Low, "support", null);
+    // added: the deterministic path
+    [SquishImpl]
+    private static Triage TriageRoutine() => new(Priority.Low, "support", null);
+}
 ```
 
 Both paths return `Triage`. A hand-built value is round-tripped through the schema (INV-04, section 5.9). So
@@ -198,11 +234,11 @@ public sealed partial class InvoiceReader
     public partial Task<InvoiceData> ReadAsync(string vendor, string document, CancellationToken ct = default);
 
     [SquishImpl]
-    async Task<InvoiceData> ParseAsync(string vendor, string document, Handoff<InvoiceData> handoff)
+    private static async Task<InvoiceData> ParseAsync(string vendor, string document, Handoff<InvoiceData> handoff)
     {
         try
         {
-            var invoice = VendorFormats.For(vendor).Parse(document);
+            VendorInvoice invoice = VendorFormats.For(vendor).Parse(document);
             return new InvoiceData(invoice.Number, invoice.Total);
         }
         catch (ParseException e)
@@ -210,7 +246,8 @@ public sealed partial class InvoiceReader
             return await handoff.SquishAsync(new()
             {
                 AppendToPurpose = ["The parser failed; the error is in the context."],
-                Context = { ["parse_error"] = e },     // an exception is sent as class and message only
+                // An exception is sent as class and message only.
+                Context = { ["parse_error"] = e },
             });
         }
     }
@@ -440,11 +477,16 @@ C# collapses Ruby's `optional` into the nullable annotation, and so does the sch
 public sealed record Triage(Priority Priority, string Team, string? Note);
 ```
 ```json
-{ "type": "object",
-  "properties": { "priority": {"type":"string","enum":["low","medium","high"]},
-                  "team":     {"type":"string"},
-                  "note":     {"anyOf":[{"type":"string"},{"type":"null"}]} },
-  "required": ["priority","team","note"], "additionalProperties": false }
+{
+  "type": "object",
+  "properties": {
+    "priority": { "type": "string", "enum": ["low", "medium", "high"] },
+    "team": { "type": "string" },
+    "note": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+  },
+  "required": ["priority", "team", "note"],
+  "additionalProperties": false
+}
 ```
 
 `string? Note` makes the key required with a nullable value. A non-nullable `string Team` cannot be `null`: the reader
@@ -457,8 +499,11 @@ Nested records become inline objects, or `$ref` into `$defs` when a type is used
 Every `$defs` target is strict.
 
 ```csharp
-public sealed record Category(string Name, IReadOnlyList<Category> Children);   // recursive
-public sealed record Chain(string Label, Chain? Next);                           // recursive, nullable
+// Recursive.
+public sealed record Category(string Name, IReadOnlyList<Category> Children);
+
+// Recursive, with a nullable terminating path.
+public sealed record Chain(string Label, Chain? Next);
 ```
 
 The schema is `{"$ref":"#/$defs/Category","$defs":{"Category":{...,"properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Category"}}}}}}`
@@ -533,9 +578,9 @@ So `^`/`$` anchor the whole string and never a line (INV-05). The whole-string r
 
 The generated wrapper handles every return the same way:
 
-```
+```text
 LLM reply text -> JsonDocument -> schema validate -> T.Read(...) -> field checks -> [SquishValidate] -> T
-[SquishImpl] / [SquishFallback] T -> T.Write(...) -> schema validate -> T.Read(...) -> T      (no [SquishValidate])
+[SquishImpl] / [SquishFallback] T -> T.Write(...) -> schema validate -> T.Read(...) -> T (no [SquishValidate])
 ```
 
 The deterministic path serializes the value it was given with the same generated writer, validates the JSON against
@@ -550,8 +595,15 @@ For every `[Squish] public partial Task<T> XAsync(...)` the generator also emits
 `public Task<Squished<T>> XDetailedAsync(...)` with the same parameters. `XAsync` is `(await XDetailedAsync(...)).Value`.
 
 ```csharp
-public sealed record Squished<T>(T Value, bool IsSquished, string CallId, string? RequestId,
-                                 Usage Usage, string? Model, string? Provider, IReadOnlyList<string> Models);
+public sealed record Squished<T>(
+    T Value,
+    bool IsSquished,
+    string CallId,
+    string? RequestId,
+    Usage Usage,
+    string? Model,
+    string? Provider,
+    IReadOnlyList<string> Models);
 ```
 
 `IsSquished` is true when the LLM produced the value and false for `[SquishImpl]` and `[SquishFallback]`. `RequestId` names
@@ -582,20 +634,31 @@ generated body. A `[SquishWhen]` without a `[SquishImpl]` is `SQZ0017` (nothing 
 **Handoff.**
 
 ```csharp
+// Signatures only: bodies are generated or elided.
 public sealed class Handoff<T>
 {
-    public Task<T> SquishAsync(HandoffOptions? options = null);   // uses the call's CancellationToken
+    // Uses the call's CancellationToken.
+    public Task<T> SquishAsync(HandoffOptions? options = null);
 }
 
 public sealed record HandoffOptions
 {
     public string? Purpose { get; init; }
     public IReadOnlyList<string> AppendToPurpose { get; init; } = [];
-    public SquishContext Context { get; } = new();                // string -> plain data, INV-16
+
+    // string -> plain data (INV-16).
+    public SquishContext Context { get; } = new();
+
     public string? Model { get; init; }
-    public IReadOnlyList<Step>? Steps { get; init; }              // replaces, never merges (F-LAYER-01)
+
+    // Replaces, never merges (F-LAYER-01).
+    public IReadOnlyList<Step>? Steps { get; init; }
+
     public string? Provider { get; init; }
-    public IReadOnlyDictionary<string, object?>? Params { get; init; }   // merges key by key
+
+    // Merges key by key.
+    public IReadOnlyDictionary<string, object?>? Params { get; init; }
+
     public CacheSetting? Cache { get; init; }
     public HarnessSetting? Harness { get; init; }
     public long? MaxTotalOutputTokens { get; init; }
@@ -629,8 +692,16 @@ public sealed record Step(string Model)
     public CacheSetting? Cache { get; init; }
     public bool ForwardRejected { get; init; } = true;
     public double? RetryTemperature { get; init; }
-    public Func<SquishInputs, bool>? IncludeWhen { get; init; }       // builder form
-    public static implicit operator Step(string model) => new(model);  // a bare model name is a one-attempt step
+
+    // Builder form of IncludeWhen.
+    public Func<SquishInputs, bool>? IncludeWhen { get; init; }
+
+    // A bare model name is a one-attempt step.
+    [SuppressMessage(
+        "Usage",
+        "CA2225:Operator overloads have named alternates",
+        Justification = "A model-name literal is the intended spelling of a one-attempt step.")]
+    public static implicit operator Step(string model) => new(model);
 }
 ```
 
@@ -647,10 +718,18 @@ squawk and squawk_on resolve independently; sanitizers all run.
 ### 7.3 Harness options as records
 
 ```csharp
-public enum HarnessKind { Escalation, Squishsum, JudgedSquishsum }
+public enum HarnessKind
+{
+    Escalation,
+    Squishsum,
+    JudgedSquishsum,
+}
+
 public sealed record JudgedSquishsumOptions
 {
-    public Step? Judge { get; init; }                 // else the escalation's next stage
+    // Else the escalation's next stage.
+    public Step? Judge { get; init; }
+
     public JudgeType Type { get; init; } = JudgeType.Chat;
     public double MinConfidence { get; init; } = 0.8;
     public string? JudgeInstructions { get; init; }
@@ -671,19 +750,24 @@ custom harness is `[Harness("my-harness")]` with options bound from named argume
 Same Definition, for dynamic cases (units built from configuration, library code, tests):
 
 ```csharp
+var routine = new Regex("password reset|invoice copy", RegexOptions.IgnoreCase);
+string tier = "enterprise";
+
 SquishMethod<TriageInput, Triage> triage = SquishMethod.Define<TriageInput, Triage>("TicketTriager#Triage")
     .Purpose("Assign a priority and a team to a support ticket.")
     .Steps(new Step("claude-haiku-4-5") { Attempts = 2 }, "claude-sonnet-5-5")
     .Param("temperature", 0)
     .MaxTotalOutputTokens(25_000)
     .Context("customer_tier", () => tier)
-    .When(i => !Routine.IsMatch(i.TicketText))
-    .Implementation(i => new Triage(Priority.Low, "support", null))
-    .Validate((r, i) => tier == "enterprise" && r.Priority == Priority.Low ? "enterprise tickets are never low" : Check.Ok)
-    .Fallback((e, i) => new Triage(Priority.Medium, "support", null))
+    .When(input => !routine.IsMatch(input.TicketText))
+    .Implementation(_ => new Triage(Priority.Low, "support", null))
+    .Validate((result, _) => tier == "enterprise" && result.Priority == Priority.Low
+        ? "enterprise tickets are never low"
+        : Check.Ok)
+    .Fallback((_, _) => new Triage(Priority.Medium, "support", null))
     .Build(runtime);
 
-Triage t = await triage.InvokeAsync(new TriageInput(text), ct);
+Triage triaged = await triage.InvokeAsync(new TriageInput(text), ct);
 ```
 
 `TriageInput` is a record: its properties are the arguments (snake_case on the wire), and every callback gets it as a typed value (P5).
@@ -695,7 +779,7 @@ semantics the attributes lack.
 
 ### 8.1 Exception hierarchy
 
-```
+```text
 SquishlingException : Exception
 ├── SquishConfigurationException        never retried, escalated, or given to a fallback
 │   ├── RequestRejectedException        ProviderStatus, ProviderCode
@@ -795,8 +879,9 @@ Lines: debug when a call routes to the LLM; warnings on escalation and fallback.
 ### 10.2 Squawk
 
 ```csharp
+// r.Output is the raw text or null, r.Error is null if accepted, and r.Metadata is the SquawkMetadata.
 [Squawk(nameof(Report), On = SquawkOn.Rejections | SquawkOn.Final)]
-ValueTask Report(SquawkReport r)       // r.Output (raw text or null), r.Error (null if accepted), r.Metadata
+private ValueTask Report(SquawkReport r) => ValueTask.CompletedTask;
 ```
 
 `SquawkMetadata` is a record holding `Label`, `Attempt`, `Attempts`, `Final`, `Repeated`, `Model`, `Provider`, `Params`, `Input`
@@ -812,12 +897,39 @@ public interface IOuterLoopAgent
     // Wraps one provider request. `proceed` returns usage only: never input or output (INV-22).
     ValueTask AroundAsync(OuterLoopCall call, Func<ValueTask<Usage>> proceed, CancellationToken ct);
 }
-public interface IOuterLoopReport        { ValueTask ReportAsync(SquawkReport r); }              // the only output channel
-public interface IInvalidOutputObserver  { ValueTask InvalidOutputAsync(Rejection r); }
-public interface IApprenticeObserver     { ValueTask ApprenticeAsync(ApprenticeReview r); }
-public interface IOutcomeObserver        { ValueTask OutcomeAsync(Outcome o); }
-public interface IExperimentObserver     { ValueTask ExposureAsync(Exposure e); ValueTask EndedAsync(ExperimentEnd e); }
-public interface IExperimentGate         { bool? IsRunning(string key, string fingerprint); }
+
+// The only output channel.
+public interface IOuterLoopReport
+{
+    ValueTask ReportAsync(SquawkReport r);
+}
+
+public interface IInvalidOutputObserver
+{
+    ValueTask InvalidOutputAsync(Rejection r);
+}
+
+public interface IApprenticeObserver
+{
+    ValueTask ApprenticeAsync(ApprenticeReview r);
+}
+
+public interface IOutcomeObserver
+{
+    ValueTask OutcomeAsync(Outcome o);
+}
+
+public interface IExperimentObserver
+{
+    ValueTask ExposureAsync(Exposure e);
+
+    ValueTask EndedAsync(ExperimentEnd e);
+}
+
+public interface IExperimentGate
+{
+    bool? IsRunning(string key, string fingerprint);
+}
 ```
 
 F-OBS-05's "called only when defined" is C#'s interface test: the runtime calls a hook only if the agent implements its interface (`agent is IOuterLoopReport r`).
@@ -836,16 +948,26 @@ purpose is as sensitive as the prompt itself, so it is opt-in as a tag: `Squishl
 **Apprentice and experiments (Extended).**
 
 ```csharp
-[Apprentice(When = nameof(Sample), Compare = nameof(SameTeam), Key = nameof(TeamKey), Report = nameof(OnShadow), Goal = "Replace routing rules")]
-public partial Task<Triage> TriageAsync(string ticketText, CancellationToken ct = default);
+public sealed partial class TicketTriager
+{
+    [Apprentice(
+        When = nameof(Sample),
+        Compare = nameof(SameTeam),
+        Key = nameof(TeamKey),
+        Report = nameof(OnShadow),
+        Goal = "Replace routing rules")]
+    public partial Task<Triage> TriageAsync(string ticketText, CancellationToken ct = default);
 
-[SquishExperiment]
-static ExperimentDefinition CheaperModel() => Experiment.On<TicketTriager>(nameof(TriageAsync))
-    .Goal("Cut cost without losing accuracy")
-    .Hypothesis(h => h.Lowers("cost").Holds("accuracy"))
-    .Window(starts: DateTimeOffset.Parse("2026-01-15"), ends: DateTimeOffset.Parse("2026-02-15"))
-    .SplitBy<TriageInputs>(i => i.TicketText)
-    .Challenger(trafficPercent: 10, c => c.Steps("claude-haiku-4-5").RevertOn<TimeoutException>());
+    [SquishExperiment]
+    private static ExperimentDefinition CheaperModel() => Experiment.On<TicketTriager>(nameof(TriageAsync))
+        .Goal("Cut cost without losing accuracy")
+        .Hypothesis(h => h.Lowers("cost").Holds("accuracy"))
+        .Window(
+            starts: new DateTimeOffset(2026, 1, 15, 0, 0, 0, TimeSpan.Zero),
+            ends: new DateTimeOffset(2026, 2, 15, 0, 0, 0, TimeSpan.Zero))
+        .SplitBy<TriageInputs>(inputs => inputs.TicketText)
+        .Challenger(trafficPercent: 10, c => c.Steps("claude-haiku-4-5").RevertOn<TimeoutException>());
+}
 ```
 
 Apprentice mode always returns the Ruby result: the shadow run is `Task`-scheduled after the caller's value is computed, runs through `Invoker`
@@ -868,12 +990,13 @@ public interface ISquishAdapter
 {
     ValueTask<AdapterResponse> CompleteAsync(AdapterRequest request, CancellationToken ct);
 
-    // optional capabilities: default interface members (net8+)
+    // Optional capabilities, as default interface members (net8+).
     bool IsAvailable => true;
     bool SupportsImages => false;
     bool SupportsJudgments => false;
     IReadOnlySet<string> MediaTypes(Step step) => FrozenSet<string>.Empty;
-    ValueTask<JudgeResponse> JudgeAsync(JudgeRequest request, CancellationToken ct) => throw new NotSupportedException();
+    ValueTask<JudgeResponse> JudgeAsync(JudgeRequest request, CancellationToken ct) =>
+        throw new NotSupportedException();
 }
 ```
 
@@ -888,18 +1011,31 @@ and thread-safe, must raise only the taxonomy, and keep credentials in `Secret`s
 library is needed.
 
 ```csharp
-var fake = new FakeAdapter()
-    .Script(s =>
+public sealed class TicketTriagerTests
+{
+    [Fact]
+    public async Task TriageAsync_ScriptedHaikuReply_SendsOneRequest()
     {
-        s.Step(model: "claude-haiku-4-5").Reply("""{"priority":"high","team":"api","note":null}""");
-        s.Step(model: "claude-sonnet-5-5").Reply(new Triage(Priority.High, "api", null));   // typed: through the generated writer
-    });
+        var fake = new FakeAdapter();
+        fake.Script(s =>
+        {
+            s.Step(model: "claude-haiku-4-5").Reply("""{"priority":"high","team":"api","note":null}""");
 
-using var _ = SquishRuntime.Use(runtime.With(fake));            // AsyncLocal, so parallel tests don't collide
-var t = await new TicketTriager("free").TriageAsync("API down");
+            // A typed value goes through the generated writer.
+            s.Step(model: "claude-sonnet-5-5").Reply(new Triage(Priority.High, "api", null));
+        });
 
-Assert.Single(fake.Requests);
-Assert.Equal("""{"arguments":{"ticket_text":"API down"},"context":{"customer_tier":"free"}}""", fake.Requests[0].UserJson);
+        // AsyncLocal, so parallel tests don't collide.
+        using IDisposable scope = SquishRuntime.Use(runtime.With(fake));
+        var triager = new TicketTriager("free");
+
+        await triager.TriageAsync("API down", TestContext.Current.CancellationToken);
+
+        const string expected = """{"arguments":{"ticket_text":"API down"},"context":{"customer_tier":"free"}}""";
+        Assert.Single(fake.Requests);
+        Assert.Equal(expected, fake.Requests[0].UserJson);
+    }
+}
 ```
 
 Rules select by step, model, provider, adapter, attempt, sample, judge, apprentice, or arm. Replies: JSON text, a typed value, `null`,
@@ -988,7 +1124,7 @@ Versions track the shared spec version, with per-port patch levels. Packages are
 | `Squishling.Extensions.DependencyInjection` | `Microsoft.Extensions.DependencyInjection.Abstractions`, `.Options`, `.Logging.Abstractions`, `.Hosting.Abstractions` | `AddSquishling`, `ILogger`, options binding, `ValidateOnStart`, keyed adapters | DI is a host concern | INV-26 |
 | `Squishling.Extensions.OpenTelemetry` | `OpenTelemetry` | One-line setup | The core already emits in-box telemetry | INV-26 |
 | `Squishling.Testing` | none | `FakeAdapter`, assertions, previews | Test code stays out of production | INV-25 |
-| `Squishling.Testing.Xunit` | `xunit.extensibility.core` | Fixture and log sink | Framework coupling | INV-25 |
+| `Squishling.Testing.Xunit` | `xunit.v3.extensibility.core` | Fixture and log sink | Framework coupling | INV-25 |
 | `Squishling.AspNetCore` | `Microsoft.AspNetCore.App` (framework reference) | `IFormFile` to `ISquishFile` | Web coupling | INV-26 |
 | Provider adapters over SDKs | the SDK | Provider-specific features | Never in core | INV-02 |
 | `Squishling.Schema.JsonEverything` (**not planned**, Q-3) | `JsonSchema.Net` | Arbitrary raw JSON Schema | Optional extension, only if needed | INV-05 |
@@ -1016,6 +1152,138 @@ guide's default ("a hand-rolled validator is a larger risk than the dependency")
 - **AOT and trimming.** `IsAotCompatible` and `IsTrimmable` are true for the core and both adapters. The generated path is reflection-free. The reflection fallback lives in `Squishling.Reflection`, is annotated
   `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and nothing in the core links it unless the builder's reflection overload is used. Adapters serialize requests with their own source-generated `JsonSerializerContext`.
 - **No `Reflection.Emit`, no `Expression.Compile`, no `dynamic`.**
+
+### 13.5 Tooling and style
+
+Everything here is **development-only**: none of it is a runtime dependency, none is added to the dependency budget in 13.2,
+and none reaches the packed `Squishling` package (P10, INV-26). The bar is the C# counterpart of Ruby's `bundle exec rake`
+plus the exhale gate, run as one command. The spec's own snippets follow the same rules (a `csharp` fence is written as
+`dotnet format` leaves it, with 4 spaces, no tabs, and at most 120 columns).
+
+| Concern | Tools and settings | Why |
+|---|---|---|
+| Formatter | `dotnet format` (SDK-bundled), driven by the repo `.editorconfig`: 4-space indent, LF, UTF-8, file-scoped namespaces, `using` directives outside the namespace with `System` first, braces on their own line, 120 columns. Check mode: `dotnet format --verify-no-changes`. `IDE0055` is also an error, so `dotnet build` fails on a formatting diff | The in-box tool with Microsoft's default profile, so a contributor finds nothing surprising. It does not wrap lines, so the 120-column limit is a `git grep` check in the one command. It is the only formatter: no CSharpier, and no StyleCop layout rules that could disagree |
+| Linter and static analysis | .NET SDK analyzers at `AnalysisLevel` `latest-all` with `EnforceCodeStyleInBuild`; `Microsoft.CodeAnalysis.PublicApiAnalyzers` (`RS0016`/`RS0017`, surface in `PublicAPI.Shipped.txt`); `Microsoft.CodeAnalysis.BannedApiAnalyzers` (`BannedSymbols.txt`: `JsonSerializer`, `LambdaExpression.Compile`, `Thread.Sleep`, `Task.Delay`); `xunit.analyzers` in tests; `Microsoft.CodeAnalysis.Analyzers` and `AnalyzerReleases.Shipped.md` for the generator's `SQZ` ids. `TreatWarningsAsErrors`. Suppressions are recorded only by `[SuppressMessage(..., Justification = "...")]` at the narrowest scope, or by a folder `.editorconfig` line with a comment naming the INV or section. `#pragma warning disable` and `<NoWarn>` are banned | One strictness level, no per-rule opt-in. The public-API files turn "don't break the surface without a migration path" into a build failure, and the banned list holds the design rules the compiler can't see (no reflection serialization, no sleeping engine) |
+| Type and nullability checking | `<Nullable>enable</Nullable>` with every `CS86xx` nullability warning an error, `<LangVersion>12.0</LangVersion>` (the floor, 13.4), `IsAotCompatible` (the trim and AOT analyzers `IL2xxx`/`IL3xxx` are errors), `<ImplicitUsings>enable</ImplicitUsings>`. The `!` operator and `#nullable disable` are banned in `src/` | The strictest level the compiler supports from day one. The generator refuses oblivious types (5.1), so the library holds itself to the same rule |
+| Test framework | xUnit.net v3 (`xunit.v3`, `xunit.runner.visualstudio`), plain `Assert.*` (no assertion or mocking library). The scripted adapter is installed per test with `using IDisposable scope = SquishRuntime.Use(runtime.With(fake))` (an `AsyncLocal`, so tests run in parallel), and a `[ModuleInitializer]` in each test assembly calls `ForbidProviderCalls()` so an unscripted request fails the run (F-TEST-01, F-TEST-04). Generator tests drive `CSharpGeneratorDriver` and assert on diagnostic ids and emitted text, then compile the emitted code. Live provider tests live in `examples/` and never run in CI | xUnit is the default for .NET libraries. The fake is a real `ISquishAdapter` (INV-25), so no mocking library is needed |
+| Property or fuzz tests | FsCheck 3 (`FsCheck.Xunit.v3`), 1,000 cases per property in CI, seed printed on failure. Targets: the reply parser (arbitrary text never throws anything but `InvalidOutputException` and never echoes the reply, INV-09), `SchemaValidator` against the generated reader (13.3 c), `EcmaPattern` (matches the reference ECMA-262 results, including `$` before a final `\n`, INV-05), and the snake_case wire-name policy (5.7) | These are the parts that parse model output or translate syntax, where a hand-written example misses the corner |
+| Conformance runner | `conformance/` is a git submodule pinned to a shared-repo commit. One `[Theory]` per area reads `conformance/**/*.json` with `System.Text.Json`, builds each `definition` through the fluent builder (7.5), plays the `script` on `FakeAdapter`, and compares the result or error. The display name is the fixture id, and a case fails if any ID in its `covers` list is absent from this spec. The JSON-Schema-Test-Suite subset (13.3) runs the same way | The suite is language-neutral, so it runs in the port's own framework and its own failures read like any other test |
+| Coverage | Coverlet (`coverlet.msbuild`): at least 90% line and 80% branch on `Squishling`, measured per target framework, as a failing threshold. `[GeneratedCode]` is excluded, and `[ExcludeFromCodeCoverage]` needs a `Justification`. The floor is never lowered to get green | A threshold in the build is a gate, and a report is not |
+| Duplication and complexity | Duplication: `jscpd` 4 over `src/` and `tests/` (`--min-lines 8 --min-tokens 70 --threshold 1`, generated code ignored). Complexity: `CA1502` cyclomatic complexity 10 per method, `CA1506` class coupling 95 per member and 40 per type, set in `CodeMetricsConfig.txt` | The counterpart of exhale: new duplicate code or a method over the floor fails CI, and tests are included in the sweep |
+| Supply chain | Central Package Management (`Directory.Packages.props`, transitive pinning) with committed `packages.lock.json`, restored with `--locked-mode`. `NuGetAudit` with `NuGetAuditMode` `all` and `NU1901`-`NU1904` as errors, plus `dotnet list package --vulnerable --include-transitive` in the log. Licenses by `nuget-license` against an allow-list. Tools pinned in `.config/dotnet-tools.json`, Actions pinned by SHA. `dotnet pack` runs from a clean checkout and the `.nuspec` of `Squishling` must list no `<dependency>`. A smoke test installs the packed package in a new project and runs a unit, once as a trimmed Native AOT publish | A frozen graph that audits clean, with the zero-dependency rule (INV-26) checked on the artifact itself |
+| CI matrix | `ubuntu-latest`, `windows-latest`, `macos-latest`, each on `net8.0` (the floor) and `net10.0` (primary, latest): the tests are multi-targeted and run with `dotnet test -f`. `global.json` pins the SDK with `rollForward: latestFeature`. The Native AOT smoke test runs on Linux and Windows | The floor catches a newer API used by accident. The AOT leg proves the reflection-free claim (13.4) |
+| Docs | `eng/DocSnippets` compiles every `csharp` fence in the README and `docs/` against the built package, wrapping fragments in a class. An elided illustration is allow-listed by path with a reason | Docs that compile can't rot |
+| One command | `pwsh ./check.ps1` | PowerShell 7 is on every CI image and developer platform. It runs everything above, in order, and CI calls the same script |
+
+**Configuration sketch.** The key lines, written as the tools leave them. XML, JSON, and INI files are not touched by
+`dotnet format`, so the 2-space indent for them is an editor setting.
+
+`.editorconfig`
+
+```ini
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{csproj,props,targets,json,yml}]
+indent_size = 2
+
+[*.cs]
+max_line_length = 120
+csharp_style_namespace_declarations = file_scoped:error
+csharp_using_directive_placement = outside_namespace:error
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+csharp_new_line_before_open_brace = all
+dotnet_style_require_accessibility_modifiers = always:error
+csharp_style_var_for_built_in_types = false:warning
+csharp_style_var_when_type_is_apparent = true:warning
+csharp_style_var_elsewhere = false:warning
+dotnet_diagnostic.IDE0055.severity = error
+dotnet_diagnostic.IDE0005.severity = error
+
+dotnet_naming_rule.async_methods_end_in_async.severity = error
+dotnet_naming_rule.async_methods_end_in_async.symbols = async_methods
+dotnet_naming_rule.async_methods_end_in_async.style = ends_in_async
+dotnet_naming_symbols.async_methods.applicable_kinds = method
+dotnet_naming_symbols.async_methods.required_modifiers = async
+dotnet_naming_style.ends_in_async.capitalization = pascal_case
+dotnet_naming_style.ends_in_async.required_suffix = Async
+```
+
+`src/Squishling/Engine/.editorconfig` and `tests/.editorconfig` (a suppression is a line plus its reason)
+
+```ini
+[*.cs]
+# INV-21: callbacks resume on the caller's context, so the orchestrator never uses ConfigureAwait(false) (8.4).
+dotnet_diagnostic.CA2007.severity = none
+```
+
+```ini
+[*.cs]
+# Test names are Method_Scenario_Expectation, and xunit.analyzers forbids ConfigureAwait(false) in tests.
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA2007.severity = none
+```
+
+`Directory.Build.props`
+
+```xml
+<Project>
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest-all</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsAsErrors>
+  </PropertyGroup>
+</Project>
+```
+
+`check.ps1` (the one command; CI runs the same file)
+
+```powershell
+#!/usr/bin/env pwsh
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+dotnet tool restore
+dotnet restore --locked-mode
+dotnet format --verify-no-changes --no-restore
+dotnet build --no-restore --no-incremental -warnaserror
+dotnet test --no-build /p:CollectCoverage=true /p:Threshold='90,80' /p:ThresholdType='line,branch'
+dotnet list package --vulnerable --include-transitive
+npx --yes jscpd@4 src tests --min-lines 8 --min-tokens 70 --threshold 1
+# 120 columns, no #pragma warning disable, no <NoWarn>, every SuppressMessage has a Justification.
+./eng/text-checks.ps1
+# Pack from a clean checkout, no <dependency>, install and run, then the AOT publish.
+./eng/pack-smoke.ps1
+```
+
+**Style conventions.** The compiler and the analyzers enforce what they can, and review holds the rest.
+
+- **Units and entry points.** A unit is a `sealed partial` class named for the thing it does (`TicketTriager`). Entry points are `VerbAsync`, and the generated `VerbDetailedAsync` sibling (P12) is never hand-written. Hook methods are named for what they decide (`NeedsModel`, `EnterpriseNeverLow`), are `private`, and are `static` unless they read instance state (`CA1822` enforces it). A hook's input parameters repeat the entry point's names exactly, since they bind by name (6), and an input it doesn't need is left out, not discarded.
+- **Wire names.** C# stays `PascalCase`, with `camelCase` parameters, and the wire is `snake_case` by the one policy in 5.7. `[JsonPropertyName]` appears only on a DTO shared with the app, and `[Wire]` only with a comment giving the reason. Enum members and discriminator values follow the same policy, so none is spelled twice.
+- **Types.** Results are positional `record`s, one parameter per line once there are more than two or any carries an attribute (`[property: Description(...)]`). Multi-line enums, initializers, and collection expressions end in a trailing comma. `?` marks a schema-nullable value only, never "unset" (5.2). Every public member has an XML doc (`CS1591` is an error), and a doc comment is never a purpose (F-DECL-02).
+- **Async.** A `CancellationToken` is the last parameter and is named `ct` (the one abbreviation allowed, as in `ISquishAdapter`). Adapters call `ConfigureAwait(false)` (`CA2007` stays on), and only the orchestrator is exempt, by the folder `.editorconfig` above. Nothing in `src/` sleeps (`BannedSymbols.txt`).
+- **Tests.** Names are `Method_Scenario_Expectation` (`TriageAsync_ScriptedHaikuReply_SendsOneRequest`), one behavior per test. A conformance case is named by its fixture id (`escalation.rate-limit-skips-step`). Tests use the scripted adapter, never a mock, and no test sleeps, skips, or loses an assertion to get green.
+- **Suppressions.** Narrowest scope, a `Justification` that names the INV, section, or reason, and never `#pragma` or `<NoWarn>`.
+- **Comments and layout.** A comment is a sentence on its own line above the code. There are no aligned trailing comments, no hand-aligned columns, and one space before a trailing `//`. A diagnostic id (`SQZ####`) gets a test that asserts it.
 
 ## 14. Invariant conformance
 
