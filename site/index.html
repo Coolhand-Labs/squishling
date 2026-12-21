@@ -215,9 +215,15 @@
   footer { border-top: 1px solid var(--line); margin-top: 4rem; padding-top: 1.5rem; font-size: 0.9rem; color: var(--muted); text-align: center; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .langbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.9rem; padding: 0.6rem 0; background: var(--bg); border-bottom: 1px solid var(--line); }
-  @media (max-width: 40rem) { .langbar-label { display: none; } .langbtns { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; } .langbtns button { white-space: nowrap; } }
+  @media (max-width: 40rem) { .brand span, .starbtn span { display: none; } .starbtn { margin-left: 0; } .langbtns { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; } .langbtns button { white-space: nowrap; } }
   html { scroll-padding-top: 4rem; }
-  .langbar-label { font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0; }
+  .brand { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--fg); text-decoration: none; font-weight: 700; letter-spacing: -0.01em; }
+  .brand img { display: block; height: 24px; width: auto; }
+  .starbtn { display: inline-flex; align-items: center; gap: 0.4rem; margin-left: auto; font-size: 0.85rem; font-weight: 600; color: var(--fg); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.75rem; background: var(--card); }
+  .starbtn:hover { border-color: var(--accent); color: var(--accent); }
+  .starbtn b { font-weight: 600; color: var(--muted); border-left: 1px solid var(--line); padding-left: 0.45rem; }
+  .langbar-label { display: none; }
+  .langbar-label-unused { font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0; }
   .langbtns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .langbtns button { font: inherit; font-size: 0.85rem; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem; }
   .langbtns button small { color: var(--muted); font-size: 0.72rem; }
@@ -246,7 +252,8 @@
 <nav class="toc" aria-label="On this page"><p class="toc-title">On this page</p><ol id="tocList"></ol></nav>
 <main>
 
-<nav class="langbar" aria-label="Choose a language">
+<nav class="langbar" aria-label="Site header">
+  <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-mascot.webp" width="30" height="24" alt=""><span>Squishling</span></a>
   <p class="langbar-label">Language</p>
   <div class="langbtns" role="group" aria-label="Language">
     <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.10.1</small></button>
@@ -255,10 +262,11 @@
     <button type="button" data-lang="python" aria-pressed="false">Python <small>(proposed)</small></button>
     <button type="button" data-lang="typescript" aria-pressed="false">JS/TS <small>(proposed)</small></button>
   </div>
+  <a class="starbtn" id="starBtn" href="https://github.com/Coolhand-Labs/squishling" rel="noopener" aria-label="Star Squishling on GitHub"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 .25l2.3 4.66 5.14.75-3.72 3.62.88 5.12L8 12.99l-4.6 2.41.88-5.12L.56 5.66l5.14-.75z"/></svg><span>Star</span><b id="starCount" hidden></b></a>
 </nav>
 <aside class="langbanner" id="langBanner" aria-live="polite" hidden></aside>
 
-<header>
+<header id="top">
   <img class="hero-img" src="img/squishling-mascot.webp" width="720" height="576" alt="Squishling, a smiling ruby gem popping out of a bamboo steamer basket">
   <p class="eyebrow" data-wt="eyebrow">Squishling · a Ruby gem for elastic software</p>
   <h1>Don't just use AI to write code.<br><span class="accent">Use AI to not need code.</span></h1>
@@ -1409,6 +1417,31 @@ gem "squishling"</code></pre>
   var wanted = new URL(window.location.href).searchParams.get('lang');
   if (!wanted) { try { wanted = localStorage.getItem('sq_lang'); } catch (e) { wanted = null; } }
   if (wanted && wanted !== 'ruby' && has(META, wanted)) apply(wanted);
+})();
+
+(function () {
+  // Live star count for the header button. A failed or rate-limited request just leaves the plain "Star" button.
+  var out = document.getElementById('starCount');
+  if (!out) return;
+  var KEY = 'sq_stars', MAX_AGE = 60 * 60 * 1000;
+  function show(n) {
+    out.textContent = n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'k' : String(n);
+    out.hidden = false;
+    out.parentNode.setAttribute('aria-label', 'Star Squishling on GitHub (' + n + ' stars)');
+  }
+  try {
+    var cached = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (cached && typeof cached.n === 'number') show(cached.n);
+    if (cached && Date.now() - cached.at < MAX_AGE) return;
+  } catch (e) { /* storage may be blocked */ }
+  fetch('https://api.github.com/repos/Coolhand-Labs/squishling', { headers: { Accept: 'application/vnd.github+json' } })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || typeof d.stargazers_count !== 'number') return;
+      show(d.stargazers_count);
+      try { localStorage.setItem(KEY, JSON.stringify({ n: d.stargazers_count, at: Date.now() })); } catch (e) { /* ignore */ }
+    })
+    .catch(function () { /* offline: keep the plain button */ });
 })();
 </script>
 </body>
