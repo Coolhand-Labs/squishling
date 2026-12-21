@@ -214,7 +214,9 @@
   }
   footer { border-top: 1px solid var(--line); margin-top: 4rem; padding-top: 1.5rem; font-size: 0.9rem; color: var(--muted); text-align: center; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .langbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.9rem; padding: 1.25rem 0 0; }
+  .langbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.9rem; padding: 0.6rem 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  @media (max-width: 40rem) { .langbar-label { display: none; } .langbtns { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; } .langbtns button { white-space: nowrap; } }
+  html { scroll-padding-top: 4rem; }
   .langbar-label { font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0; }
   .langbtns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .langbtns button { font: inherit; font-size: 0.85rem; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem; }
