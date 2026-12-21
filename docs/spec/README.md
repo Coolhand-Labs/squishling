@@ -11,6 +11,7 @@ changes the gem's code, and the Ruby behavior is unchanged.
 | [csharp.md](csharp.md) | C# / .NET 8+ |
 | [python.md](python.md) | Python 3.11+ |
 | [typescript.md](typescript.md) | JavaScript / TypeScript (ESM, Node 20.19+, edge runtimes) |
+| [swift.md](swift.md) | Swift 6+ (a draft: it isn't in the comparison tables below or on the explainer yet) |
 
 **Read in this order:** the reference (skim sections 1-2 and 14), the guide, then the language you care about. Every
 language spec has the same 15 sections, so they can be compared section by section.
