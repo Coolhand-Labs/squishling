@@ -1,6 +1,6 @@
-# Squishling for C# (.NET): port spec
+# Squishling for C# (.NET): implementation spec
 
-The C# port of [Squishling](../../README.md). It is written against the [Ruby reference](ruby-reference.md) and follows the
+The C# implementation of [Squishling](../../README.md). It is written against the [Ruby reference](ruby-reference.md) and follows the
 [translation guide](translation-guide.md). Feature IDs are `F-AREA-NN`; invariants are `INV-NN`. Every snippet is
 **illustrative**: package ids, namespaces, and diagnostic ids (`SQZ####`) are TBD, and no library code exists yet.
 
@@ -259,8 +259,8 @@ The declarative form of the same try/catch (F-ROUTE-04, Extended) is
 
 ## 4. Feature mapping table
 
-Tiers in this port: **Core** (first release), **Extended** (specified, shipped later), **Reshaped** (kept, the form
-changed; the reason is in the notes), **Not ported** (with the reason). "Extended" is Extended. Section numbers point to this document.
+Tiers in this implementation: **Core** (first release), **Extended** (specified, shipped later), **Reshaped** (kept, the form
+changed; the reason is in the notes), **Not implemented** (with the reason). "Extended" is Extended. Section numbers point to this document.
 
 ### Declaration (F-DECL)
 
@@ -277,7 +277,7 @@ changed; the reason is in the notes), **Not ported** (with the reason). "Extende
 | F-DECL-09 | `[AppendToPurpose("...")]` (repeatable) or on an instance method returning `string`; `[AppendToPurpose(Inherit = false)]` drops inherited sections | Extended | Added down the chain: class, subclass, method, `Handoff`. |
 | F-DECL-10 | `[AppendToPurpose(SourceOf = typeof(VendorFormats))]`, embedded by the generator at build time from the syntax tree | Extended | Concept kept; the Prism mechanism is replaced by Roslyn. No runtime parser. |
 | F-DECL-11 | Return `T` from `[SquishImpl]` (or `JsonObject` as a loose map, Extended). The generator round-trips it through the schema | Core | There is no `result(...)` helper: constructing the record is the form. |
-| F-DECL-12 | Not ported as a mechanism | Ruby-only | The compiler rejects duplicate members. `SQZ0013` rejects a unit that would hide an inherited member (INV-19). |
+| F-DECL-12 | Not implemented as a mechanism | Ruby-only | The compiler rejects duplicate members. `SQZ0013` rejects a unit that would hide an inherited member (INV-19). |
 
 ### Routing (F-ROUTE)
 
@@ -411,7 +411,7 @@ changed; the reason is in the notes), **Not ported** (with the reason). "Extende
 | F-APPR-03 | `ApprenticeRunner.Inline` / `.Background(size, maxQueue)` (`Channel<T>`-based) / a delegate; `await Apprentice.DrainAsync()` | Extended | Inputs and the Ruby result are deep-copied for a background runner. |
 | F-APPR-04 | `runtime.RecordOutcome(new Outcome { ... })` | Extended | |
 | F-EXP-01 | A `static` method marked `[SquishExperiment]` returning an `ExperimentDefinition` built with `Experiment.On(...)` | Extended | Section 10.4. One challenger. Exclusive with `[Apprentice]` (`SQZ0011`). |
-| F-EXP-02 | `ExperimentAssignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is port-local. |
+| F-EXP-02 | `ExperimentAssignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is implementation-local. |
 | F-EXP-03 | Challenger members of the builder | Extended | No members exist for fields, validators, fallback, predicate, or sanitizers. |
 | F-EXP-04 | Revert on `InvalidOutputException`, `LlmException`, `RevertOn<T>()` | Extended | |
 | F-EXP-05 | Window, `IExperimentLifecycle`, `SquishlingOptions.ExperimentsEnabled` | Extended | |
@@ -421,8 +421,8 @@ changed; the reason is in the notes), **Not ported** (with the reason). "Extende
 | F-ADAPT-04 | `SquishlingOptions.AdapterCandidates` | Extended | |
 | F-ADAPT-05 | `SQUISHLING_ADAPTER` read at resolution | Extended | |
 | F-ADAPT-06 | `Secret` (section 10.5) | Core | |
-| F-ADAPT-07 | `OpenAICompatibleAdapter` in the core assembly, on `HttpClient` only | Core | In core, not a separate package: it adds no dependency (the guide's adapter policy). |
-| F-ADAPT-08 | Package `Squishling.Adapters.ExtensionsAI` over `IChatClient` | Core | The one ecosystem adapter. |
+| F-ADAPT-07 | `OpenAICompatibleAdapter` in the core assembly, on `HttpClient` only | Core | The only provider adapter in the initial scope, built and maintained with the implementation. In core, not a separate package: it adds no dependency (the guide's adapter policy, section 7). |
+| F-ADAPT-08 | An ecosystem adapter over `Microsoft.Extensions.AI` `IChatClient`, as a separate optional package | Extended | Later, on demand, no commitment: not in the initial scope and not planned for the first release (section 13.6). |
 | F-CONF-01 | `SquishlingOptions` (frozen after the runtime is built); `AddSquishling(o => ...)`; binds from `IConfiguration` | Core (basic), Extended (rest) | |
 | F-CONF-02 | `ApprenticeEnabled`, `ExperimentsEnabled` | Extended | |
 | F-TEST-01 | `FakeAdapter : ISquishAdapter` with a script DSL | Core | Section 11. |
@@ -514,7 +514,7 @@ deeper replies are invalid output at a path. A recursive type with no terminatin
 
 ### 5.4 Unions
 
-C#'s native tagged-union form is an abstract record hierarchy. The port **reads System.Text.Json's polymorphism
+C#'s native tagged-union form is an abstract record hierarchy. The implementation **reads System.Text.Json's polymorphism
 attributes** rather than inventing its own, so one declaration serves the app's JSON and the schema:
 
 ```csharp
@@ -565,7 +565,7 @@ generator emits the final names into the schema and the writers, and rejects two
 ### 5.8 `pattern` is ECMA-262, not .NET
 
 .NET `Regex` is not ECMA-262: `$` matches before a final `\n`, `.` excludes only `\n`, `\d`/`\w`/`\s` are Unicode-aware, and
-`RegexOptions.ECMAScript` fixes only some of that and forbids Unicode categories, lookbehind, and more. The port therefore
+`RegexOptions.ECMAScript` fixes only some of that and forbids Unicode categories, lookbehind, and more. The implementation therefore
 has a small `EcmaPattern` translator, used by the generator (build time) and by the schema builder (runtime):
 
 1. **Parse** the pattern as ECMA-262 *without the `u` flag*, restricted to a regular subset: literals, `.`, classes, `\d\w\s\D\W\S\b\B`, `\uXXXX`, `\xXX`, groups (capturing and `(?:)`), alternation, `* + ? {n,m}` with lazy variants, `^`, `$`. Anything else (lookaround, backreferences, named groups, `\p{}`) is refused with the schema path: `SQZ0003` at build time, `SquishConfigurationException` at runtime.
@@ -1093,13 +1093,12 @@ Dynamic registration (the builder, configuration-driven steps) bypasses the comp
 | Package | Contains |
 |---|---|
 | `Squishling` | The engine, the attributes, the `Definition`, the validator, the exception tree, the `Secret`, and the **OpenAI-compatible adapter** (`HttpClient`, in-box, no added dependency). **Bundles the generator and analyzer under `analyzers/dotnet/cs`** (build only). |
-| `Squishling.Adapters.ExtensionsAI` | `IChatClient` adapter. |
-| `Squishling.Extensions.DependencyInjection` | `AddSquishling`, `AddSquished<T>()`, `ILogger` bridge, `IConfiguration` binding, `ValidateOnStart`. |
+| `Squishling.Extensions.DependencyInjection` | `AddSquishling`, `AddSquished<T>()`, `ILogger` bridge, `IConfiguration` binding, `ValidateOnStart`. Optional; not an adapter. |
 | `Squishling.Extensions.OpenTelemetry` | One method over `AddSource`/`AddMeter`. |
 | `Squishling.Testing` / `Squishling.Testing.Xunit` | `FakeAdapter` and helpers; xUnit fixture. |
 | `Squishling.AspNetCore` | `IFormFile.AsSquishFile()`. |
 
-Versions track the shared spec version, with per-port patch levels. Packages are signed, with SourceLink and a deterministic build.
+Versions track the shared spec version, with per-implementation patch levels. Packages are signed, with SourceLink and a deterministic build.
 
 ### 13.2 Dependency budget
 
@@ -1120,13 +1119,12 @@ Versions track the shared spec version, with per-port patch levels. Packages are
 
 | Package | Depends on | What it buys | Why not core | Invariant |
 |---|---|---|---|---|
-| `Squishling.Adapters.ExtensionsAI` | `Microsoft.Extensions.AI.Abstractions` | Every `IChatClient`: OpenAI, Azure OpenAI, Anthropic Claude, Google Gemini, Ollama, and middleware (caching, rate limiting) | A provider-facing client is an adapter (P8) | INV-02, INV-26 |
 | `Squishling.Extensions.DependencyInjection` | `Microsoft.Extensions.DependencyInjection.Abstractions`, `.Options`, `.Logging.Abstractions`, `.Hosting.Abstractions` | `AddSquishling`, `ILogger`, options binding, `ValidateOnStart`, keyed adapters | DI is a host concern | INV-26 |
 | `Squishling.Extensions.OpenTelemetry` | `OpenTelemetry` | One-line setup | The core already emits in-box telemetry | INV-26 |
-| `Squishling.Testing` | none | `FakeAdapter`, assertions, previews | Test code stays out of production | INV-25 |
+| `Squishling.Testing` | none | `FakeAdapter` (a scripted test adapter, not a provider adapter), assertions, previews | Test code stays out of production | INV-25 |
 | `Squishling.Testing.Xunit` | `xunit.v3.extensibility.core` | Fixture and log sink | Framework coupling | INV-25 |
 | `Squishling.AspNetCore` | `Microsoft.AspNetCore.App` (framework reference) | `IFormFile` to `ISquishFile` | Web coupling | INV-26 |
-| Provider adapters over SDKs | the SDK | Provider-specific features | Never in core | INV-02 |
+| Provider SDK wrappers (**not planned**) | the SDK | Provider-specific features | Never in core, and not in the initial scope | INV-02 |
 | `Squishling.Schema.JsonEverything` (**not planned**, Q-3) | `JsonSchema.Net` | Arbitrary raw JSON Schema | Optional extension, only if needed | INV-05 |
 
 ### 13.3 The JSON Schema validator decision
@@ -1148,9 +1146,9 @@ guide's default ("a hand-rolled validator is a larger risk than the dependency")
 
 ### 13.4 Target frameworks, AOT, trimming
 
-- **Libraries target `net8.0`, with `net10.0` as the primary.** `net8.0` is the floor because the port relies on `required`/records, C# 12 collection expressions, default interface members, keyed DI, `NonBacktracking`, and `FrozenSet`; .NET 8 is out of its support window, so the floor is reassessed at the next major. The generator targets `netstandard2.0` (Roslyn's requirement) and C# 12+ for consumers.
-- **AOT and trimming.** `IsAotCompatible` and `IsTrimmable` are true for the core and both adapters. The generated path is reflection-free. The reflection fallback lives in `Squishling.Reflection`, is annotated
-  `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and nothing in the core links it unless the builder's reflection overload is used. Adapters serialize requests with their own source-generated `JsonSerializerContext`.
+- **Libraries target `net8.0`, with `net10.0` as the primary.** `net8.0` is the floor because the implementation relies on `required`/records, C# 12 collection expressions, default interface members, keyed DI, `NonBacktracking`, and `FrozenSet`; .NET 8 is out of its support window, so the floor is reassessed at the next major. The generator targets `netstandard2.0` (Roslyn's requirement) and C# 12+ for consumers.
+- **AOT and trimming.** `IsAotCompatible` and `IsTrimmable` are true for the core, which includes the OpenAI-compatible adapter. The generated path is reflection-free. The reflection fallback lives in `Squishling.Reflection`, is annotated
+  `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`, and nothing in the core links it unless the builder's reflection overload is used. The OpenAI-compatible adapter (and any later adapter) serializes requests with its own source-generated `JsonSerializerContext`.
 - **No `Reflection.Emit`, no `Expression.Compile`, no `dynamic`.**
 
 ### 13.5 Tooling and style
@@ -1167,7 +1165,7 @@ plus the exhale gate, run as one command. The spec's own snippets follow the sam
 | Type and nullability checking | `<Nullable>enable</Nullable>` with every `CS86xx` nullability warning an error, `<LangVersion>12.0</LangVersion>` (the floor, 13.4), `IsAotCompatible` (the trim and AOT analyzers `IL2xxx`/`IL3xxx` are errors), `<ImplicitUsings>enable</ImplicitUsings>`. The `!` operator and `#nullable disable` are banned in `src/` | The strictest level the compiler supports from day one. The generator refuses oblivious types (5.1), so the library holds itself to the same rule |
 | Test framework | xUnit.net v3 (`xunit.v3`, `xunit.runner.visualstudio`), plain `Assert.*` (no assertion or mocking library). The scripted adapter is installed per test with `using IDisposable scope = SquishRuntime.Use(runtime.With(fake))` (an `AsyncLocal`, so tests run in parallel), and a `[ModuleInitializer]` in each test assembly calls `ForbidProviderCalls()` so an unscripted request fails the run (F-TEST-01, F-TEST-04). Generator tests drive `CSharpGeneratorDriver` and assert on diagnostic ids and emitted text, then compile the emitted code. Live provider tests live in `examples/` and never run in CI | xUnit is the default for .NET libraries. The fake is a real `ISquishAdapter` (INV-25), so no mocking library is needed |
 | Property or fuzz tests | FsCheck 3 (`FsCheck.Xunit.v3`), 1,000 cases per property in CI, seed printed on failure. Targets: the reply parser (arbitrary text never throws anything but `InvalidOutputException` and never echoes the reply, INV-09), `SchemaValidator` against the generated reader (13.3 c), `EcmaPattern` (matches the reference ECMA-262 results, including `$` before a final `\n`, INV-05), and the snake_case wire-name policy (5.7) | These are the parts that parse model output or translate syntax, where a hand-written example misses the corner |
-| Conformance runner | `conformance/` is a git submodule pinned to a shared-repo commit. One `[Theory]` per area reads `conformance/**/*.json` with `System.Text.Json`, builds each `definition` through the fluent builder (7.5), plays the `script` on `FakeAdapter`, and compares the result or error. The display name is the fixture id, and a case fails if any ID in its `covers` list is absent from this spec. The JSON-Schema-Test-Suite subset (13.3) runs the same way | The suite is language-neutral, so it runs in the port's own framework and its own failures read like any other test |
+| Conformance runner | `conformance/` is a git submodule pinned to a shared-repo commit. One `[Theory]` per area reads `conformance/**/*.json` with `System.Text.Json`, builds each `definition` through the fluent builder (7.5), plays the `script` on `FakeAdapter`, and compares the result or error. The display name is the fixture id, and a case fails if any ID in its `covers` list is absent from this spec. The JSON-Schema-Test-Suite subset (13.3) runs the same way | The suite is language-neutral, so it runs in the implementation's own framework and its own failures read like any other test |
 | Coverage | Coverlet (`coverlet.msbuild`): at least 90% line and 80% branch on `Squishling`, measured per target framework, as a failing threshold. `[GeneratedCode]` is excluded, and `[ExcludeFromCodeCoverage]` needs a `Justification`. The floor is never lowered to get green | A threshold in the build is a gate, and a report is not |
 | Duplication and complexity | Duplication: `jscpd` 4 over `src/` and `tests/` (`--min-lines 8 --min-tokens 70 --threshold 1`, generated code ignored). Complexity: `CA1502` cyclomatic complexity 10 per method, `CA1506` class coupling 95 per member and 40 per type, set in `CodeMetricsConfig.txt` | The counterpart of exhale: new duplicate code or a method over the floor fails CI, and tests are included in the sweep |
 | Supply chain | Central Package Management (`Directory.Packages.props`, transitive pinning) with committed `packages.lock.json`, restored with `--locked-mode`. `NuGetAudit` with `NuGetAuditMode` `all` and `NU1901`-`NU1904` as errors, plus `dotnet list package --vulnerable --include-transitive` in the log. Licenses by `nuget-license` against an allow-list. Tools pinned in `.config/dotnet-tools.json`, Actions pinned by SHA. `dotnet pack` runs from a clean checkout and the `.nuspec` of `Squishling` must list no `<dependency>`. A smoke test installs the packed package in a new project and runs a unit, once as a trimmed Native AOT publish | A frozen graph that audits clean, with the zero-dependency rule (INV-26) checked on the artifact itself |
@@ -1285,12 +1283,28 @@ npx --yes jscpd@4 src tests --min-lines 8 --min-tokens 70 --threshold 1
 - **Suppressions.** Narrowest scope, a `Justification` that names the INV, section, or reason, and never `#pragma` or `<NoWarn>`.
 - **Comments and layout.** A comment is a sentence on its own line above the code. There are no aligned trailing comments, no hand-aligned columns, and one space before a trailing `//`. A diagnostic id (`SQZ####`) gets a test that asserts it.
 
+### 13.6 Supported adapters
+
+The initial scope has exactly one provider adapter: the native OpenAI-compatible one, built and maintained with the
+implementation, in the core assembly, on `HttpClient` (F-ADAPT-07). OpenTelemetry, DI, ASP.NET, and test packages are not adapters.
+
+| Adapter | Where | Status |
+|---|---|---|
+| OpenAI-compatible (`OpenAICompatibleAdapter`, F-ADAPT-07) | Core assembly `Squishling` | Core, initial scope. Reaches OpenAI, Ollama, vLLM, LM Studio, Together, Groq, and any Chat Completions server. |
+| `FakeAdapter` (F-TEST-01) | `Squishling.Testing` | Scripted test adapter, not a provider adapter. |
+| Your own (`ISquishAdapter`, registered through `AdapterRegistry`, F-ADAPT-03) | Yours | Supported from the first release. |
+| `Microsoft.Extensions.AI` (`IChatClient`, F-ADAPT-08) | Would be a separate optional package | Later, Extended, on demand. Not in the initial scope. |
+
+**Later (not in the initial scope).** A `Microsoft.Extensions.AI` `IChatClient` adapter (a candidate package id,
+`Squishling.Adapters.ExtensionsAI`) could reach Azure OpenAI, Anthropic Claude, Google Gemini, and `IChatClient` middleware. It is a candidate
+only: nothing is promised or planned for the first release, and the core does not change if it is added (see Q-7).
+
 ## 14. Invariant conformance
 
 | ID | How this design satisfies it |
 |---|---|
 | INV-01 | The generator emits only strict schemas: every property required, `additionalProperties: false`, at the root, nested objects, `items`, `$defs`, union branches, and every `$ref` target. There is no `strict` switch. Refusals are listed in 5.1, and a raw schema is checked by `SchemaStrictness` and refused with JSON paths. |
-| INV-02 | Only `ISquishAdapter` implementations call a provider. The core has no HTTP client and no SDK. Built-in and custom adapters share `AdapterRegistry`. The `ISquishAdapter` contract is stateless and thread-safe. |
+| INV-02 | Only `ISquishAdapter` implementations call a provider. The engine has no HTTP client and no SDK; the OpenAI-compatible adapter (in core, on `HttpClient`) is the only built-in one. Built-in and custom adapters share `AdapterRegistry`. The `ISquishAdapter` contract is stateless and thread-safe. |
 | INV-03 | `AdapterBase.HttpFailure`/`ContextLength` classify. The engine switches on exception types (`LlmException`, `RateLimitException`, `SquishConfigurationException`, `RequestRejectedException`) only, never on a status or message. |
 | INV-04 | Every return (LLM, `[SquishImpl]`, `[SquishFallback]`) is validated against the schema and materialized as a fresh `T` (5.9). |
 | INV-05 | The in-house validator checks every reply locally. Conditional keywords are local-only and stripped before the schema reaches an adapter. `EcmaPattern` gives ECMA-262 `^`/`$` semantics, and unsupported syntax fails the build or the schema build with the path (5.8, 13.3). |
@@ -1341,8 +1355,8 @@ npx --yes jscpd@4 src tests --min-lines 8 --min-tokens 70 --threshold 1
 | Q-1 | How should a unit get the runtime: ambient default plus `AddSquished<T>()` attach, or required constructor injection (generator emits a constructor)? | Keep the ambient plus attach design. A generated constructor fights primary constructors and user constructors. Revisit if analyzers show confusion. |
 | Q-2 | Should `Microsoft.Extensions.Logging.Abstractions` be a required dependency so `ILogger` is native in core? | No. Keep `ISquishLog` in core with the DI-package bridge: zero required packages is the stronger story. Reverse only if reviewers weigh `ILogger` above leanness. |
 | Q-3 | Ship an optional `ISchemaValidator` package over a JSON Schema library for arbitrary raw schemas? | Not now. Ship the closed dialect and the conformance suite, and add the package only on demand. |
-| Q-4 | Does wrapping a non-object root as `{"value": ...}` need a reference-spec entry? | Resolved: F-SCHEMA-13 specifies it once so every port wraps the same way. |
+| Q-4 | Does wrapping a non-object root as `{"value": ...}` need a reference-spec entry? | Resolved: F-SCHEMA-13 specifies it once so every implementation wraps the same way. |
 | Q-5 | Honor `[JsonPropertyName]` as a wire name (5.7)? | Yes, for shared DTOs, with `[Wire]` winning. If this proves surprising, make it opt-in per type. |
 | Q-6 | Is there a .NET Coolhand client for a Coolhand outer-loop agent package? | Unknown. Define the interfaces now and ship the package only when a client exists. |
-| Q-7 | Does `Microsoft.Extensions.AI` expose a strict-mode flag on `ChatResponseFormat.ForJsonSchema`? INV-01 needs strict requested. | Verify against the current package. If not, the adapter sets the provider's `strict` through `AdditionalProperties`/raw representation and `Verify()` warns if the wrapped client can't honor it. |
+| Q-7 | Relevant only if the later `Microsoft.Extensions.AI` adapter (13.6) is built: does `Microsoft.Extensions.AI` expose a strict-mode flag on `ChatResponseFormat.ForJsonSchema`? INV-01 needs strict requested. | Not a blocker for the initial scope. If the adapter is built, verify against the current package. If not, the adapter sets the provider's `strict` through `AdditionalProperties`/raw representation and `Verify()` warns if the wrapped client can't honor it. |
 | Q-8 | Per-unit overrides from `IConfiguration` (change a unit's steps without redeploy) would add a layer the reference doesn't have. | Out of Core. Propose it as a reference-spec change (a new layer between method and class) before building it. |
