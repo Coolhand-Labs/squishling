@@ -1,6 +1,6 @@
 # Squishling Ruby reference spec
 
-The language-neutral baseline for every Squishling port. It describes the Ruby gem as it stands (v0.10.x). It is the
+The language-neutral baseline for every Squishling implementation. It describes the Ruby gem as it stands (v0.10.x). It is the
 input to the [translation guide](translation-guide.md), and each target-language spec cites its feature (`F-*`) and
 invariant (`INV-*`) IDs.
 
@@ -10,20 +10,21 @@ Where this spec and the code disagree, the code wins and this spec is a bug.
 ## How to read this spec
 
 - **Feature IDs** (`F-AREA-NN`) name one observable capability. Each has a one-line semantics statement, the Ruby form, and a tier.
-- **Invariant IDs** (`INV-NN`) are behavior contracts that every port must preserve (section 14). Feature semantics can
+- **Invariant IDs** (`INV-NN`) are behavior contracts that every implementation must preserve (section 14). Feature semantics can
   be reshaped; invariants cannot.
-- **Tiers** say what a port must deliver:
+- **Tiers** say what an implementation must deliver:
 
 | Tier | Meaning |
 |---|---|
-| **Core** | Required for a port to call itself Squishling. It is in the first release. |
+| **Core** | Required for an implementation to call itself Squishling. It is in the first release. |
 | **Extended** | A planned part of the product. It is specified now, so Core doesn't foreclose it, and shipped later. |
-| **Ruby-only** | Depends on a Ruby mechanism (open classes, `Prism`, `instance_exec`, Rails). The *concept*, if any, is mapped in the translation guide, and the mechanism is not ported. |
+| **Ruby-only** | Depends on a Ruby mechanism (open classes, `Prism`, `instance_exec`, Rails). The *concept*, if any, is mapped in the translation guide, and the mechanism is not implemented. |
 
 ## 1. Vocabulary
 
 | Term | Meaning |
 |---|---|
+| **Implementation** | Squishling for one language: the Ruby gem, or a Java, C#, Python, TypeScript, or Swift library. A method's own code is not called an implementation here: it is the *deterministic path*, or the hardened code. |
 | **Squished unit** | One declaration that owns a purpose, an output schema, routing, policy, and an optional implementation. In Ruby, a class that does `include Squishling`. |
 | **Squished method** | An entry point of a unit: `call` by default, or any method declared with `squish :name`. A unit can have several. |
 | **Call** | One invocation of a squished method. It has a `call_id`, and it ends with a typed result or an error. |
@@ -42,7 +43,7 @@ Where this spec and the code disagree, the code wins and this spec is a bug.
 
 ## 2. The canonical scenario
 
-Every port's spec re-expresses this scenario, so the forms can be compared side by side. It is shown at two stages of
+Every implementation's spec re-expresses this scenario, so the forms can be compared side by side. It is shown at two stages of
 the *hardening* workflow (F-ROUTE-08).
 
 **Stage A: zero code.** Declare what you want. Every call goes to the LLM, because there is no implementation.
@@ -192,10 +193,10 @@ A step is a model name, or a Hash with these keys.
 
 | ID | Capability | Tier |
 |---|---|---|
-| F-SCHEMA-01 | **Field types.** `string`, `number`, `integer`, `boolean`, `array` (`of:` or a block), `object`, `tuple` (typed `prefixItems`, optional `of:` for the rest), and `enum:`. Constraints are `min_length`, `pattern`, `minimum`, `min_items`, and so on. Standard `format`s the validator knows (such as `date-time`, `date`, `uuid`, `uri`) are asserted locally (json_schemer asserts formats by default), and a port that cannot assert a format must say so as a deviation. There is no set type and no `uniqueItems`: a port refuses a set-typed member in a result (use a list). A set is still accepted as an *input* and sent as an array. | Core |
+| F-SCHEMA-01 | **Field types.** `string`, `number`, `integer`, `boolean`, `array` (`of:` or a block), `object`, `tuple` (typed `prefixItems`, optional `of:` for the rest), and `enum:`. Constraints are `min_length`, `pattern`, `minimum`, `min_items`, and so on. Standard `format`s the validator knows (such as `date-time`, `date`, `uuid`, `uri`) are asserted locally (json_schemer asserts formats by default), and an implementation that cannot assert a format must say so as a deviation. There is no set type and no `uniqueItems`: an implementation refuses a set-typed member in a result (use a list). A set is still accepted as an *input* and sent as an array. | Core |
 | F-SCHEMA-02 | **Strict only** (INV-01). Every key of every object is required, and `additionalProperties` is false. `strict: false` is refused. A raw schema that isn't strict raises `ConfigurationError`, naming JSON paths and never values. | Core |
 | F-SCHEMA-03 | **Optional = nullable.** `optional(:f) { string }` produces `anyOf: [<schema>, {type: "null"}]`. The key stays required, and its value may be `null`. A non-optional field can't be `null`. | Core |
-| F-SCHEMA-04 | **Typed results.** An object schema produces an immutable record class, with nested records for nested objects, array items, and the first positions of a tuple. It answers `[]`, `to_h`, and `squished?`. A non-object schema yields a bare JSON value. A union with several non-null branches yields plain hashes in Ruby (typed ports type it, see F-SCHEMA-12). | Core |
+| F-SCHEMA-04 | **Typed results.** An object schema produces an immutable record class, with nested records for nested objects, array items, and the first positions of a tuple. It answers `[]`, `to_h`, and `squished?`. A non-object schema yields a bare JSON value. A union with several non-null branches yields plain hashes in Ruby (typed implementations type it, see F-SCHEMA-12). | Core |
 | F-SCHEMA-05 | **Reserved member names.** A property that would shadow a method the result depends on is a `ConfigurationError` when the schema is built. Examples are `class`, `hash`, `to_h`, and `squished?`. | Core (concept), the list is **Ruby-only** |
 | F-SCHEMA-06 | **Integer coercion.** An integral float (`3.0`, `1e3`) is valid for `integer` and becomes `3` on both paths. `3.5` is invalid. `number` keeps what it was given. | Core |
 | F-SCHEMA-07 | **Descriptions.** Every field type and `optional` takes `description:`, sent to the provider as guidance and never enforced. Per-field guidance belongs here, not in the purpose. | Core |
@@ -203,8 +204,8 @@ A step is a model name, or a Hash with these keys.
 | F-SCHEMA-09 | **`pattern` is ECMA-262.** `^` and `$` anchor the whole string. Ruby-only regexp syntax is a `ConfigurationError` naming the schema path when the schema is built. | Core |
 | F-SCHEMA-10 | **Raw JSON Schema** as a Hash. `$ref`s must resolve inside the schema (a remote URI is never fetched). Self-referential aliases are refused, and recursion through `properties` or `items` is fine. Every object with `properties` must say `type: "object"`. | Extended |
 | F-SCHEMA-11 | **Field rules at the field.** See F-VALID-02. | Core |
-| F-SCHEMA-12 | **Union discriminator (typed ports).** A union of two or more object branches is `anyOf` of strict objects. A port that types its union (a sealed type, an abstract record, a tagged model) needs to know which branch the model chose, so **every branch carries one required string property named `type`** whose schema is the one-value enum `{"type":"string","enum":["<branch>"]}`. The value is the branch's name in `snake_case` unless the author gives it an explicit wire name. Where branches are generated types (Java, C#) the port adds and removes the property in its codec, and where they are declared models (Python, TypeScript) the author declares it, and the port checks it. Every branch must have it, the values must be distinct, and a branch with its own member named `type` is a `ConfigurationError` that says to rename that member's wire name. A union of scalars, or of one object and `null`, needs none. Ruby is unchanged: it returns plain hashes with no injected property, and a Ruby author who writes the same `type` enum into each branch gets the same wire schema. | Core (typed ports), Ruby unchanged |
-| F-SCHEMA-13 | **Non-object roots are wrapped on the wire (ports).** Providers require an object at the root of a strict schema. When a squished method's result schema is not an object (a boolean, string, number, array, or a union), the engine, never the adapter, sends `{"type":"object","properties":{"value":<declared schema>},"required":["value"],"additionalProperties":false}`, validates the reply, and unwraps `value` before returning the bare result. The declared schema inside is held to INV-01 like any other, and error paths are reported against the declared schema, with no `/value` prefix. Adapters therefore always receive an object root. Ruby sends a non-object root as declared, so aligning Ruby is a separate decision. | Core (ports), Ruby unchanged |
+| F-SCHEMA-12 | **Union discriminator (typed implementations).** A union of two or more object branches is `anyOf` of strict objects. An implementation that types its union (a sealed type, an abstract record, a tagged model) needs to know which branch the model chose, so **every branch carries one required string property named `type`** whose schema is the one-value enum `{"type":"string","enum":["<branch>"]}`. The value is the branch's name in `snake_case` unless the author gives it an explicit wire name. Where branches are generated types (Java, C#) the implementation adds and removes the property in its codec, and where they are declared models (Python, TypeScript) the author declares it, and the implementation checks it. Every branch must have it, the values must be distinct, and a branch with its own member named `type` is a `ConfigurationError` that says to rename that member's wire name. A union of scalars, or of one object and `null`, needs none. Ruby is unchanged: it returns plain hashes with no injected property, and a Ruby author who writes the same `type` enum into each branch gets the same wire schema. | Core (typed implementations), Ruby unchanged |
+| F-SCHEMA-13 | **Non-object roots are wrapped on the wire (implementations).** Providers require an object at the root of a strict schema. When a squished method's result schema is not an object (a boolean, string, number, array, or a union), the engine, never the adapter, sends `{"type":"object","properties":{"value":<declared schema>},"required":["value"],"additionalProperties":false}`, validates the reply, and unwraps `value` before returning the bare result. The declared schema inside is held to INV-01 like any other, and error paths are reported against the declared schema, with no `/value` prefix. Adapters therefore always receive an object root. Ruby sends a non-object root as declared, so aligning Ruby is a separate decision. | Core (implementations), Ruby unchanged |
 
 ## 9. Output validation (F-VALID)
 
@@ -284,7 +285,7 @@ Squishling::Error
 | F-APPR-03 | Runners: `:inline`, `:thread` (a bounded pool), or a callable. A non-inline runner takes a copy of the inputs and the Ruby result. `Apprentice.drain` waits for pending runs. | Extended |
 | F-APPR-04 | `Squishling.record_outcome(chosen:, request_id:|call_id:, apprentice:, person:)` reports what a person did with an apprentice call. | Extended |
 | F-EXP-01 | `squish_experiment name, on:, goal: do hypothesis ...; window ...; split_by ...; challenger traffic_percent:, ...changes end`. It has exactly one challenger. A method uses an experiment or apprentice mode, never both. | Extended |
-| F-EXP-02 | **Assignment.** The arm is chosen by hashing the experiment key and the unit (`split_by`, else the call id) into 10,000 buckets: `bucket = uint32_big_endian(first 4 bytes of SHA-256("<key>\n<unit>")) mod 10000`, where `<unit>` is the unit's text form. The challenger takes buckets below `round(traffic_percent * 100)`. It is deterministic, with no stored state, and a ramp only moves units onto the challenger. The **fingerprint** of a treatment is the first 12 hex characters of `SHA-256(JSON(plain(settings)))`, where `plain` turns Hashes, Arrays, scalars, names of classes and symbols into plain JSON data. A callable counts by where it is defined (`file:line`), which is **not portable across languages**, so fingerprints match across ports only for declarative settings. | Extended |
+| F-EXP-02 | **Assignment.** The arm is chosen by hashing the experiment key and the unit (`split_by`, else the call id) into 10,000 buckets: `bucket = uint32_big_endian(first 4 bytes of SHA-256("<key>\n<unit>")) mod 10000`, where `<unit>` is the unit's text form. The challenger takes buckets below `round(traffic_percent * 100)`. It is deterministic, with no stored state, and a ramp only moves units onto the challenger. The **fingerprint** of a treatment is the first 12 hex characters of `SHA-256(JSON(plain(settings)))`, where `plain` turns Hashes, Arrays, scalars, names of classes and symbols into plain JSON data. A callable counts by where it is defined (`file:line`), which is **not portable across languages**, so fingerprints match across implementations only for declarative settings. | Extended |
 | F-EXP-03 | **What the challenger can change.** Model, escalation, provider, adapter, params, harness, purpose, `append_to_purpose`, cache, budgets, `squish:`, `implementation:`, `revert_on:`, `arguments:` (argument transforms), and `output_schema_override` (a field's rules, never its type). It cannot change fields, `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the sanitizers (INV-11). | Extended |
 | F-EXP-04 | **Revert.** A failing challenger reverts to the champion on `InvalidOutputError`, `LLMError`, a declared `revert_on:` error, or a refused transformed input. It never runs `squish_fallback`. | Extended |
 | F-EXP-05 | **Lifecycle.** The window's start and end, `experiment_ended` notice, `experiment_running?` early-stop, and a kill switch (`config.experiments_enabled`). | Extended |
@@ -299,8 +300,8 @@ Squishling::Error
 | F-ADAPT-04 | **Candidates.** `config.adapter` may be a list: the first entry that is registered, has its dependency, and is `available?` is used. When none is usable, the call raises `ConfigurationError` naming the skipped ones (never their options). | Extended |
 | F-ADAPT-05 | **`SQUISHLING_ADAPTER`** environment override, read at resolution and never at load. | Extended |
 | F-ADAPT-06 | **Credentials in a `Secret`.** An adapter keeps keys and key-bearing headers in a wrapper that no serializer can write out. | Core |
-| F-ADAPT-07 | **OpenAI-compatible adapter, in the core package of every port.** It uses only the platform HTTP client, so it adds no dependency, and it reaches OpenAI, Ollama, vLLM, LM Studio, Together, Groq, and any server that speaks Chat Completions. It refuses plain `http` to a non-loopback host unless `allow_insecure_http:`, caps the response (`max_response_bytes`, `total_timeout`), and refuses a compressed response. | Core |
-| F-ADAPT-08 | **Ecosystem adapter** (RubyLLM in Ruby): a thin wrapper over the ecosystem's existing client, in a separate, optional package. Each port names its adapters in its spec (see the adapter policy in the translation guide, section 7). | Core (one per language) |
+| F-ADAPT-07 | **OpenAI-compatible adapter, in the core package of every implementation. It is the only provider adapter in a new implementation's initial scope, and it is built and maintained with the implementation itself.** It uses only the platform HTTP client, so it adds no dependency, and it reaches OpenAI, Ollama, vLLM, LM Studio, Together, Groq, and any server that speaks Chat Completions. It refuses plain `http` to a non-loopback host unless `allow_insecure_http:`, caps the response (`max_response_bytes`, `total_timeout`), and refuses a compressed response. | Core |
+| F-ADAPT-08 | **Ecosystem adapter** (RubyLLM in Ruby): a thin wrapper over an ecosystem's existing client, in a separate, optional package. Ruby ships one. A new implementation does **not** ship one initially: the OpenAI-compatible adapter (F-ADAPT-07) is its only provider adapter. An implementation may add an ecosystem adapter later, as an optional package, without changing core (see the adapter policy in the translation guide, section 7). | Core (Ruby), Extended (other implementations) |
 
 ### Configuration (F-CONF)
 
@@ -326,8 +327,8 @@ Squishling::Error
 
 ## 14. Behavior invariants (INV)
 
-These are the contracts that every port must preserve. They are distilled from the "Design invariants" of
-[`AGENTS.md`](../../AGENTS.md), which is the authoritative text. A port's spec must state, for each one, how its design
+These are the contracts that every implementation must preserve. They are distilled from the "Design invariants" of
+[`AGENTS.md`](../../AGENTS.md), which is the authoritative text. An implementation's spec must state, for each one, how its design
 satisfies it.
 
 | ID | Invariant |
@@ -390,7 +391,7 @@ Documents are attached to this message. Each {"attached_document": N} value in t
 ```
 
 - `"arguments"` maps each parameter name to its value. `"context"` is present only when it has entries.
-- Names are the names declared by the author. A port that uses another casing in its own source must still emit the
+- Names are the names declared by the author. An implementation that uses another casing in its own source must still emit the
   declared wire name (see the translation guide, P11).
 
 **Structured output request.** The adapter is given `{ name, description, schema, strict: true }`. The schema is the
