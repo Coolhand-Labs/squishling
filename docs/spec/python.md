@@ -1,6 +1,6 @@
-# Squishling for Python: port spec
+# Squishling for Python: implementation spec
 
-The Python port of Squishling, specified against the [Ruby reference](ruby-reference.md) and the
+The Python implementation of Squishling, specified against the [Ruby reference](ruby-reference.md) and the
 [translation guide](translation-guide.md). Feature IDs (`F-AREA-NN`) and invariant IDs (`INV-NN`) are the reference's.
 Code is **illustrative**: it fixes the shape of the API, not every keyword. The PyPI distribution name is TBD
 (`squishling` is used throughout), and so is the import path's final spelling.
@@ -9,8 +9,9 @@ Decisions in one paragraph: the unit is a **decorated, typed function** whose do
 signature is the input, and whose return annotation is the schema. A `Unit` class form carries shared policy,
 inheritance, and instance state. Results are the user's own **frozen dataclasses** (Pydantic v2 models and `TypedDict`
 are first-class front ends). The core is `async`-first, with a blocking twin driven without an event loop. The only
-required dependency is `jsonschema`. Everything that touches a provider, a framework, or a test runner is a separate
-package.
+required dependency is `jsonschema`. The one provider adapter in the initial scope, the native OpenAI-compatible one, is
+built and maintained with the implementation, in core, on the standard library. Frameworks, test runners, and any other
+adapter are separate packages.
 
 ## 1. Design goals and idioms
 
@@ -37,7 +38,8 @@ package.
 - *Frozen configuration objects.* `Step`, `Cache`, `Rescue`, harnesses, and `Config` are frozen dataclasses that
   validate in `__post_init__`, so a mistake is a `ConfigurationError` at import time.
 - *Plugins by entry points.* Adapters and harnesses register through the same `register_*` call. Installed packages
-  announce themselves through the `squishling.adapters` entry-point group (INV-02).
+  announce themselves through the `squishling.adapters` entry-point group (INV-02). The built-in OpenAI-compatible
+  adapter uses the same registry (no private path).
 - *Naming.* `snake_case` everywhere, including the wire (P11). The `squish_` prefix is dropped because the unit is the
   namespace (`when`, `validate`, `fallback`). Brand words stay: `squish`, `squawk`, `harness`, `apprentice`,
   `experiment`, `escalation`.
@@ -315,7 +317,7 @@ The class form of the same unit is in section 2. The Pydantic form of the result
 
 ## 4. Feature mapping table
 
-Tier is the tier **in this port**. Where it differs from the reference, the note says why. "Reshaped" means the form
+Tier is the tier **in this implementation**. Where it differs from the reference, the note says why. "Reshaped" means the form
 changes and the semantics are kept.
 
 | ID | Python form | Tier | Notes |
@@ -348,7 +350,7 @@ changes and the semantics are kept.
 | F-LAYER-06 | Inheritance of every `Unit` declaration; `append_to_purpose` sections add up | Core | |
 | F-MODEL-01 | `model="m"` (one attempt) or `escalation=[...]` | Core | No separate retry count (INV-06). |
 | F-MODEL-02 | `Step.attempts` (default 1) | Core | |
-| F-MODEL-03 | `Step.priority`; `order=` is not ported | Extended | The deprecated alias is dropped: a new port has no legacy callers. |
+| F-MODEL-03 | `Step.priority`; `order=` is not implemented | Extended | The deprecated alias is dropped: a new implementation has no legacy callers. |
 | F-MODEL-04 | `Step.rotate` (default `True`); counts per unit label, guarded by a `threading.Lock` | Extended | Shared across threads, not processes. |
 | F-MODEL-05 | `Step.include_when=callable(**inputs)` | Extended | An empty result raises `ConfigurationError`. |
 | F-MODEL-06 | `Step.provider` | Extended | |
@@ -378,7 +380,7 @@ changes and the semantics are kept.
 | F-SCHEMA-09 | `Meta(pattern=...)`, ECMA-262 translated to `re` | Core | Section 5. |
 | F-SCHEMA-10 | `schema=JsonSchema({...})` | Extended | Local `$ref`s only, aliases refused, `type: "object"` required. |
 | F-SCHEMA-11 | Field `validate=` (see F-VALID-02) | Core | |
-| F-SCHEMA-12 | Every branch of an object union declares `type: Literal["<branch>"]`; the port checks it (a missing field, a non-`Literal`, duplicate values) | Core | Python authors declare the property, so Ruby's plain-hash form and this one share one wire schema. A branch member whose wire name is `type` for another purpose is a `ConfigurationError` that says to rename it with `Meta(name=...)`. |
+| F-SCHEMA-12 | Every branch of an object union declares `type: Literal["<branch>"]`; the implementation checks it (a missing field, a non-`Literal`, duplicate values) | Core | Python authors declare the property, so Ruby's plain-hash form and this one share one wire schema. A branch member whose wire name is `type` for another purpose is a `ConfigurationError` that says to rename it with `Meta(name=...)`. |
 | F-SCHEMA-13 | A non-object root (`bool`, `str`, `list[X]`, a union) is wrapped by the engine as `{"value": …}` and unwrapped after validation | Core | The adapter always receives an object root. Error paths are relative to the declared schema. |
 | F-VALID-01 | `@unit.validate` or `validate=`: `(result, **inputs) -> None \| str \| list[str] \| bool` | Core | `None`, `True`, `""`, `[]` accept. `False` is the generic rejection. Runs on schema-valid LLM output only. May be `async`. |
 | F-VALID-02 | `Meta(validate=callable(value, **inputs))` on a top-level field | Core | Order: schema, field rules, then `@unit.validate`. A `description` attribute on the rule is appended to the field description. |
@@ -415,18 +417,18 @@ changes and the semantics are kept.
 | F-APPR-03 | `runner="inline" \| "thread" \| "task" \| callable`; `drain()` and `adrain()` | Extended | `"task"` (an `asyncio` task) is Python's native addition. |
 | F-APPR-04 | `squishling.record_outcome(chosen=, request_id= \| call_id=, apprentice=, person=)` | Extended | |
 | F-EXP-01 | `unit.experiment(name, goal=, hypothesis=, window=, split_by=, challenger=Challenger(...))` | Extended | A plain call, declared once, frozen. Exactly one challenger. Never with `apprentice=`. |
-| F-EXP-02 | `Assignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is port-local. |
+| F-EXP-02 | `Assignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is implementation-local. |
 | F-EXP-03 | `Challenger(model=, escalation=, params=, harness=, purpose=, ..., arguments={name: fn}, output_overrides={field: Meta(...)}, revert_on=(...))` | Extended | `output_overrides` can change rules, never types. |
 | F-EXP-04 | Revert on `InvalidOutputError`, `LLMError`, `revert_on`, or a refused transformed input | Extended | |
 | F-EXP-05 | `Window(starts_at, ends_at)`, `experiment_ended`, `experiment_running`, `config.experiments_enabled` | Extended | |
 | F-ADAPT-01 | `Adapter` `Protocol`: `complete(request) -> Response`, optional `acomplete`; frozen `Request` and `Response` | Core | Optional hooks by `getattr`. `capture_context` and `with_context` are unnecessary: `contextvars` are copied to worker threads. |
 | F-ADAPT-02 | `Adapter` base helpers: `http_failure(status, retry_after=)`, `context_length(...)`, `fail(...)` | Core | Same status table. |
 | F-ADAPT-03 | `register_adapter(name, factory)`; entry points group `squishling.adapters` | Core | Built-ins register through the same call. |
-| F-ADAPT-04 | `adapter=["litellm", OpenAICompatible(...)]` candidates | Extended | First registered, importable, `available()` entry wins. |
+| F-ADAPT-04 | `adapter=["my_adapter", OpenAICompatible(...)]` candidates | Extended | First registered, importable, `available()` entry wins. |
 | F-ADAPT-05 | `SQUISHLING_ADAPTER`, read at resolution | Extended | |
 | F-ADAPT-06 | `squishling.Secret` | Core | Section 13 and INV-27. |
-| F-ADAPT-07 | `OpenAICompatible` on `http.client` | Core | Section 13. |
-| F-ADAPT-08 | `squishling-litellm` (LiteLLM) | Core (one per language) | A separate package. |
+| F-ADAPT-07 | `OpenAICompatible` on `http.client` and `ssl`, in the core package | Core | The only provider adapter in the initial scope, built and maintained with the implementation. Section 13. |
+| F-ADAPT-08 | Ecosystem adapter (a candidate: `squishling-litellm`, LiteLLM) | Extended | Later, optional, on demand, no commitment. Not in the initial scope. Section 13. |
 | F-CONF-01 | `squishling.configure(**changes)` swaps a frozen `Config`; `config()` reads; `reset_config()`; `override(**changes)` is a scoped context manager | Core (basic), Extended (rest) | |
 | F-CONF-02 | `apprentice_enabled` and `experiments_enabled` on `Config` | Extended | |
 | F-TEST-01 | `squishling.testing.FakeAdapter` | Core | Section 11. |
@@ -458,7 +460,7 @@ the same walker and produce the same schema:
 `verify()` warns about a non-frozen dataclass (F-SCHEMA-04 calls for immutable records). The walker does not call
 Pydantic's `model_json_schema()`: it reads `model_fields` (annotation, `description`, `alias`, and `annotated_types`
 metadata such as `Ge` and `MinLen`) so that one derivation owns strictness and there is one schema shape across
-front ends and across ports.
+front ends and across implementations.
 
 ```python
 # The Pydantic form of the section 3 result.
@@ -732,7 +734,7 @@ scripts, Celery tasks, and Django's sync views. A `def` unit's `handoff(...)` is
   context. Only `adapter.complete` ever runs on a worker, which is exactly "only provider requests run on workers."
   `Run` primitives check that they are called from the owning context and raise `ConfigurationError` otherwise.
 - **Shared state is locked.** Rotation counts, the registries, `Config` swaps, and the budget tally use
-  `threading.Lock`. The port does not rely on the GIL, so free-threaded CPython behaves the same.
+  `threading.Lock`. The implementation does not rely on the GIL, so free-threaded CPython behaves the same.
 - **Apprentice jobs** copy the context at submission. A `"thread"` runner runs the whole `Run` on its thread, and a
   `"task"` runner runs it as a task.
 
@@ -742,7 +744,9 @@ scripts, Celery tasks, and Django's sync views. A `def` unit's `handoff(...)` is
   never swallows `CancelledError`.
 - The stdlib adapter's blocking read cannot be interrupted by `to_thread`. It checks a `threading.Event` between 1 s
   socket reads, which the async transport sets on cancellation, so a cancelled call's thread ends within about a
-  second. `total_timeout` bounds it regardless. `squishling-httpx` cancels natively.
+  second. `total_timeout` bounds it regardless. The adapter keeps no connection pool: each request opens its own
+  connection, so there is nothing to leak on cancellation, at the cost of a TLS handshake per request. A natively
+  cancellable, pooled transport is not in the initial scope (section 13, Later).
 - Cancellation leaves no shared state inconsistent. The budget tally belongs to the call's `Run`, which is dropped. The
   rotation count was taken at the start. A sibling sample is cancelled with its call. No report is made for a cancelled
   call (`squawk` fires after completed attempts only), and a request that finished is already in the tally.
@@ -934,8 +938,6 @@ that returns a wrong type is a static error. Two caveats:
 | **Python 3.11+ standard library** (`dataclasses`, `typing`, `json`, `http.client`, `ssl`, `asyncio`, `contextvars`, `threading`, `logging`, `inspect`, `dis`, `re`, `hashlib`, `uuid`, `enum`) | Required | HTTP, JSON, async, regex, context-local state | httpx, orjson, anyio, structlog | INV-02, INV-26: no HTTP client and no provider SDK in core |
 | **`jsonschema>=4.18,<5`** (brings `attrs`, `referencing`, `rpds-py`, `jsonschema-specifications`) | **Required** | Local Draft 2020-12 validation: `prefixItems`, `anyOf`, `$ref`, `if/then/else`, `dependentRequired`, `dependentSchemas`. Extended with a custom `pattern` keyword (below). The empty `referencing.Registry` retrieves nothing, so no `$ref` is ever fetched | In-house validator (a hand-rolled validator is a larger risk than the dependency, guide section 7); `fastjsonschema` (Draft 7 only, generates code with `exec`); `pydantic-core` (validates types, not JSON Schema; cannot express the local-only keywords or raw schemas) | INV-05 (local validation), INV-01 (strict check on a real validator's result), F-SCHEMA-10 |
 | `pydantic>=2.7,<3` via **`squishling[pydantic]`** | Optional | A first-class result and input front end | Required (below) | Familiarity and FastAPI interop; read through `model_fields` |
-| `squishling-httpx` (`httpx>=0.27`) | Optional | An async-native OpenAI-compatible adapter: pooling, HTTP/2, true cancellation, proxy environment | Core use of httpx | Cancellation and throughput, with the same INV-27 limits |
-| `squishling-litellm` (`litellm`) | Optional | The ecosystem adapter (F-ADAPT-08): many providers through one client | Per-provider SDK adapters, left to the community | Reach without a core dependency. LiteLLM's churn is isolated from core releases |
 | `squishling-otel` (`opentelemetry-api`) | Optional | Spans as an outer-loop agent | In core | Observability without INV-22 risk |
 | `squishling-pytest` (`pytest>=8`) | Optional | `fake_squishling` fixture, options, marker | In core | INV-25 (core stays framework-free) |
 | `squishling-fastapi` (`fastapi`) | Optional | Lifespan (`verify()` on startup, `adrain()` on shutdown), error-to-HTTP handlers, upload normalization | Docs only | Ecosystem fit |
@@ -943,12 +945,31 @@ that returns a wrong type is a static error. Two caveats:
 | `squishling-coolhand` | Optional | The Coolhand outer-loop agent | In core | Isolation of a vendor SDK |
 | Build and dev: `hatchling`, and the `dev` group (`pytest`, `mypy`, `pyright`, `ruff`, and the rest of Tooling and style, below) | Never in the wheel | Build and quality gates | | INV-26 |
 
+### Supported adapters
+
+**The initial scope is exactly one provider adapter: the native OpenAI-compatible one (F-ADAPT-07).** It is built and
+maintained with the implementation, in the core package, on the standard library, so nothing else is needed to use
+Squishling end to end. Ecosystem adapters are not in the initial scope.
+
+| Adapter | Where | Status |
+|---|---|---|
+| **OpenAI-compatible** (F-ADAPT-07) | Core package, `http.client` and `ssl` | Initial scope. Reaches OpenAI, Ollama, vLLM, LM Studio, Together, Groq, and any server that speaks Chat Completions |
+| **Scripted test adapter** (`FakeAdapter`, F-TEST-01) | The test support (`squishling.testing`, with `squishling-pytest` for the fixture) | Initial scope. A real adapter (INV-25), not a provider adapter |
+| **Your own** | Yours | One `complete` method, plus `register_adapter` (F-ADAPT-03) |
+| **LiteLLM** (`squishling-litellm`) | A separate, optional package | Later, Extended (F-ADAPT-08). On demand, no commitment |
+| **httpx transport** (`squishling-httpx`, `httpx>=0.27`) | A separate, optional package | Later, Extended. Just another adapter (pooling, HTTP/2, native cancellation, proxy environment). On demand, no commitment |
+
+**Later (not in the initial scope).** `squishling-litellm` and `squishling-httpx` are candidates only. Neither is
+shipped or planned for the first release, and either would be an optional package that changes nothing in core. The
+other optional packages above (Pydantic, OpenTelemetry, pytest, FastAPI, Django, Coolhand) are not adapters.
+
 **Core must not need a provider SDK or an HTTP client library.** `OpenAICompatible` is in core, on `http.client` and `ssl`:
 
 - It refuses plain `http` to a non-loopback host (`ipaddress` check on `127.0.0.0/8`, `::1`, `localhost`) unless
   `allow_insecure_http=True`. It verifies TLS with `ssl.create_default_context()`.
 - It uses `http.client`, not `urllib.request`, because `urllib` follows redirects (replaying credentials) and reads proxy
-  environment variables. A 3xx is a `ConfigurationError` (F-ADAPT-02). Proxies are a `squishling-httpx` feature.
+  environment variables. A 3xx is a `ConfigurationError` (F-ADAPT-02). It does not read proxy environment variables, and it has no
+  connection pool or HTTP/2. These are stated limits of the initial adapter.
 - It sends `Accept-Encoding: identity` and refuses any `Content-Encoding`. It reads in chunks up to `max_response_bytes`
   and a `total_timeout` deadline. A failure status is classified by status even when its body is compressed or over the cap
   (the body is dropped unread). A limit error is a non-retried `LLMError` naming the limit, never the URL or body.
@@ -962,7 +983,7 @@ key-bearing headers only in `Secret`s, with `field(repr=False)` on any dataclass
 ### Pydantic: required or optional?
 
 **Recommendation: optional (`squishling[pydantic]`), first-class, and the README shows both forms.** The walker is in
-core either way, because strictness (INV-01), wire parity across ports, and the typed builder must not depend on a
+core either way, because strictness (INV-01), wire parity across implementations, and the typed builder must not depend on a
 library whose `model_json_schema()` output is lax (defaults are not required, no `additionalProperties`) and whose
 `ValidationError` text embeds the input value (an INV-09 hazard that we handle by rebuilding messages from `loc` and `type`).
 Pydantic would replace only the dataclass-introspection half of the walker, and it would add a compiled wheel and four
@@ -995,7 +1016,7 @@ data), to make the wire schema.
 ### Layout, extras, and versions
 
 - **Minimum Python: 3.11.** It gives `StrEnum`, `typing.Self`, `Unpack`, `asyncio.timeout`, `asyncio.TaskGroup`, starred
-  `tuple[...]` subscripts, and `ExceptionGroup`. CPython 3.10 reaches end of life in October 2026, so the port tracks supported
+  `tuple[...]` subscripts, and `ExceptionGroup`. CPython 3.10 reaches end of life in October 2026, so the implementation tracks supported
   releases the way the Ruby gem tracks supported Rubies. CI covers every supported minor (3.11 to the current release,
   including a free-threaded build).
 - `py.typed` ships in the wheel. `from __future__ import annotations` is used, and `typing_extensions` is imported only
@@ -1020,9 +1041,9 @@ squishling = "squishling.__main__:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# In squishling-litellm/pyproject.toml:
+# In the pyproject.toml of any package that provides an adapter (none ships in the initial scope):
 [project.entry-points."squishling.adapters"]
-litellm = "squishling_litellm:LiteLLMAdapter"
+my_adapter = "my_package:MyAdapter"
 ```
 
 A named adapter is loaded lazily from the entry-point group on first lookup, so nothing is imported at
@@ -1041,13 +1062,13 @@ required rows (P10, INV-26). The one-command equivalent of the Ruby gem's `bundl
 | Type and nullability checking | `mypy --strict` on `src`, `tests`, and `examples`, plus `warn_unreachable` and the error codes `ignore-without-code`, `redundant-expr`, and `truthy-bool`. `pyright` in `strict` mode on `src` and `tests/typing`, with `reportUnnecessaryTypeIgnoreComment`. `empty-body` is disabled only for modules of units (section 12). | Section 1 promises both checkers see real signatures, so both run. `X \| None` is checked as nullability, and `tests/typing` uses `assert_type` and expected-error lines to prove the `Handoff` and F-LAYER-05 type errors. |
 | Test framework | `pytest>=8` with plain `assert`, `pytest-asyncio` in `auto` mode, and `pytest-xdist` (`-n auto`). Options: `--strict-markers --strict-config`, `filterwarnings = ["error"]`, `xfail_strict = true`. An autouse `conftest.py` fixture installs `FakeAdapter` and calls `forbid_provider_calls()`, so a test that reaches a provider fails. Live tests in `examples/` carry `@pytest.mark.live`, are excluded by default, and run with `nox -s live`, never in CI. | The scripted adapter is a real adapter (INV-25), so no mocking library is needed. Warnings and stray markers are errors, never noise. |
 | Property or fuzz tests | `hypothesis>=6`, profiles `ci` (500 examples, `derandomize=True`, `deadline=None`) and `dev` (50). Targets: the reply parser (fences, `NaN`/`Infinity`, depth), strict-schema derivation and the gate (every derived schema passes, every lax mutation is refused), the ECMA-262 `pattern` translator (only `ConfigurationError`, never another exception), `Payload.build` (plain JSON out, no file bytes), and `Secret` (absent from `repr`, pickle, and `json`). | These parse or guard untrusted text, where example tests miss the odd input. A fixed seed keeps a CI failure reproducible. |
-| Conformance runner | `tests/test_conformance.py` parametrizes `conformance/**/*.json` (the shared repo as a submodule pinned to a commit) with the fixture `id` as the test id, and calls the same `run_case` as `python -m squishling.conformance`. A fixture the port cannot run is a failure, never a skip. | The suite is what proves the ports agree (guide section 8), and a pinned commit makes a new fixture a reviewed change. |
+| Conformance runner | `tests/test_conformance.py` parametrizes `conformance/**/*.json` (the shared repo as a submodule pinned to a commit) with the fixture `id` as the test id, and calls the same `run_case` as `python -m squishling.conformance`. A fixture the implementation cannot run is a failure, never a skip. | The suite is what proves the implementations agree (guide section 8), and a pinned commit makes a new fixture a reviewed change. |
 | Coverage | `coverage.py` through `pytest-cov`, `branch = true`, `fail_under = 95`. The only exclusions are `if TYPE_CHECKING:` and `@overload`. The floor is raised as coverage grows and never lowered to get green. | Branch coverage catches the untested failure paths that matter most in an error-taxonomy library. |
 | Duplication and complexity | Ruff `C901` with `max-complexity = 10`, and `pylint --disable=all --enable=duplicate-code --min-similarity-lines=6 --ignore-imports=y --ignore-docstrings=y --ignore-comments=y src tests`. Any finding fails, and tests are included. | The counterpart of the exhale gate (`--include-tests`). `pylint` runs only this one checker, so it adds no second linter. |
 | Supply chain | `uv.lock` is committed and CI runs `uv sync --locked`. `pip-audit --strict --disable-pip` audits the `uv export --locked` output (runtime closure and dev group, separately). `pip-licenses --allow-only` (MIT, BSD, Apache-2.0, MPL-2.0, ISC, PSF) runs on a clean install of the wheel. `uv build`, `twine check --strict`, then a smoke test in a clean venv: `squishling.verify()`, `python -m squishling --help`, and an assertion that the wheel's `Requires-Dist` without extras is only `jsonschema`. Actions are pinned by commit SHA, and releases use PyPI Trusted Publishing from a version tag. | The lockfile makes CI reproducible, the audit and licenses cover the five-package closure, and the wheel check is INV-26 as a test. |
 | Docs snippets | `ruff format --check --preview README.md docs` (Markdown support is preview-only, so `ruff` is pinned in `uv.lock`), and `pytest --markdown-docs README.md docs` runs each `python` block against `FakeAdapter`. A fragment that cannot run is fenced `python notest` and is still format-checked. | The guide requires snippets that cannot rot, and the same formatter keeps them as the formatter would leave them. |
 | CI matrix | GitHub Actions. Ubuntu runs Python 3.11 (the minimum), 3.12, 3.13, 3.14 (the newest stable at the time of writing), and `3.14t` (free-threaded). macOS and Windows run 3.11 and the newest. One more 3.11 job installs with `--resolution lowest-direct` to prove the dependency floors. Format, lint, types, docs, duplication, and audit run once, on 3.11. | It covers every supported minor (section 13, Layout) and the free-threaded build behind INV-21, on the three platforms users have. |
-| One command | `uv run nox`, which runs the sessions `format`, `lint`, `types`, `tests` (every interpreter), `docs`, `dupes`, `audit`, and `build` in that order. `uv run nox -s "tests-3.12"` runs one interpreter, and CI calls the same sessions. | It is the port's `rake`: CI and a contributor run the same thing. |
+| One command | `uv run nox`, which runs the sessions `format`, `lint`, `types`, `tests` (every interpreter), `docs`, `dupes`, `audit`, and `build` in that order. `uv run nox -s "tests-3.12"` runs one interpreter, and CI calls the same sessions. | It is the implementation's `rake`: CI and a contributor run the same thing. |
 
 **Configuration sketch** (the key lines only; the real files carry the same settings).
 
@@ -1286,7 +1307,7 @@ def fake() -> Iterator[FakeAdapter]:
 | 7 | A union of object branches is typed by a required `type: Literal[...]` discriminator (F-SCHEMA-12), not plain hashes. | A typed result in the native type system. |
 | 8 | Dataclass and Pydantic defaults are allowed but never emitted. | Python-side construction convenience, with strict wire parity. |
 | 9 | Only passed arguments go on the wire, not defaulted ones. | Wire parity with the reference. |
-| 10 | `order=` is not ported, and `capture_context`/`with_context` are unnecessary. | No legacy callers, and `contextvars` copy automatically. |
+| 10 | `order=` is not implemented, and `capture_context`/`with_context` are unnecessary. | No legacy callers, and `contextvars` copy automatically. |
 | 11 | An image URL needs `Image.from_url`. | Python has no URI type that is a safe signal. |
 | 12 | Python 3.11 is the floor. | 3.10 reaches end of life in 2026. |
 | 13 | Adapters are discovered through entry points. | An addition that does not change the registry's semantics. |
@@ -1311,5 +1332,9 @@ def fake() -> Iterator[FakeAdapter]:
    calls. Recommendation: ship it, with a clear error. Reconsider `anyio` only if users report this often.
 7. **ReDoS.** `re` has no timeout, and a bad developer pattern runs on model output. Candidates: an optional `google-re2`
    engine for `pattern` where the syntax allows, or a size cap on matched strings. Undecided.
-8. **Distribution names.** `squishling` on PyPI is unconfirmed, and the adapter and integration packages are
+8. **Distribution names.** `squishling` on PyPI is unconfirmed, and the optional integration packages are
    illustrative.
+9. **The stdlib adapter's limits.** The initial adapter has no connection pool, no HTTP/2, no proxy environment, and a
+   cancelled async call frees its worker thread within about a second (section 8). Recommendation: accept this for the
+   initial scope. If users need more, an optional alternate transport adapter (`squishling-httpx`) is a later candidate,
+   on demand and with no commitment (section 13).
