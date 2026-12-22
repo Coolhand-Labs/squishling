@@ -123,7 +123,8 @@ module Squishling
     # This schema with some of its top-level fields redeclared by an experiment's challenger (override: a schema class
     # of those fields; see Experiment). Each must keep its name and JSON type, so results stay this schema's own type
     # (result_class is shared); its rules (description, enum, format, range, validate:) replace the field's own, both
-    # in what the model is sent and in what the output is checked against. Raises ConfigurationError for a field this
+    # in what the model is sent and in what the output is checked against. So do the rules of the shared definitions
+    # (`define`) it refers to, for those fields alone (see Redeclaration). Raises ConfigurationError for a field this
     # schema doesn't have, or one whose type differs. Built once per override, and held weakly by it (this Schema is a
     # cached value that must not keep a reloaded class alive). label names the method.
     def with_overrides(override, label)
@@ -156,20 +157,8 @@ module Squishling
 
     def overridden_by(override, label)
       redeclared = Schema.for(override)
-      json = self.class.jsonify(@json_schema)
-      own = json["properties"] || {}
-      redeclared.json_schema.fetch("properties", {}).each do |field, property|
-        unless own.key?(field)
-          raise ConfigurationError, "#{label} output_schema_override: the output schema has no field #{field}"
-        end
-        unless self.class.shape(own[field]) == self.class.shape(property)
-          raise ConfigurationError, "#{label} output_schema_override: #{field} must keep its type in the output " \
-                                    "schema (a challenger changes a field's rules, never its type)"
-        end
-
-        own[field] = property
-      end
-      copy_with(json, redeclared, override)
+      merged = Redeclaration.new(@json_schema, redeclared.json_schema, label).merged
+      copy_with(self.class.jsonify(merged), redeclared, override)
     end
 
     def copy_with(json, redeclared, override)

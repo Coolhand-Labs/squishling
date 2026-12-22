@@ -449,7 +449,7 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `unit.kind` is `"call"` (no `name`), `"input"` (`name` is the input's name), or `"rule"` (`name` is the Proc's
   `"file:line"`).
 - `challenger.settings` holds only what changed, as declared. Prompt text (`purpose`, `append_to_purpose`, and
-  an `output_schema_override`'s field declarations) is sent in full, since Coolhand already receives the rendered system prompt
+  an `output_schema_override`'s declarations, shared definitions included) is sent in full, since Coolhand already receives the rendered system prompt
   with every log. A Proc is `{ "rule": "file:line" }`, a class is its name, and `revert_on` is a list of class
   names.
 - `window.starts_at` is `null` when the experiment has no start. Both are sent in UTC, whatever zone the app read a

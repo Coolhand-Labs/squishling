@@ -206,9 +206,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (`Trial#input_refused!`, which costs one more sanitizer pass over the champion's inputs) so it reverts like an
   `LLMError`, while a refusal the champion's inputs get too, or any other `ConfigurationError`, still propagates), and
   an `output_schema_override` that redeclares top-level fields
-  with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape`; the challenger's
-  `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result against them,
-  sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
+  with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape` through references to
+  shared definitions, and a definition it changes applies to those fields only, `Schema::Redeclaration`; the
+  challenger's `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result
+  against them, sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
   champion's schema, `Arms#result_schema`); it can't change a field's type,
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
   sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
