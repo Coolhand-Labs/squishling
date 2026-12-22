@@ -115,7 +115,7 @@ The columns are the *mapping rule*. Each language spec records its concrete form
 
 ### P12. Result metadata (`squished?`)
 
-In Ruby, `squished?` is a method on the result. An typed implementation can't add one to the user's record without polluting
+In Ruby, `squished?` is a method on the result. A typed implementation can't add one to the user's record without polluting
 it. **Rule:** the default entry point returns the plain result type `T`. A sibling entry point returns
 `Squished<T>` (a value plus `squished`, `callId`, `requestId`, `usage`, `model`). Both route identically. Naming per
 language is in each spec.
