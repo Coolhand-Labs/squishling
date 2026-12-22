@@ -1,6 +1,6 @@
-# Squishling for JavaScript and TypeScript: port spec
+# Squishling for JavaScript and TypeScript: implementation spec
 
-The TypeScript port of the [Ruby reference](ruby-reference.md), written by the rules of the
+The TypeScript implementation of the [Ruby reference](ruby-reference.md), written by the rules of the
 [translation guide](translation-guide.md). It cites the reference's feature IDs (`F-*`) and invariants (`INV-*`).
 Where it says nothing, the reference governs. This is a spec only: every snippet is **illustrative**, the package
 names (`@squishling/core` and friends) are **TBD**, and no library code exists yet.
@@ -14,7 +14,7 @@ Targets: ESM, TypeScript 5+, Node 20.19+, Bun, Deno, and edge runtimes (Cloudfla
 | Native | A function, not a class. Plain-object results, `async`/`await`, `AbortSignal`, `fetch`, `instanceof` errors, Standard Schema, ESM. No decorators, no `reflect-metadata`, no build step required. |
 | One atomic unit | One `squish({...})` object literal owns purpose, schemas, routing, policy, and the optional implementation, and returns a typed async function. |
 | Readable | The literal reads top to bottom: what it is, what goes in and out, which models, when the LLM is used, what happens on failure. Hovering the result shows inferred input and output types. |
-| Ecosystem | Zod, Valibot, and ArkType through [Standard Schema](https://standardschema.dev); global `fetch`; vitest and jest; Express, Next.js, Hono; OpenTelemetry. All optional beyond the core. |
+| Ecosystem | Zod, Valibot, and ArkType through [Standard Schema](https://standardschema.dev); global `fetch`; vitest and jest; Express, Next.js, Hono; OpenTelemetry. All optional beyond the core, and none of them is a provider adapter. The one provider adapter in the initial scope is the built-in OpenAI-compatible one on global `fetch`. |
 | Faithful | Every `INV-*` holds (section 14). Where TypeScript forces a different form, section 15 says so. |
 | Lean | Zero required runtime dependencies. No provider SDK, no HTTP client, no schema library, no JSON Schema validator in core (section 13). |
 
@@ -233,8 +233,8 @@ export const readInvoice = squish({
 
 ## 4. Feature mapping table
 
-Every `F-*` ID from the reference (the `F-AREA-NN` scheme: area plus two digits). "Tier" is the tier in this port: Core and
-Extended as in the reference, "Ruby-only" for the mechanism that is not ported.
+Every `F-*` ID from the reference (the `F-AREA-NN` scheme: area plus two digits). "Tier" is the tier in this implementation: Core and
+Extended as in the reference, "Ruby-only" for the mechanism that is not implemented.
 
 ### 4.1 Declaration, routing, layering
 
@@ -273,7 +273,7 @@ Extended as in the reference, "Ruby-only" for the mechanism that is not ported.
 |---|---|---|---|
 | F-MODEL-01 | `model: "m"` or `escalation: [...]` | Core | `escalation` decides attempts (INV-06). |
 | F-MODEL-02 | `{ attempts }`, default 1 | Core | |
-| F-MODEL-03 | `{ priority }` | Extended | `order` is not carried over: it is deprecated in Ruby, and a new port has no old callers. |
+| F-MODEL-03 | `{ priority }` | Extended | `order` is not carried over: it is deprecated in Ruby, and a new implementation has no old callers. |
 | F-MODEL-04 | `{ rotate }`, per-runtime `Map` keyed by label | Extended | Counted per label within one runtime and shared by every concurrent call. Not across processes or isolates. |
 | F-MODEL-05 | `{ includeWhen: (input, ctx) => boolean }` | Extended | Applied before rotation. Empty result is `ConfigurationError`. |
 | F-MODEL-06 | `{ provider }` | Extended | Meaning belongs to the adapter. |
@@ -360,8 +360,8 @@ Extended as in the reference, "Ruby-only" for the mechanism that is not ported.
 | F-ADAPT-04 | `adapter: [candidateA, candidateB]` | Extended | First registered, installed, `available()`. None usable is `ConfigurationError` naming the skipped ones. |
 | F-ADAPT-05 | `SQUISHLING_ADAPTER`, read from `runtime.env` (default `process.env` if present) at resolution | Extended | On Workers pass `env` to `createSquishling`. |
 | F-ADAPT-06 | `Secret` class | Core | 5.5 and section 13. |
-| F-ADAPT-07 | `openaiCompatible({...})` on global `fetch` | Core | Section 13. |
-| F-ADAPT-08 | `@squishling/ai-sdk`: wraps a Vercel AI SDK `LanguageModel` | Core (one per language) | Separate optional package. |
+| F-ADAPT-07 | `openaiCompatible({...})` on global `fetch`, in `@squishling/core/openai-compatible` | Core | The only provider adapter in the initial scope, built and maintained with the implementation, in the core package. Section 13. |
+| F-ADAPT-08 | Ecosystem adapter: a Vercel AI SDK `LanguageModel` wrapper (`@squishling/ai-sdk`) is a candidate | Extended | Later, on demand, no commitment. Not in the initial scope, and not planned for the first release. Section 13. |
 | F-CONF-01 | `configure({...})`, `getConfig()`, `resetConfig()`; `createSquishling(config)` for isolation | Core (basic), Extended (rest) | `configure` merges, a call reads one frozen snapshot at start. |
 | F-CONF-02 | `apprenticeEnabled`, `experimentsEnabled` | Extended | |
 | F-TEST-01 | `fakeAdapter()` in `@squishling/core/testing`, a real `Adapter` | Core | Section 11. |
@@ -884,13 +884,26 @@ hook print `[REDACTED]`, and whose value is readable only through `Secret.reveal
 |---|---|---|---|
 | `@squishling/core/zod` (subpath of core) | Converter using Zod 4's built-in `z.toJSONSchema`, plus a regex-flag check | optional peer `zod` | The most common path with no extra install. Zod 3 users use `withJsonSchema` or `zod/v4` |
 | `@squishling/core/valibot`, `/arktype` | Converters | optional peers (`@valibot/to-json-schema`, `arktype`) | The same for those libraries |
-| `@squishling/core/openai-compatible` | Adapter on global `fetch` | none | OpenAI, Anthropic-compatible gateways, Ollama, vLLM, OpenRouter, LiteLLM. F-ADAPT-07 |
-| `@squishling/ai-sdk` | Adapter over a Vercel AI SDK `LanguageModel` | peer `ai` | Every provider the AI SDK supports. F-ADAPT-08 |
+| `@squishling/core/openai-compatible` | The initial scope's only provider adapter, on global `fetch`, built and maintained with core | none | OpenAI, Ollama, vLLM, LM Studio, Together, Groq, OpenRouter, LiteLLM, and any server that speaks Chat Completions. F-ADAPT-07 |
 | `@squishling/json-schema` | `fromJsonSchema()`, a spec-complete eval-free interpreter for raw schemas with `if/then/else` and `dependent*` (candidate: `@cfworker/json-schema`) | dependency of that package only | F-SCHEMA-08/10 for raw schemas and the shared conformance suite. Ajv variant: `@squishling/json-schema/ajv` (Node only; needs `ajv-formats` to assert `format`) |
 | `@squishling/otel` | Outer-loop agent emitting spans | peer `@opentelemetry/api` | Tracing |
 | `@squishling/vitest`, `/jest` | Matchers and setup | peer `vitest` / `jest` | Convenience over framework-free helpers |
 | `@squishling/next`, `/hono`, `/express` | `after()`/`waitUntil` runners for apprentice, `callId` from a request id header, env injection | peers of each framework | Serverless-safe background work |
 | `@squishling/coolhand` | The Coolhand outer-loop agent | peer `coolhand` | Feedback and experiments |
+
+**Supported adapters.** The initial scope is exactly one provider adapter.
+
+| Adapter | Where | Status | Notes |
+|---|---|---|---|
+| **OpenAI-compatible** (F-ADAPT-07) | `@squishling/core/openai-compatible`, in the core package | Core, initial scope | Built and maintained with the implementation. Global `fetch`, zero dependencies |
+| **Scripted test adapter** (F-TEST-01) | `@squishling/core/testing` | Core | A real `Adapter` (INV-25), not a provider adapter |
+| **Your own** (F-ADAPT-01, F-ADAPT-03) | Yours | Core | One `complete` method, plus `registerAdapter` |
+| **Vercel AI SDK** (F-ADAPT-08) | `@squishling/ai-sdk` | Later (Extended), on demand | Not in the initial scope, not planned for the first release |
+
+**Later (not in the initial scope).** `@squishling/ai-sdk`, an adapter over a Vercel AI SDK `LanguageModel` with peer `ai`, is a
+candidate if users ask for providers the OpenAI-compatible adapter does not reach. There is no commitment, and nothing in core
+depends on it. The converters, `@squishling/otel`, the vitest and jest matchers, the framework helpers, and `@squishling/coolhand`
+are optional packages, not adapters.
 
 ### Tooling and style
 
@@ -905,12 +918,12 @@ requires.
 | Type and nullability checking | **`tsc --noEmit`** on TypeScript 5.8+ (consumers need 5+) | `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`, `isolatedDeclarations`, `erasableSyntaxOnly`. `skipLibCheck: false` | `undefined` versus `null` is part of the contract (F-LAYER-02), so optional properties must be exact. `erasableSyntaxOnly` keeps source runnable by Node type stripping (section 12), and `isolatedDeclarations` is what JSR needs |
 | Test framework | **vitest**, `expect` assertions, `expectTypeOf` for type tests | Tests run on `fakeAdapter()` passed to `createSquishling({ adapter })`, so no global state and no network. `setupFiles` calls `forbidProviderCalls()` and `reset()` in `afterEach` (F-TEST-01, F-TEST-04). `typecheck.enabled: true` | Native ESM and TS, fast, and the same runner the optional `@squishling/vitest` package extends |
 | Property or fuzz tests | **fast-check** (vitest integration) | Default 100 runs locally, 1,000 in the nightly job. A failing seed is committed as a regression case. Targets: the reply parser (fenced JSON, truncation), the structural guard against a dev-only Ajv oracle (INV-05), wire naming round-trips (5.4), `pattern` compilation, `Number.isSafeInteger` handling (F-SCHEMA-06), and the overlay laws (idempotent, `null` unsets) | These parse model output, so inputs the author did not think of are the real risk |
-| Conformance runner | `test/conformance.test.ts`, `it.each` over `conformance/**/*.json`, the shared fixtures pinned as a git submodule at the spec version | Each fixture's `definition` is lowered to a unit, its `script` is loaded into a `fakeAdapter`, and the call's result, `squished`, `requests`, and `errors` are diffed against `expect`. The test is named by the fixture `id`. A second test fails if any Core `F-*` or `INV-*` ID in section 4 or 14 is in no fixture's `covers` and not in `conformance/waivers.json` with a reason | The suite is what keeps four ports one product (guide section 8) |
+| Conformance runner | `test/conformance.test.ts`, `it.each` over `conformance/**/*.json`, the shared fixtures pinned as a git submodule at the spec version | Each fixture's `definition` is lowered to a unit, its `script` is loaded into a `fakeAdapter`, and the call's result, `squished`, `requests`, and `errors` are diffed against `expect`. The test is named by the fixture `id`. A second test fails if any Core `F-*` or `INV-*` ID in section 4 or 14 is in no fixture's `covers` and not in `conformance/waivers.json` with a reason | The suite is what keeps four implementations one product (guide section 8) |
 | Coverage | **`@vitest/coverage-v8`** | Floors: statements 95, functions 95, lines 95, branches 90. Per-file floors are not set. A floor is never lowered to get green | V8 coverage needs no instrumentation step and matches what runs |
 | Duplication and complexity | **jscpd** for duplication, ESLint `complexity` for complexity | jscpd: `minLines` 8, `minTokens` 80, `threshold` 1 (percent), over `src/`. ESLint: `complexity` 10, `max-depth` 3. Both fail CI | The equivalent of the Ruby repo's exhale gate, using tools already in the chain |
 | Supply chain | **`package-lock.json`** committed, `npm ci` everywhere. **`npm audit`** and **osv-scanner** for vulnerabilities. **`license-checker-rseidelsohn`** for licenses. **knip** for unused files, exports, and dependencies. **publint** and **@arethetypeswrong/cli** on the packed tarball | `npm audit --omit=dev --audit-level=high` and `npm audit signatures` block a merge. osv-scanner runs on the lockfile nightly. Allowed licenses: MIT, Apache-2.0, ISC, BSD-2-Clause, BSD-3-Clause. A test fails if the packed `package.json` has a `dependencies` key (INV-26). `publint --strict` and `attw --profile esm-only` must be clean. Published with `npm publish --provenance` from CI | Zero runtime dependencies makes the audit nearly empty, so the checks that matter are the dev tree and the shape of the published package |
 | CI matrix | GitHub Actions. **Node 20.19, 22, and 24** on Linux, plus Node 24 on macOS and Windows. **Bun** (latest) and **Deno** (2.x) smoke jobs. Optional **workerd** smoke | The smoke jobs install the packed tarball into a clean directory and run the fake-adapter conformance subset. The workerd job proves the no-`AsyncLocalStorage` path (section 8). Live provider tests (`npm run live`) are not in CI | The minimum and the latest of the supported runtimes, plus the other targets named at the top of this spec |
-| One command | **`npm run check`** | Runs, in order, `format:check`, `lint`, `typecheck`, `build`, `test:cov`, `dup`, `knip`, `pack:check`, and `docs:check`. It stops at the first failure and needs no network or key | The port's `bundle exec rake` |
+| One command | **`npm run check`** | Runs, in order, `format:check`, `lint`, `typecheck`, `build`, `test:cov`, `dup`, `knip`, `pack:check`, and `docs:check`. It stops at the first failure and needs no network or key | The implementation's `bundle exec rake` |
 
 **Configuration sketch** (the key lines). `.editorconfig`:
 
@@ -1092,7 +1105,7 @@ not compiled.
 **Style conventions** (the parts specific to this API):
 
 - **Units and labels.** A unit is a `camelCase` verb phrase (`triageTicket`, `readInvoice`) exported by name, and its `name` is
-  `"<Subject>.<verb>"` with a `PascalCase` subject (`"TicketTriager.call"`), the same label the Ruby gem and the other ports
+  `"<Subject>.<verb>"` with a `PascalCase` subject (`"TicketTriager.call"`), the same label the Ruby gem and the other implementations
   use, so a label means one thing in `squawk` and in the conformance fixtures. Schemas are `camelCase` values with a `Schema`
   suffix (`triageOutputSchema`), and their types are `PascalCase` and inferred (`type TriageOutput = z.infer<typeof
   triageOutputSchema>`). Files are `kebab-case`. There are no default exports (`import-x/no-default-export`), and builtins are
@@ -1177,12 +1190,12 @@ not compiled.
    *Recommend* the cfworker-class interpreter (eval-free), with the differential test against Ajv, and measuring its
    `pattern`, `$ref`, and `format` assertion behavior against the shared conformance fixtures first.
 3. **Default wire naming.** `snakeCase` matches the shared wire (P11), but surprises a camelCase-only team that inspects
-   prompts. *Recommend* keeping the default for cross-port parity and making `squishling verify --print-wire` show the map.
+   prompts. *Recommend* keeping the default for cross-implementation parity and making `squishling verify --print-wire` show the map.
 4. **ESM-only.** Jest in CommonJS mode needs `require(esm)` support (Node 20.19+) or a transform. *Recommend* ESM-only and
    documenting the Jest setup. Revisit if adoption data says otherwise.
 5. **Callable fingerprints.** The reference (F-EXP-02) now fixes the arm-assignment hash (SHA-256 via `crypto.subtle`, the first
    4 bytes read big-endian as a uint32, mod 10000) and the fingerprint digest. A callable is fingerprinted by its definition
-   site, which is not portable. *Recommend* that the TS port fingerprint declarative settings only, and take an author-supplied
+   site, which is not portable. *Recommend* that the TS implementation fingerprint declarative settings only, and take an author-supplied
    `name` for a callable that should count as part of the treatment.
 6. **`run` return type.** `Candidate<Out>` (the schema's input type) allows returning what the model would return and is
    consistent with transforms. `Out` would be friendlier for the simple case. *Recommend* `Candidate`, which equals `Out`
@@ -1193,5 +1206,6 @@ not compiled.
    only if early users ask for `extends`-style inheritance, since `.with` and `.extend` cover the layering.
 9. **Regex flags in the Zod bridge.** Detecting flags depends on Zod's internals, which is not a stable API. *Recommend* a
    spike, and if there is no stable hook, document that flagged regexes are unsupported and rely on the local library check.
-10. **Vercel AI SDK adapter shape.** AI SDK major versions change fast. *Recommend* pinning the adapter's peer range tightly
-    and versioning the adapter apart from core.
+10. **Vercel AI SDK adapter shape (relevant only if a later adapter is built).** It is not in the initial scope (F-ADAPT-08 is
+    Extended). If one is ever built, AI SDK major versions change fast, so *recommend* pinning its peer range tightly
+    and versioning it apart from core.
