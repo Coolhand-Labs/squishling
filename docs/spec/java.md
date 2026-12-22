@@ -1,6 +1,6 @@
-# Squishling for Java: port spec
+# Squishling for Java: implementation spec
 
-The Java port of Squishling. It follows the [translation guide](translation-guide.md) and is judged against the
+The Java implementation of Squishling. It follows the [translation guide](translation-guide.md) and is judged against the
 [Ruby reference](ruby-reference.md): every feature (`F-*`) has a row in section 4, and every invariant (`INV-*`) has a
 line in section 14. Group and artifact coordinates (`dev.squishling:*`) and package names are **illustrative**
 until the project registers them. Every Java snippet is illustrative, and the names are consistent across the
@@ -10,18 +10,18 @@ bodies except where shown.
 
 ## 1. Design goals and idioms
 
-The port is judged in this order: faithful to the invariants, then native Java, then lean, then everything else.
+The implementation is judged in this order: faithful to the invariants, then native Java, then lean, then everything else.
 
-| Goal | What it means in this port |
+| Goal | What it means in this implementation |
 |---|---|
 | Native | Annotations on an abstract type, **records** and **enums** as the schema, **sealed interfaces** as unions, unchecked exceptions, builders for dynamic cases, `Optional`/`@Nullable` for "not provided", `System.Logger`, `ServiceLoader`, `java.net.http`. |
 | One atomic unit | One `@Squishling` type holds the purpose, the contract, the routing predicate, the code, the validators, and the fallback (section 2). |
 | Readable | A reader sees the escalation, the schema type, `@SquishWhen`, and the fallback in one file. Generated code is never something you read to understand a unit. |
-| Ecosystem-friendly | Plain Maven/Gradle annotation processing, Spring bean registration, JUnit 5, SLF4J through `System.Logger` bridges, OpenTelemetry, Spring AI and LangChain4j as adapters. |
+| Ecosystem-friendly | Plain Maven/Gradle annotation processing, Spring bean registration, JUnit 5, SLF4J through `System.Logger` bridges, and OpenTelemetry as an optional observability package. Provider access is one native OpenAI-compatible adapter in core. |
 | Faithful | The engine is language-neutral behind one `Definition` (translation guide section 4). The conformance suite loads it and runs the shared fixtures. |
 | Lean | One required third-party library (a JSON Schema validator). Everything else is the JDK (section 13). |
 
-**Idioms this port commits to**
+**Idioms this implementation commits to**
 
 - **Type is schema (P4).** A record is the strict JSON Schema. Annotations on components add descriptions and constraints.
 - **Generated code, not proxies.** An annotation processor writes a subclass (or implementation) of the unit. This is the Retrofit / Spring Data / Dagger shape, and it is what lets abstract classes work, makes parameter names available without `-parameters`, and turns mistakes into compile errors.
@@ -272,7 +272,7 @@ method signature to type them.
 
 ## 4. Feature mapping
 
-Tier is the tier **in this port**. "Same" means the reference tier. Every reshaped or dropped feature states why.
+Tier is the tier **in this implementation**. "Same" means the reference tier. Every reshaped or dropped feature states why.
 
 | ID | Java form | Tier | Notes |
 |---|---|---|---|
@@ -289,7 +289,7 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-DECL-11 | The `@SquishImpl` method returns the record; the generated wrapper still validates it (INV-04) | Core | The typed return does not skip validation: the wrapper encodes the returned record to JSON and checks it (section 5). |
 | F-DECL-12 | Not needed as a runtime feature. The processor refuses a clash instead | Ruby-only (concept kept: INV-19) | No open classes in Java. The generated subclass overrides only `@Squish` methods and adds no public member besides constructors. |
 | F-ROUTE-01 | `@SquishWhen boolean m(contract params)` | Core | Called before the code, with the raw arguments. |
-| F-ROUTE-02 | An **abstract** `@Squish` method with no `@SquishImpl` | Core, reshaped | `NotImplementedError` is not ported. Throwing `UnsupportedOperationException` from code is an ordinary bug that propagates. Use `handoff.squish()` to give up on purpose. |
+| F-ROUTE-02 | An **abstract** `@Squish` method with no `@SquishImpl` | Core, reshaped | `NotImplementedError` is not a routing signal. Throwing `UnsupportedOperationException` from code is an ordinary bug that propagates. Use `handoff.squish()` to give up on purpose. |
 | F-ROUTE-03 | `Handoff<R> handoff` parameter of `@SquishImpl`; `handoff.squish(Overrides)` | Core, reshaped | Scope is enforced by type: a fallback has no `Handoff` parameter. A leaked handle fails at runtime (section 6). |
 | F-ROUTE-04 | `@SquishRescue(value = …, as = …, …)` (repeatable) on the `@SquishImpl` method | Extended | Same refusals, checked by the processor (section 6). |
 | F-ROUTE-05 | Internal routing frame; a call from the unit's own predicate, fallback, or purpose method runs the code | Core | Section 8. |
@@ -371,18 +371,18 @@ Tier is the tier **in this port**. "Same" means the reference tier. Every reshap
 | F-APPR-03 | `ApprenticeRunner.INLINE`, `THREAD` (a bounded virtual-thread executor), or an `Executor`; `Apprentice.drain()` | Extended | |
 | F-APPR-04 | `Squishling.recordOutcome(...)` | Extended | |
 | F-EXP-01 | `@SquishExperiment(...)` with `@Challenger`, `@Hypothesis`, `@Window` | Extended | |
-| F-EXP-02 | `Assignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is port-local. |
+| F-EXP-02 | `Assignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is implementation-local. |
 | F-EXP-03 | `@Challenger` attributes plus `@SquishChallengerImpl` and `@SquishChallengerArgument` methods; `@OutputOverride` | Extended | |
 | F-EXP-04 | `revertOn = {…}` | Extended | |
 | F-EXP-05 | `@Window(startsAt, endsAt)`, `ExperimentGate`, `config.experimentsEnabled` | Extended | |
 | F-ADAPT-01 | `interface Adapter { Response complete(Request) }` plus `default` optional hooks | Core | |
 | F-ADAPT-02 | `Adapter.httpFailure(...)`, `contextLength(...)` | Core | |
 | F-ADAPT-03 | `Adapters.register(name, provider)`; built-ins register by `ServiceLoader` like any other | Core | |
-| F-ADAPT-04 | `Candidates.of("spring-ai", "openai")` | Extended | |
+| F-ADAPT-04 | `Candidates.of("openai", "gateway")` | Extended | |
 | F-ADAPT-05 | `SQUISHLING_ADAPTER` env or `-Dsquishling.adapter` | Extended | Read at resolution, never at class load. |
 | F-ADAPT-06 | `Secret` | Core | Section 8. |
-| F-ADAPT-07 | `OpenAICompatibleAdapter` in core on `java.net.http` | Core | Section 13. |
-| F-ADAPT-08 | `squishling-spring-ai` or `squishling-langchain4j` | Core (one ships at 1.0), the other Extended | Separate optional artifacts. |
+| F-ADAPT-07 | `OpenAICompatibleAdapter` in core on `java.net.http` | Core | The only provider adapter in the initial scope, built and maintained with this implementation. Section 13. |
+| F-ADAPT-08 | Ecosystem adapter (Spring AI or LangChain4j candidates) | Extended | Later, optional, on demand, with no commitment. No artifact is named or shipped in the initial scope. Section 13. |
 | F-CONF-01 | Immutable `SquishlingConfig` built by `Squishling.configure(c -> …)` | Core (basic), Extended (rest) | A `SquishlingRuntime` is the DI-friendly form. |
 | F-CONF-02 | `apprenticeEnabled`, `experimentsEnabled` | Extended | |
 | F-TEST-01 | `ScriptedAdapter` (real `Adapter`), in `squishling-testing` | Core | |
@@ -434,7 +434,7 @@ impossible with records.
 
 **Unions.** A sealed interface whose permitted types are all records becomes `anyOf`. Decoding needs to
 know the branch, so the deriver injects a required string `type` property into each branch (a constant: the
-subtype's snake_case name, `@Wire` to rename the value). The property is always named `type` (F-SCHEMA-12), so every port derives
+subtype's snake_case name, `@Wire` to rename the value). The property is always named `type` (F-SCHEMA-12), so every implementation derives
 the same union schema. It is not a record component, because the codec adds and removes it. Branch values must be distinct, and a branch with a
 component whose wire name is `type` is a `ConfigurationException` that says to rename that component with `@Wire`.
 
@@ -695,7 +695,7 @@ Spring's `MultipartFile` is recognized by the starter's converter.
   to SLF4J or Log4j 2 with one build line. Config takes a `System.Logger` if the app wants another name.
 - **`squishling-slf4j` (optional).** Puts `squishling.call_id` and the request id in the MDC for a call and carries the MDC to sample
   workers through `captureContext()`.
-- **`squishling-opentelemetry` (optional).** An `OuterLoopAgent` that opens one span per provider request with
+- **`squishling-opentelemetry` (optional, later).** An observability package, not an adapter: an `OuterLoopAgent` that opens one span per provider request with
   `gen_ai.*` attributes (model, provider, token usage, finish reason, call and request ids) and records token and
   latency histograms. It never records prompts or outputs. Context reaches worker threads through `captureContext()`.
 - **`squishling-coolhand` (optional, Extended).** The Coolhand outer-loop agent, failsafe like the Ruby one: each feature of the
@@ -836,21 +836,31 @@ Everything else core needs is the JDK or in-house code, which is not a dependenc
 | Artifact (illustrative) | Buys you | Third-party dependencies |
 |---|---|---|
 | `squishling-processor` | Generated units, build-time errors | **Build time only** (`annotationProcessorPaths`/`annotationProcessor`); none at runtime. Emits code with an internal writer, not JavaPoet. Depends on core for `EcmaPattern`, `WireNames`, `TypeRules`. |
-| `squishling-spring-ai` | An `Adapter` over Spring AI `ChatModel` | Spring AI |
-| `squishling-langchain4j` | An `Adapter` over LangChain4j `ChatModel` | LangChain4j |
 | `squishling-spring-boot-starter` | Auto-config: `SquishlingRuntime` bean, `squishling.*` properties, unit beans from the processor index, `${…}` model aliases, an actuator endpoint, Micrometer token metrics | Spring Boot |
-| `squishling-opentelemetry` | Spans and metrics per request | OpenTelemetry API |
+| `squishling-opentelemetry` | Spans and metrics per request. An observability package (an `OuterLoopAgent`), **not** an adapter. Optional and later. | OpenTelemetry API |
 | `squishling-slf4j` | MDC and call id propagation | SLF4J |
 | `squishling-jakarta-validation` | Map `@Size`/`@Min`/`@Max`/`@NotBlank`/`@Pattern` to the schema | Jakarta Validation API |
-| `squishling-testing`, `squishling-junit5` | Fake adapter, assertions, JUnit extension | None / JUnit 5 |
+| `squishling-testing`, `squishling-junit5` | The scripted test adapter (F-TEST-01), assertions, JUnit extension | None / JUnit 5 |
 | `squishling-coolhand` | The Coolhand outer-loop agent | The Coolhand client (TBD) |
 | `squishling-bom` | Aligned versions | None |
 
 **Artifact layout.** `squishling-core` holds the public API, annotations, engine, in-house JSON, validator seam, the
-OpenAI-compatible adapter, and `System.Logger` use. Versions track the spec version, with a per-port patch level.
-Publishing is to Maven Central with signing and reproducible builds. Adapter modules declare their provider library as `provided`
-(or `optional`), so `available()` is false (never a crash) when it is absent. The runtime classpath of a deployed app contains
+OpenAI-compatible adapter, and `System.Logger` use. Versions track the spec version, with a per-implementation patch level.
+Publishing is to Maven Central with signing and reproducible builds. The runtime classpath of a deployed app contains
 no processor and no compile-only annotation library.
+
+**Supported adapters**
+
+| Adapter | Where | Tier | Notes |
+|---|---|---|---|
+| **OpenAI-compatible** (F-ADAPT-07) | `squishling-core`, built and maintained with this implementation | Core, **initial scope** | The only provider adapter in the initial scope. `java.net.http` only, so it adds no dependency. It reaches OpenAI, Ollama, vLLM, LM Studio, Together, Groq, and gateways such as LiteLLM and OpenRouter. |
+| **Scripted test adapter** (F-TEST-01) | `squishling-testing` | Core | A real `Adapter` (INV-25), not a provider adapter. |
+| **Your own** (F-ADAPT-01, F-ADAPT-03) | Your code, registered through `Adapters.register` or `ServiceLoader` | Core | One method, `complete(Request)`. |
+| **Spring AI, LangChain4j** (F-ADAPT-08) | Later, not in the initial scope | Extended | Candidates only, with no commitment. |
+
+**Later (not in the initial scope).** Ecosystem adapters over Spring AI `ChatModel` and LangChain4j `ChatModel` are candidates, to be
+built only on demand as separate optional artifacts that declare their library as `provided` (so `available()` is false, never a
+crash, when it is absent). They are not planned for 1.0, no artifact name is reserved, and nothing in core depends on them.
 
 **The OpenAI-compatible adapter.** `OpenAICompatibleAdapter.builder().baseUri(...).apiKey(Secret.of(...))` uses `java.net.http` only. It
 refuses plain `http` to a non-loopback host unless `allowInsecureHttp(true)`, sends `Accept-Encoding: identity` and refuses a compressed reply, caps
@@ -860,8 +870,9 @@ the limit and never the URL or body. A failure status is classified by status be
 **Native Image.** Record and enum reflection needs hints. The processor writes `reachability-metadata.json` for result types it can see.
 Builder users supply their own.
 
-**Positioning.** Squishling sits **on top of** Spring AI and LangChain4j (as adapters), not in competition with their clients. Its
-difference is the hardening path, escalation, and experiments.
+**Positioning.** Squishling reaches providers through its **native OpenAI-compatible adapter**, which also reaches many providers through
+gateways, so it needs no other client library. Ecosystem adapters over Spring AI or LangChain4j are possible later (see "Later" above), and
+it would sit on top of those clients, not in competition with them. Its difference is the hardening path, escalation, and experiments.
 
 ### Tooling and style
 
@@ -870,7 +881,7 @@ rows, and none of it ships in an artifact (P10, INV-26). It is the Java equivale
 gate. Style follows the ecosystem, not a house rule: **google-java-format in its AOSP profile**, which is the Google Java style with
 **4-space indentation** (8 for continuations) and a 100-column limit. The 2-space Google profile is the same tool and was the
 alternative. AOSP wins because 4 spaces is what the JDK, Spring, Jakarta, and JUnit sources use, so a contributor from the Spring side
-(the likeliest adopters, F-ADAPT-08) finds nothing unfamiliar, and because annotation-heavy declarations (`@Squishling(...)` with nested
+(the likeliest adopters, who may later want the Spring AI adapter of F-ADAPT-08) finds nothing unfamiliar, and because annotation-heavy declarations (`@Squishling(...)` with nested
 `@Step`s) stay readable one level deeper. Every Java block in this spec is written as that formatter leaves it.
 
 | Concern | Choice: tools, strictness, thresholds | Why |
@@ -1005,7 +1016,7 @@ import org.jspecify.annotations.NullMarked;
   does not keep alignment. This applies to the snippets in this spec too.
 - **Never trade the gate for green.** Do not delete an assertion, mark a test `@Disabled`, lower a coverage or complexity threshold, or
   catch and swallow an exception to pass `check`. This is the same rule as the Ruby `AGENTS.md`.
-- **Docs are tested.** Java snippets in the port's README and `docs/` are extracted and compiled against core in CI (`docsSnippets`, part of
+- **Docs are tested.** Java snippets in the implementation's README and `docs/` are extracted and compiled against core in CI (`docsSnippets`, part of
   `check`). The snippets in this spec are illustrative and are not compiled.
 
 ## 14. Invariant conformance
@@ -1054,7 +1065,7 @@ import org.jspecify.annotations.NullMarked;
 6. **`CancelledException` is added** to the taxonomy as a leaf under the base.
 7. **Callbacks and the builder differ in shape.** Annotated callbacks use the contract's own parameters, and builder callbacks take an `Inputs` value.
 8. **`Squished<T>`** replaces `result.squished?` (P12).
-9. **Date and UUID types** are accepted in results as a port convenience.
+9. **Date and UUID types** are accepted in results as an implementation convenience.
 10. **`verify()` initializes result-type classes** (enums), a stated limit on INV-20.
 
 **Open questions (with a recommendation)**
