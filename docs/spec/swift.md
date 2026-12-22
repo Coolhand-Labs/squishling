@@ -1,6 +1,6 @@
-# Squishling for Swift: port spec
+# Squishling for Swift: implementation spec
 
-The Swift port of [Squishling](../../README.md). It is written against the [Ruby reference](ruby-reference.md) and follows
+The Swift implementation of [Squishling](../../README.md). It is written against the [Ruby reference](ruby-reference.md) and follows
 the [translation guide](translation-guide.md). Feature IDs are `F-AREA-NN`; invariants are `INV-NN`. Every snippet is
 **illustrative**: package names, product names, URLs, and diagnostic ids (`SQZ####`) are placeholders, and no library code
 exists yet. The snippets were syntax-checked with `swiftc -parse` and formatted and linted with `swift format` (Swift 6.4, the profile in
@@ -18,7 +18,7 @@ watchOS 9, visionOS 1), Linux (server-side Swift: Vapor, Hummingbird), and Windo
 | Native | Structs, enums with associated values, `async throws`, `Sendable`, `TaskLocal`, attached macros, `Codable`-compatible naming, `callAsFunction`. No Ruby-shaped DSL in strings or closures where a type or a macro argument works. |
 | One atomic unit | One `struct` (or `final class`) carrying `@Squishling` holds the purpose, result type, routing, policy, and code, in one declaration (section 2). |
 | Readable | Declarations are macro attributes with typed arguments. Behavior is ordinary methods you can jump to. The schema is a struct you can read, and "Expand Macro" in Xcode shows everything generated. |
-| Swift ecosystem | SwiftPM, swift-testing and XCTest, `os.Logger` and swift-log, OpenTelemetry-Swift, Vapor and Hummingbird, SwiftUI view models, Apple's on-device `FoundationModels`, Linux via `FoundationNetworking`. |
+| Swift ecosystem | SwiftPM, swift-testing and XCTest, `os.Logger` and swift-log, OpenTelemetry-Swift, Vapor and Hummingbird, SwiftUI view models, Linux via `FoundationNetworking`. |
 | Lean | **Zero required third-party runtime dependencies.** Only the platform (`Foundation`) is used. swift-syntax is a build-time-only dependency of the macro target (section 13). |
 | Faithful | Every `INV-xx` holds (section 14). Where the Swift type system can enforce a rule at compile time (INV-01 for result types, INV-16 for inputs, INV-19), it does, and `verify()` still exists for dynamic cases. |
 
@@ -235,7 +235,7 @@ The declarative form of the same `do`/`catch` (F-ROUTE-04, Extended) is
 
 ## 4. Feature mapping table
 
-Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby-only** (mechanism not ported). A qualifier such as
+Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby-only** (mechanism not implemented). A qualifier such as
 "Core, reshaped" means the form changed and the notes say why. Section numbers point to this document.
 
 ### Declaration (F-DECL)
@@ -253,7 +253,7 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 | F-DECL-09 | `appendToPurpose: ["...", ...]`, or `@AppendToPurpose func` returning `String` | Extended | `inheritAppended: false` drops inherited sections. Sections add down the chain: config, policies, unit, method, handoff. |
 | F-DECL-10 | `appendToPurpose: [.source(SquishSources.vendorFormats)]`, with the text generated at build time | Extended (concept), Ruby-only (Prism) | A macro cannot read other files, so a build-tool plugin embeds the named sources as constants. No runtime parser, and explicit text always works. |
 | F-DECL-11 | Return the result type from `@SquishImpl`. There is no `result(...)` helper | Core | Constructing the struct is the form. Validated and re-built (INV-04). |
-| F-DECL-12 | Not ported as a mechanism | Ruby-only | The compiler rejects redeclared members, and macro-added names are fixed (`…Detailed`, `…Inputs`, `__squish…`), so a clash is a build error (INV-19). `SQZ0012` covers names the compiler cannot see. |
+| F-DECL-12 | Not implemented as a mechanism | Ruby-only | The compiler rejects redeclared members, and macro-added names are fixed (`…Detailed`, `…Inputs`, `__squish…`), so a clash is a build error (INV-19). `SQZ0012` covers names the compiler cannot see. |
 
 ### Routing (F-ROUTE)
 
@@ -325,8 +325,8 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 | F-SCHEMA-09 | `@Field(pattern: "...")`, checked at build time (`SQZ0003`) and at schema build | Core | ECMA-262 via an in-house matcher (section 5.8). |
 | F-SCHEMA-10 | `RawSchema(json:)` with a `JSONValue`-typed result | Extended | Local `$ref` only, closed keyword set (section 13.3). D-3. |
 | F-SCHEMA-11 | See F-VALID-02 | Core | |
-| F-SCHEMA-12 | An `enum` with associated values: `anyOf` of strict objects, each with a required `type` property `{"type":"string","enum":["<case>"]}` | Core (typed ports) | Value is the case name in snake_case, or `@Field(wire:)` on the case. The macro injects and strips `type`, requires distinct values, and refuses a branch member named `type` (`SQZ0011`). Section 5.4. |
-| F-SCHEMA-13 | The engine wraps a non-object root as `{"value": ...}` and unwraps after validation | Core (ports) | `Bool`, `String`, `[T]`, and union results work. Adapters always get an object root. Paths are reported without `/value`. Section 5.6. |
+| F-SCHEMA-12 | An `enum` with associated values: `anyOf` of strict objects, each with a required `type` property `{"type":"string","enum":["<case>"]}` | Core (typed implementations) | Value is the case name in snake_case, or `@Field(wire:)` on the case. The macro injects and strips `type`, requires distinct values, and refuses a branch member named `type` (`SQZ0011`). Section 5.4. |
+| F-SCHEMA-13 | The engine wraps a non-object root as `{"value": ...}` and unwraps after validation | Core (implementations) | `Bool`, `String`, `[T]`, and union results work. Adapters always get an object root. Paths are reported without `/value`. Section 5.6. |
 
 ### Validation (F-VALID)
 
@@ -387,7 +387,7 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 | F-APPR-03 | `ApprenticeRunner.inline` / `.background(maxQueue:)` / a closure; `await Apprentice.drain()` | Extended | Inputs are `Sendable` values, so the copy a background runner needs is free (value semantics). |
 | F-APPR-04 | `Squishling.recordOutcome(chosen:requestID:apprentice:person:)` | Extended | |
 | F-EXP-01 | `Experiment.on(Unit.self, .method)` with a builder | Extended | One challenger. Exclusive with apprentice (`SQZ0014`). |
-| F-EXP-02 | `ExperimentAssignment`: SHA-256 of `"<key>\n<unit>"`, first 4 bytes big-endian, mod 10,000 | Extended | In-house SHA-256 (section 13.2). Callable fingerprints are port-local. |
+| F-EXP-02 | `ExperimentAssignment`: SHA-256 of `"<key>\n<unit>"`, first 4 bytes big-endian, mod 10,000 | Extended | In-house SHA-256 (section 13.2). Callable fingerprints are implementation-local. |
 | F-EXP-03 | Challenger members of the builder | Extended | No members for fields, validators, fallback, predicate, or sanitizers. |
 | F-EXP-04 | Revert on `InvalidOutputError`, `LLMError`, `revertOn:`, a refused transformed input | Extended | |
 | F-EXP-05 | `window`, `experimentEnded`, `experimentRunning`, `SquishlingConfig.experimentsEnabled` | Extended | |
@@ -397,8 +397,8 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 | F-ADAPT-04 | `adapter: .candidates([...])` | Extended | First registered, available adapter wins. |
 | F-ADAPT-05 | `SQUISHLING_ADAPTER` read at resolution via `ProcessInfo` | Extended | Never at load. |
 | F-ADAPT-06 | `Secret` (section 10.5) | Core | |
-| F-ADAPT-07 | `OpenAICompatibleAdapter` in `SquishlingCore`, on `URLSession` only | Core | In core: it adds no dependency (guide section 7). |
-| F-ADAPT-08 | `SquishlingFoundationModels`: Apple's on-device model | Core (one per language) | Section 13.4. |
+| F-ADAPT-07 | `OpenAICompatibleAdapter` in `SquishlingCore`, on `URLSession` only (`FoundationNetworking` on Linux) | Core | The only provider adapter in the initial scope, built and maintained with the implementation. In core: it adds no dependency (guide section 7). |
+| F-ADAPT-08 | An ecosystem or device adapter, as a separate optional package | Extended | Later, on demand, no commitment, not in the initial scope. `FoundationModels` (Apple's on-device model) is the likeliest first candidate, as a candidate only. Section 13.4. |
 | F-CONF-01 | `Squishling.configure { }`, `Squishling.config`, `SquishlingConfig` | Core (basic), Extended (rest) | Value type, frozen into a snapshot per call. `resetConfig()` is test-only. |
 | F-CONF-02 | `apprenticeEnabled`, `experimentsEnabled` | Extended | |
 | F-TEST-01 | `ScriptedAdapter` in `SquishlingTesting` | Core | A real adapter. Section 11. |
@@ -520,7 +520,7 @@ at a path. `SQZ0016` warns on a recursive type with no terminating path (an empt
 
 ### 5.4 Unions (F-SCHEMA-12)
 
-An enum with associated values is Swift's native tagged union, and the port types it:
+An enum with associated values is Swift's native tagged union, and the implementation types it:
 
 ```swift
 @SquishResult
@@ -576,14 +576,14 @@ keys are never converted. `JSONEncoder.keyEncodingStrategy` is never consulted: 
 
 `NSRegularExpression` is ICU: `$` also matches before a trailing newline, `\d`, `\w`, and `\b` are Unicode-aware, `.` excludes
 `\u0085`, and there is no time limit. Swift's `Regex` is Unicode-aware by default and also backtracks. Neither is ECMA-262, and
-neither is safe to run on model-controlled text. So the port has its own matcher (`EcmaPattern`), used by the macro (build
+neither is safe to run on model-controlled text. So the implementation has its own matcher (`EcmaPattern`), used by the macro (build
 time) and the schema builder (runtime):
 
 1. **Parse** the pattern as ECMA-262 in Unicode (`u`) mode, restricted to a regular subset: literals, `.`, classes, `\d\w\s\D\W\S\b\B`, `\uXXXX`, `\u{...}`, `\xXX`, groups (capturing and `(?:)`), alternation, `* + ? {n,m}` (lazy forms are accepted, and irrelevant to match or no match), `^`, `$`. Anything else (lookaround, backreferences, named groups, `\p{}`, flags) is refused with the schema path: `SQZ0003` at build time, `ConfigurationError` at runtime. Counted repetition is capped (`{n,m}` up to 1000, 50,000 NFA states).
 2. **Compile** to an NFA and run it with a Pike simulation over Unicode scalars. Matching is linear in the text, so a model's output cannot cause catastrophic backtracking. `^` and `$` anchor the whole string (no `m` flag), `.` excludes `\n \r \u2028 \u2029`, and `\d \w \s` are ECMA's sets.
 
 This is about 300 lines with no dependency, it gives exact semantics on Apple platforms, Linux, and Windows, and it
-removes the open worry of the Python port (a pathological pattern on model text). The whole-string rule has a conformance
+removes the open worry of the Python implementation (a pathological pattern on model text). The whole-string rule has a conformance
 case with a trailing `\n` (INV-05).
 
 ### 5.9 One result type from both paths (INV-04)
@@ -778,7 +778,7 @@ SquishlingError : Error, Sendable
 ├── ConfigurationError            never retried, escalated, or given to a fallback
 │   ├── RequestRejectedError      providerStatus, providerCode
 │   ├── VerificationError         report, problems
-│   └── MissingAdapterPackageError   (an adapter's package or framework is absent)
+│   └── MissingAdapterPackageError   (an optional adapter's package is absent)
 ├── InputRejectedError            rejections: [InputRejection(path:, message:)]
 ├── InvalidOutputError            errors, errorDetails, raw, attempts, models, finishReason, isTruncated
 │   ├── DisagreementError         candidates, verdict, reason
@@ -1135,8 +1135,6 @@ let package = Package(
         .library(name: "SquishlingCore", targets: ["SquishlingCore"]),
         .library(name: "SquishlingTesting", targets: ["SquishlingTesting"]),
         .library(name: "SquishlingVerify", targets: ["SquishlingVerify"]),
-        .library(name: "SquishlingFoundationModels", targets: ["SquishlingFoundationModels"]),
-        .library(name: "SquishlingAnthropic", targets: ["SquishlingAnthropic"]),
     ],
     dependencies: [
         // Build-time, macro target only.
@@ -1154,8 +1152,6 @@ let package = Package(
         .target(name: "Squishling", dependencies: ["SquishlingCore", "SquishlingMacros"]),
         .target(name: "SquishlingTesting", dependencies: ["SquishlingCore"]),
         .target(name: "SquishlingVerify", dependencies: ["SquishlingCore"]),
-        .target(name: "SquishlingFoundationModels", dependencies: ["SquishlingCore"]),
-        .target(name: "SquishlingAnthropic", dependencies: ["SquishlingCore"]),
         .testTarget(name: "SquishlingTests", dependencies: ["Squishling", "SquishlingTesting"]),
     ]
 )
@@ -1167,7 +1163,7 @@ let package = Package(
   "Trust & Enable" a macro the first time, and CI passes `-skipMacroValidation`. The macro-free `SquishlingCore` and builder (section 7.5) exist for teams that disallow macros, for fast CI jobs that
   only run the engine, and for toolchains where macros are unavailable. The swift-syntax range is the widest tested, to avoid resolution conflicts with other macro packages.
 - **Packages with third-party dependencies are separate packages.** SwiftPM resolves every dependency of a package, even for a product you do not import, unlike Maven, NuGet, or npm optional dependencies. So `SquishlingSwiftLog`, `SquishlingOpenTelemetry`,
-  `SquishlingVapor`, `SquishlingHummingbird`, `SquishlingAnyLanguageModel`, and `SquishlingTestingTraits` live in their own repositories. Products that need only the platform (FoundationModels, the native Anthropic adapter) are products of the main package.
+  `SquishlingVapor`, `SquishlingHummingbird`, and `SquishlingTestingTraits` live in their own repositories. Products that need only the platform (`SquishlingTesting`, `SquishlingVerify`) are products of the main package. The initial release ships no adapter package: the OpenAI-compatible adapter is in `SquishlingCore`.
   Package traits (SE-0450, Swift 6.1) could fold these together later (open question Q-7).
 - Versions track the shared spec version, with per-package patch levels. Releases are tagged. `Package.resolved` is committed for this repository's own CI, which pins swift-syntax (SwiftPM ignores it for consumers, so it never constrains them, section 13.6); an application commits its own.
 
@@ -1192,23 +1188,22 @@ let package = Package(
 
 | Package | Depends on | What it buys | Why not core | Invariant |
 |---|---|---|---|---|
-| `SquishlingFoundationModels` (a product) | the `FoundationModels` system framework | Apple's on-device model, no key and no network | Platform-gated, a provider-facing client (P8) | INV-02 |
-| `SquishlingAnthropic` (a product) | none (`URLSession`) | Anthropic Messages natively: prompt caching (INV-17), thinking params | A provider-facing adapter | INV-02, INV-17 |
 | `SquishlingTesting` (a product) | none | `ScriptedAdapter`, assertions, previews | Test code stays out of production | INV-25 |
 | `SquishlingVerify` (a product) | none | `SquishVerifyCommand`, the `--print-wire` report | CLI plumbing | INV-20 |
 | `SquishlingSwiftLog` (a package) | `swift-log` | A `Logger` bridge for Vapor and Hummingbird | A server concern | INV-26 |
 | `SquishlingOpenTelemetry` (a package) | `opentelemetry-swift` | Spans as an outer-loop agent | An exporter is another place data leaves | INV-09, INV-26 |
 | `SquishlingVapor`, `SquishlingHummingbird` (packages) | `vapor`, `hummingbird` | `app.squishling`, `withRuntime` middleware, request id to `call_id`, `File.asSquishFile()`, `verify()` on boot | Web coupling | INV-26 |
-| `SquishlingAnyLanguageModel` (a package, Extended) | `AnyLanguageModel` | Many local and hosted back ends through one FoundationModels-shaped API | An ecosystem adapter that is not yet settled | INV-02 |
 | `SquishlingTestingTraits` (a package) | none beyond `Testing` | `.squishling(adapter:)` suite traits | A `Testing` import | INV-25 |
 | `SquishlingUnitsPlugin` (a package, Extended) | `swift-syntax` | Generated unit list for `verify` | A build-tool plugin | INV-20 |
 | `SquishlingJSONSchema` (not planned, Q-5) | a JSON Schema library | Arbitrary raw JSON Schema | Only if needed | INV-05 |
 | Provider SDKs (OpenAI, Anthropic, Google) | the SDK | Provider-specific features | Never in core | INV-02, INV-26 |
 
+No adapter package is in this table: the initial scope has one provider adapter, the OpenAI-compatible one in core. Candidates for later are listed in 13.4.
+
 ### 13.3 The JSON Schema validator decision
 
 **Decision: an in-house validator for a closed keyword set, and no JSON Schema package in core.** This overrides the guide's
-default ("a hand-rolled validator is a larger risk than the dependency"), as the C# and TypeScript ports did, for these reasons:
+default ("a hand-rolled validator is a larger risk than the dependency"), as the C# and TypeScript implementations did, for these reasons:
 
 1. **The schema is ours.** The macros emit every schema. The dialect is closed: `type`, `properties`, `required`, `additionalProperties: false`, `items`, `prefixItems`, `enum`, `anyOf`, local `$ref`/`$defs`,
    `minLength`/`maxLength`, `pattern`, `minimum`/`maximum`, `minItems`/`maxItems`, `format` (`date-time`, `date`, `uuid`, `uri`), and the local-only `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`. That is
@@ -1231,33 +1226,30 @@ platforms, App Transport Security independently blocks non-HTTPS traffic, so a l
 
 **Supported adapters**
 
-| Adapter | Package | Reaches | Tier | Notes |
+| Adapter | Package | Reaches | Scope | Notes |
 |---|---|---|---|---|
-| **OpenAI-compatible** | `SquishlingCore` | OpenAI, Azure OpenAI, Ollama, vLLM, LM Studio, Together, Groq, OpenRouter, and any Chat Completions server | Core | `URLSession` only. Modes `structuredOutput: .jsonSchema` (default), `.jsonObject`, `.none`. F-ADAPT-07. |
-| **Apple FoundationModels (on-device)** | `SquishlingFoundationModels` | The system language model on Apple Intelligence devices (macOS, iOS, visionOS 26+) | Core (the ecosystem adapter, F-ADAPT-08) | See below. Mirrors Ruby's `squishling-apple_fm`. |
-| **Anthropic Messages (native)** | `SquishlingAnthropic` | Claude models, with prompt caching and thinking params | Extended | `URLSession` only. Needed because the OpenAI-compatible endpoint hides caching (INV-17). |
-| **AnyLanguageModel** | `SquishlingAnyLanguageModel` | Whatever `AnyLanguageModel` supports (a FoundationModels-shaped multi-provider client) | Extended, pending a spike | Adapt an aggregator, not a single provider SDK (P8). |
-| **Scripted** | `SquishlingTesting` | Your tests | Core | A real adapter (INV-25). F-TEST-01. |
-| **Your own** | yours | anything | Core | One method, plus the registry (F-ADAPT-03). |
+| **OpenAI-compatible** | `SquishlingCore` | OpenAI, Azure OpenAI, Ollama, vLLM, LM Studio, Together, Groq, OpenRouter, and any Chat Completions server | Core, initial (F-ADAPT-07) | The only provider adapter in the initial scope, built and maintained with the implementation. `URLSession` only. Modes `structuredOutput: .jsonSchema` (default), `.jsonObject`, `.none`. |
+| **Scripted** | `SquishlingTesting` | Your tests | Test product, initial (F-TEST-01) | A real adapter (INV-25), a test helper rather than a provider adapter. |
+| **Your own** | yours | anything | Initial (F-ADAPT-03) | One method, plus the registry. |
+| **Apple FoundationModels (on-device)** | a later optional package | The system language model on Apple Intelligence devices | Later, Extended (F-ADAPT-08) | Candidate only; the likeliest first one. |
+| **Anthropic Messages (native)** | a later optional package | Claude models, with prompt caching and thinking params | Later, Extended | Candidate only, on demand. |
+| **AnyLanguageModel** | a later optional package | Whatever `AnyLanguageModel` supports | Later, Extended | Candidate only, on demand. |
 
-**Why `FoundationModels` is the ecosystem adapter, and what is not adapted.** Swift has no dominant multi-provider client the way Java has Spring AI or Python has LiteLLM. The platform's own on-device model, and its `@Generable` guided
-generation, is the de-facto structured-output API for Apple developers, and it is the one provider that cannot be reached over HTTP at all, so it is the adapter the core genuinely cannot replace. The adapter:
+**Later (not in the initial scope).** The initial release ships no ecosystem or device adapter. The OpenAI-compatible adapter reaches every hosted and local OpenAI-style endpoint, and Swift has no dominant multi-provider client to wrap. If a user asks, a separate optional package
+(never core, so core keeps its zero-dependency, no-new-OS-floor bar) may add one without changing the contract. Candidates, with no commitment, and each only on demand:
 
-- converts the strict JSON Schema to a `DynamicGenerationSchema` for the supported subset, and refuses what it cannot express with a `ConfigurationError` naming paths (never values). The on-device decoder guides *structure*; **local validation is still the guarantee** (INV-05), and it still enforces `pattern` and `format`.
-- reports `isAvailable()` from the system model's availability, so `adapter: .candidates([.foundationModels, .openAICompatible(...)])` (F-ADAPT-04) uses the device when it can and the cloud otherwise;
-- maps an exceeded context window to `LLMError` (a bigger model may take it, so an escalation `[Step("apple.on-device", adapter: "apple"), Step("claude-sonnet-5-5")]` moves on), a guardrail refusal to `RequestRejectedError`, and sets no token usage the framework does not report;
-- sends no images (`supportsImages` false) and ignores `params` it cannot honor with a `verify()` warning.
+- **`FoundationModels`** (Apple's on-device model, which cannot be reached over HTTP). The likeliest first candidate. It would convert the strict JSON Schema to a `DynamicGenerationSchema` for a supported subset and refuse the rest with a `ConfigurationError` naming paths, leave local validation as the guarantee (INV-05),
+  report `isAvailable()` from the system model so `adapter: .candidates([...])` (F-ADAPT-04) can prefer the device, and map an exceeded context window to `LLMError` and a guardrail refusal to `RequestRejectedError`. It would require the OS 26 generation at its own availability annotation, in that package only. Open question Q-6.
+- **A native Anthropic Messages adapter**, which would expose prompt caching (INV-17) and thinking params that the OpenAI-compatible endpoint hides.
+- **`AnyLanguageModel`**, a FoundationModels-shaped multi-provider client, adapted as an aggregator and not as a single provider SDK (P8).
 
-Type names and error cases follow the SDK at the time of writing and are re-checked in the spike (open question Q-6). Popular single-provider SDKs (the community OpenAI and Anthropic clients) are **not** adapted: the OpenAI-compatible adapter already reaches the same endpoints, and wrapping an
-SDK adds a dependency and a second error classification for no reach.
-
-`@Generable` types are not required. A `@SquishResult` type may also be `@Generable` (the two macros do not conflict), and bridging an existing `@Generable` type's schema into a `SquishSchemaType` is an open question (Q-6).
+Popular single-provider SDKs (the community OpenAI and Anthropic clients) are **not** adapted: the OpenAI-compatible adapter already reaches the same endpoints, and wrapping an SDK adds a dependency and a second error classification for no reach.
+`@Generable` types are not required, and a `@SquishResult` type may also be `@Generable` (the two macros do not conflict).
 
 ### 13.5 Toolchain, platforms, and layout
 
 - **Swift 6.0 is the floor**, for function-body macros (SE-0415), `#isolation` (SE-0420), and Swift 6 `Sendable` checking. **6.2 is recommended**, for caller-isolation by default (SE-0461) and better macro diagnostics. Consumers may build in Swift 5 mode and get warnings instead of errors.
 - **Apple floors: macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1.** `ContinuousClock`/`Duration` need 13/16, and `Task`, `TaskLocal`, and async `URLSession` are covered by back-deployment.
-  The FoundationModels product requires the OS 26 generation at its own availability annotation.
 - **Linux**: Swift 6.0+ on Ubuntu and Amazon Linux, CI-tested, with `FoundationNetworking`. **Windows**: Swift 6 builds, best effort and Extended (a CI job once a user needs it); `URLSession` goes through `FoundationNetworking`. WebAssembly and Embedded Swift are not targeted (no `URLSession`); a custom adapter could serve them.
 - **Source layout**: `Sources/Squishling` (umbrella and macro declarations), `Sources/SquishlingMacros`, `Sources/SquishlingCore` (`Definition`, engine, `JSON`, `Schema`, `Adapters`, `Errors`, `Secret`), and `Tests`. Public API is reviewed with `swift package diagnose-api-breaking-changes`.
 
@@ -1265,7 +1257,7 @@ SDK adds a dependency and a second error classification for no reach.
 
 Everything here is **development-only**: none of it is a runtime dependency, none of it is a row of the dependency budget (13.2), and
 the package's own dependency graph stays exactly `swift-syntax` (INV-26). The Ruby gem's bar is `bundle exec rake` plus the exhale gate. The
-Swift port's bar is one command, `Scripts/check`, that does the same jobs with the ecosystem's own tools. Tool versions are pinned in the
+Swift implementation's bar is one command, `Scripts/check`, that does the same jobs with the ecosystem's own tools. Tool versions are pinned in the
 repository, so a clean checkout behaves like CI.
 
 **Formatter choice.** Apple's **swift-format**, not SwiftFormat (Nick Lockwood). It ships in the toolchain from Swift 6.0 as `swift format`
@@ -1377,7 +1369,7 @@ custom_rules:
     regex: '\bURLSession\b'
     message: "Only an adapter touches a provider (INV-02)."
     included: "Sources"
-    excluded: "Sources/(SquishlingCore/Adapters|SquishlingAnthropic)/"
+    excluded: "Sources/SquishlingCore/Adapters/"
 ```
 
 `.jscpd.json`:
@@ -1510,7 +1502,7 @@ npx --yes "jscpd@${JSCPD_VERSION}" --config .jscpd.json
 | D-8 | Hooks must be in the unit's primary declaration, not an extension | A macro sees only its own declaration. A marker in an extension is `SQZ0013`. |
 | D-9 | The runtime comes from a task-local scope, then the process default | A zero-argument `TicketTriager(...)` has to work in scripts and tests, and a server scopes per request. Q-9. |
 | D-10 | JSON is parsed and written in-house, not by `JSONSerialization` or `JSONDecoder` | Ordered output, exact numbers, and positions-only errors (INV-09). |
-| D-11 | `pattern` runs in Unicode mode on scalars through a linear-time NFA | Parity with the TypeScript port's `u` flag, and no ICU or backtracking. |
+| D-11 | `pattern` runs in Unicode mode on scalars through a linear-time NFA | Parity with the TypeScript implementation's `u` flag, and no ICU or backtracking. |
 | D-12 | `capture_context`/`with_context` are dropped | Task-locals flow into child tasks, so there is nothing to bridge. |
 | D-13 | A failing sample cancels its sibling request | A consequence of structured concurrency. A budget never cancels a request. |
 | D-14 | No auto-filled unit registry; `verify` takes a list (or a generated one) | Swift has no module initializers or sound type enumeration. |
@@ -1526,7 +1518,7 @@ npx --yes "jscpd@${JSCPD_VERSION}" --config .jscpd.json
 | Q-3 | swift-syntax build time and Xcode's macro trust prompt are real friction. | Ship `SquishlingCore` and the builder as the macro-free path, document `-skipMacroValidation` for CI, and adopt prebuilt swift-syntax when it leaves experimental. Measure the clean-build cost on the spike. |
 | Q-4 | Isolation inheritance: pre-6.2 a nonisolated `async` method hops to the global executor, so hooks do not run on the caller's actor. | Use `#isolation` in the engine now, document `@MainActor` units, and recommend 6.2's `NonisolatedNonsendingByDefault`. Test a `@MainActor` view-model case in the conformance suite. |
 | Q-5 | Is an in-house validator, parser, and matcher (about 1,200 lines) the right trade against a young third-party JSON Schema package? | Keep it, gated by the conformance suite, the JSON-Schema-Test-Suite subset, and the fuzz tests. Add an optional `SquishlingJSONSchema` package only if raw-schema demand appears. |
-| Q-6 | How faithfully can a strict JSON Schema become a `DynamicGenerationSchema`, and can a `@Generable` type's schema bridge into `SquishSchemaType`? Are the framework's error cases and availability names as assumed? | Spike on a device. Ship the adapter with a documented supported subset and loud, path-naming refusals, and defer the `@Generable` bridge. |
+| Q-6 | Relevant only if a later `FoundationModels` adapter is built (13.4, not in the initial scope): how faithfully can a strict JSON Schema become a `DynamicGenerationSchema`, and can a `@Generable` type's schema bridge into `SquishSchemaType`? Are the framework's error cases and availability names as assumed? | No work in the initial scope. If the adapter is taken up, spike on a device, ship it with a documented supported subset and loud, path-naming refusals, and defer the `@Generable` bridge. |
 | Q-7 | Separate packages versus SwiftPM package traits for the optional integrations. | Separate packages now (traits need Swift 6.1 and are young). Reconsider when traits are widespread. |
 | Q-8 | Should `@SquishResult(codingKeys: true)` also emit `CodingKeys` with wire names so a type's app JSON and wire JSON agree? | Not in Core. If asked, add it as an opt-in so the default never touches the user's `Codable`. |
 | Q-9 | Should a unit take its runtime by constructor injection instead of a task-local and a default? | Keep the task-local plus default: a generated initializer would fight the memberwise one. Revisit with Vapor and Hummingbird users. |
