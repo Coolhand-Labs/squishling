@@ -1087,6 +1087,66 @@ RSpec.describe "Squishling experiments" do
       expect { forced(klass, :champion) { klass.call(text: "x") } }.to raise_error(Squishling::InvalidOutputError)
     end
 
+    describe "with a definition its override shares between fields" do
+      # A method whose fields share a definition, and a challenger that redeclares it with these levels.
+      def levels_class(levels)
+        Class.new do
+          include Squishling
+
+          squishling model: "sonnet"
+          purpose "Rate the ticket."
+          output_schema do
+            define(:level) { string enum: %w[low high] }
+            array :levels, of: :level
+            array :history, of: :level
+          end
+
+          def self.to_s = "Rating"
+
+          squish_experiment(:levels) do
+            hypothesis "A third level helps", raises: :feedback
+            window ends_at: "2999-01-01"
+            challenger traffic_percent: 50 do
+              output_schema_override do
+                define(:level) { string enum: levels }
+                array :levels, of: :level
+              end
+            end
+          end
+        end
+      end
+
+      it "sends the challenger's definition and accepts what it allows, in one request" do
+        klass = levels_class(%w[low high urgent])
+        chats = stub_llm({ "levels" => ["urgent"], "history" => ["low"] })
+
+        result = Squishling::Experiment.forcing(klass, :levels, :challenger) { klass.call(text: "x") }
+
+        expect(result.levels).to eq(["urgent"])
+        expect(sole(chats).schema["schema"]["$defs"].values.map { |level| level["enum"] })
+          .to eq([%w[low high], %w[low high urgent]])
+        expect(Squishling.verify(klass)).to be_ok
+      end
+
+      it "gives challengers that differ only in the definition different fingerprints" do
+        prints = [%w[low high urgent], %w[low high critical]].map do |levels|
+          levels_class(levels).squishling_experiments.values.first.fingerprint
+        end
+
+        expect(prints.uniq.size).to eq(2)
+      end
+
+      it "leaves the fingerprint of an override without definitions as it was (pinned)" do
+        klass = triage_class do
+          hypothesis "x", raises: :feedback
+          window ends_at: "2999-01-01"
+          challenger(traffic_percent: 50) { output_schema_override { string :priority, enum: %w[low high] } }
+        end
+
+        expect(klass.squishling_experiments.values.first.fingerprint).to eq("eb5bb4b2d669")
+      end
+    end
+
     it "holds the method's own implementation on the challenger arm to the champion's rules" do
       klass = triage_class do
         hypothesis "A third level helps", raises: :feedback
