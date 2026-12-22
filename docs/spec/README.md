@@ -74,7 +74,7 @@ happens next (F-ADAPT-02, INV-03).
 ## Feature tier matrix
 
 `C` = Core, `E` = Extended, `R` = Ruby-only, `C/E` = a Core part and an Extended part, `E/R` and `C/R` = an Extended or Core concept whose mechanism is Ruby-only (see that implementation's table). The four
-implementations agree on the tier of all but 5 of the 119 features, and those 5 differ only in how a split is described.
+implementations agree on the tier of all but 4 of the 119 features, and those 4 differ only in how a split is described.
 
 | ID | Ruby | Java | C# | Python | TS |
 |---|---|---|---|---|---|
