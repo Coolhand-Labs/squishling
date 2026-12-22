@@ -257,6 +257,8 @@ sees it right where the value goes, and the purpose stays short and about the go
   that files each call under its workload and template
 - [Testing](docs/testing.md): `require "squishling/testing"`: a scripted adapter, call assertions, result and error
   stubs, and schema-driven fixtures, for Minitest and RSpec
+- [Language specs (proposed)](docs/spec/README.md): the Ruby DSL as a reference spec, and design specs for Java, C#, Python,
+  and TypeScript ports
 - [Live examples](examples/README.md): end-to-end tests against Anthropic Claude Haiku and OpenAI GPT-6 Luna
 
 ## Development
