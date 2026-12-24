@@ -69,6 +69,9 @@ This is the workflow from [Elastic Software](https://everythingengineer.substack
 
 Callers never change, because both paths return the same result class.
 
+Ruby written from recorded calls can skip a line it has never seen and answer anyway. To test for that without a model, see
+[Checking what a hardened path reads](testing.md#checking-what-a-hardened-path-reads).
+
 To keep a particular model off certain inputs (a client that needs a BAA, say), give its escalation step an
 `include_when:` Proc; see [Excluding a model per call](configuration.md#excluding-a-model-per-call).
 

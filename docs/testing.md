@@ -20,7 +20,7 @@ still hold what the helpers set), so the rest of your `Squishling.configure` sur
 The helpers change global state (`Squishling.config` and the stubbed classes), so tests that use them must not run
 in parallel threads. That includes `no_llm_call` / `assert_no_llm_call`, which swap the process-wide `config.adapter`
 (routing every name in `config.adapters` to the guard too) for the block: a request another thread makes meanwhile is
-forbidden too, and may be counted in the block's calls.
+forbidden too, and may be counted in the block's calls. `unread` / `assert_no_unread_text` do the same for each copy.
 
 ## Scripting the model
 
@@ -123,6 +123,31 @@ assert_llm_calls fake, 2
 **A safety net for the whole suite.** In a suite-wide `before` hook, `forbid_provider_calls!` makes any request that
 reaches the provider raise `ProviderCallError` naming the squished method (`"RegexInferrer#call reached the provider…"`),
 so a missing script fails at the call, not far from it. Installing a fake replaces it.
+
+## Checking what a hardened path reads
+
+Ruby you wrote for the common inputs can agree with the LLM on every recorded call and still skip a line it has never
+seen. An `InvoiceParser` that picks out the `Total:` line answers an invoice with a rebate under it, and the rebate is
+lost: no error, so the LLM is never asked. `assert_no_unread_text` looks for that without a model. It takes the calls you
+recorded, adds a line or a sentence to one String input, one place at a time, and fails if the Ruby path still answers a
+copy.
+
+```ruby
+calls = recorded_invoices.map { |document| { vendor: "acme", document: document } }
+
+assert_no_unread_text InvoiceParser, calls, field: :document
+
+report = Squishling::Testing.unread(InvoiceParser, calls, field: :document)   # the counts, without failing
+report.served    # => 2316: copies the Ruby path still answered (report.examples has the first three)
+report.refused   # => 884: copies that went to the LLM
+report.raised    # => 0: copies that raised to the caller, without trying the LLM
+```
+
+Calls the Ruby path doesn't answer as recorded are left out, and `SetupError` is raised if that leaves none. Pass
+`lines:` and `sentences:` to add your own text, `method:` for a method other than `call`, and `receiver:` for a class
+whose constructor takes arguments. Apprentice mode and experiments are off while it runs. Passing is a floor, not a
+proof: it says the path answers none of these few added texts, not that it notices every change. Where a path skips
+text on purpose (a footer, a greeting), match that text exactly, so that anything else still goes to the LLM.
 
 ## Stubbing a squished class for its callers
 

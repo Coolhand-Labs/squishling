@@ -11,6 +11,7 @@ require_relative "testing/adapter"
 require_relative "testing/state"
 require_relative "testing/apprentice_capture"
 require_relative "testing/checks"
+require_relative "testing/unread"
 require_relative "testing/stubs"
 require_relative "testing/direct"
 require_relative "testing/fixtures"
@@ -63,6 +64,12 @@ module Squishling
           config.adapter, config.adapter_override = previous
         end
         guard.attempts
+      end
+
+      # Adds text the Ruby path has never seen to a String input of recorded calls and reports the copies it still
+      # answered (see Unread). method:, receiver:, lines: and sentences: are optional.
+      def unread(klass, calls, field:, **)
+        Unread.check(klass, calls, field:, **)
       end
 
       # See Stubs.result: Klass.call returns a real, schema-validated result of the method's type.
