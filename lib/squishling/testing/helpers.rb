@@ -31,6 +31,12 @@ module Squishling
         squishling_failure(failure) if failure
       end
 
+      # Fails when the Ruby path still answers a recorded call with text added that it has never seen (see Unread).
+      def assert_no_unread_text(klass, calls, field:, **)
+        failure = Unread.failure(klass, calls, field:, **)
+        squishling_failure(failure) if failure
+      end
+
       def stub_squishling_result(klass, attrs = NOT_GIVEN, **, &)
         Testing.stub_result(klass, attrs, **, &)
       end

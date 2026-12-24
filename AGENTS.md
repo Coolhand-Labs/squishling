@@ -479,7 +479,7 @@ verification surface is public too: `Squishling.verify`/`verify!`/
 `call(run, **options)`, `validate_options!`), the `Squishling::Run` primitives a harness gets (`receiver`, `inputs`,
 `label`, `steps`, `stages`, `stage`, `escalate`, `samples`, `judge`, `agree?`, `log`) with
 `Squishling::Judge::Verdict`, and the squawk `metadata` keys `role:`/`sample:`/`repeated:`/`stopped:`. The opt-in test
-support is public too: `Squishling::Testing` (`install`, `forbid_provider_calls!`, `no_llm_call`, `reset!`,
+support is public too: `Squishling::Testing` (`install`, `forbid_provider_calls!`, `no_llm_call`, `unread` (with `Unread::Report`), `reset!`,
 `stub_result`/`stub_error`, `validate`/`fallback_for`/`preview`, `valid_reply_for`/`invalid_reply_for`,
 `capture_squawk`/`with_squawk`, `disable_apprentice!`/`without_apprentice`/`capture_apprentice`/`with_apprentice` with
 `ApprenticeCapture`, `with_challenger`/`with_champion`), its script DSL (`step` (with `arm:`)/`sample`/`judge`/`apprentice`, `reply`/`fail`/`once`, `Reply`),
