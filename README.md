@@ -152,7 +152,10 @@ end
 ## How it works
 
 A squishling class needs a **purpose** (the system prompt) and an **output schema** (the shape of the result,
-validated on both paths). A squished call goes to the LLM when:
+validated on both paths). A call takes one of two paths. The **hardened path** is the code you wrote for the method,
+with no model call ("hardened" means written as code, not proven robust). The **LLM path** sends the inputs to a model.
+`squished?` is true when the LLM produced the result. `squish_fallback` is neither path: it's the last resort after
+the LLM fails. See [Hardening a path](docs/routing.md#hardening-a-path). A call to a squished method goes to the LLM when:
 
 - its `squish_when` predicate is truthy for these inputs,
 - the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`),

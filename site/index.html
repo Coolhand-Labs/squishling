@@ -619,6 +619,13 @@ end</code></pre>
   </table>
   <p class="small">Results from the talk's demo, using 100 synthetic records and Anthropic Claude models. They show the
   shape of the trade, not a benchmark of your data.</p>
+  <h3>Words we use</h3>
+  <div class="cols">
+    <div class="card"><h3>Hardened path</h3><p>The code you wrote for a method, with no model call. &ldquo;Hardened&rdquo; means written as code, not proven robust.</p></div>
+    <div class="card"><h3>LLM path</h3><p>The call's inputs go to a model, and the reply is validated against the same schema.</p></div>
+    <div class="card"><h3>Squished</h3><p>A result is squished when the LLM path produced it. <code>squished?</code> is true for these, and false for a hardened-path or fallback return.</p></div>
+    <div class="card"><h3>Fallback</h3><p>The last resort after the LLM fails. It isn't part of the hardened path.</p></div>
+  </div>
   <div class="lang-note" data-note="note_harden" hidden></div>
 </section>
 
