@@ -38,7 +38,7 @@ the concrete class (`TicketTriager_Squished`). The unit is split into a *contrac
 | Member | Annotation | Meaning |
 |---|---|---|
 | An abstract method | `@Squish` | The **contract** an entry point has: name, typed parameters, record return type. An abstract `@Squish` method with nothing else is Stage A: every call goes to the LLM (F-ROUTE-02). |
-| A method with a body | `@SquishImpl` | The **deterministic path** (hardened code). It has the contract's parameters, optionally followed by a `Handoff<R>`. |
+| A method with a body | `@SquishImpl` | The **hardened path** (see the [vocabulary](ruby-reference.md#1-vocabulary)). It has the contract's parameters, optionally followed by a `Handoff<R>`. |
 | A method | `@SquishWhen` | The routing predicate. Same parameters as the contract, returns `boolean`. |
 | A method | `@SquishValidate` | `(R result, contract params...)`. Returns `String`, `List<String>`, or `boolean`. It can name a `field`. |
 | A method | `@SquishFallback` | `(SquishlingException error, contract params...)`, returns `R`. |
@@ -872,7 +872,7 @@ Builder users supply their own.
 
 **Positioning.** Squishling reaches providers through its **native OpenAI-compatible adapter**, which also reaches many providers through
 gateways, so it needs no other client library. Ecosystem adapters over Spring AI or LangChain4j are possible later (see "Later" above), and
-it would sit on top of those clients, not in competition with them. Its difference is the hardening path, escalation, and experiments.
+it would sit on top of those clients, not in competition with them. Its difference is the hardening workflow, escalation, and experiments.
 
 ### Tooling and style
 
