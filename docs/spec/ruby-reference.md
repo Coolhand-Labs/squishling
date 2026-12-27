@@ -24,12 +24,12 @@ Where this spec and the code disagree, the code wins and this spec is a bug.
 
 | Term | Meaning |
 |---|---|
-| **Implementation** | Squishling for one language: the Ruby gem, or a Java, C#, Python, TypeScript, or Swift library. A method's own code is not called an implementation here: it is the *deterministic path*, or the hardened code. |
+| **Implementation** | Squishling for one language: the Ruby gem, or a Java, C#, Python, TypeScript, or Swift library. A method's own code is not called an implementation here: it is the *hardened path*. |
 | **Squished unit** | One declaration that owns a purpose, an output schema, routing, policy, and an optional implementation. In Ruby, a class that does `include Squishling`. |
 | **Squished method** | An entry point of a unit: `call` by default, or any method declared with `squish :name`. A unit can have several. |
 | **Call** | One invocation of a squished method. It has a `call_id`, and it ends with a typed result or an error. |
-| **Deterministic path** | The method's own implementation runs. |
-| **Elastic path** (LLM path) | The call's inputs go to a model through an adapter. |
+| **Hardened path** | The code you wrote for a method, with no model call. A call takes it when no `squish_when` guard routes the call to the LLM, and the method has an implementation that doesn't hand off. "Hardened" means written as code, not proven robust. It never includes `squish_fallback`. Defined once in [routing](../routing.md#hardening-a-path). |
+| **LLM path** | The call's inputs go to a model through an adapter. |
 | **Result** | The validated, typed value both paths return. For an object schema it is a `Data` class (nested objects are nested `Data`) that also answers `squished?`. For a non-object schema it is a bare JSON value. |
 | **Step** | One attempt-bearing entry of an escalation: `{ model:, attempts:, ... }`. |
 | **Stage** | Consecutive identical steps (one model's attempts). |
@@ -93,7 +93,7 @@ class TicketTriager
 end
 ```
 
-**Handoff variant.** Ruby runs first and gives up on what it can't parse (F-ROUTE-03):
+**Handoff variant.** The implementation runs first and gives up on what it can't parse (F-ROUTE-03):
 
 ```ruby
 def call(vendor:, document:)
@@ -118,7 +118,7 @@ end
 | F-DECL-08 | Inheritance. A subclass inherits every declaration and overrides per the layering rules (F-LAYER). Overridden methods are routed the same way, and an override that calls `super` is one call. | class inheritance | Core |
 | F-DECL-09 | `append_to_purpose`: text sections appended to the prompt after the purpose, as Strings or callables. `false` drops inherited ones. Sections are added down the chain: class, subclass, method, `squish!`. | `append_to_purpose "...", -> { ... }` | Extended |
 | F-DECL-10 | The source of the unit's own code appended to the prompt (a class, a module, or a method). It is parsed with Prism. | `append_to_purpose self` | Extended (the concept), **Ruby-only** (the mechanism) |
-| F-DECL-11 | Building a result from the deterministic path. The returned value is validated and typed (INV-04). | `result(...)` / `squishling_result(...)`, or return a Hash | Core |
+| F-DECL-11 | Building a result from the hardened path. The returned value is validated and typed (INV-04). | `result(...)` / `squishling_result(...)`, or return a Hash | Core |
 | F-DECL-12 | Collision detection when mixing the DSL into an existing class. `result` is skipped if taken. | `Collisions` | **Ruby-only** (INV-19 states the concept) |
 
 ## 4. Routing (F-ROUTE)
@@ -128,12 +128,12 @@ and typed like LLM output.
 
 | ID | Trigger / rule | Ruby form | Tier |
 |---|---|---|---|
-| F-ROUTE-01 | **Predicate.** It is called with the method's inputs as keywords and evaluated against the instance. Truthy sends the call to the LLM. It is decided *before* Ruby runs. | `squish_when { \|x:, **\| ... }`, `squish :m, when:` | Core |
+| F-ROUTE-01 | **Predicate.** It is called with the method's inputs as keywords and evaluated against the instance. Truthy sends the call to the LLM. It is decided *before* the implementation runs. | `squish_when { \|x:, **\| ... }`, `squish :m, when:` | Core |
 | F-ROUTE-02 | **No implementation.** The method isn't defined, or its own body raises `NotImplementedError`. Only a raise directly in the method body counts. One from a helper is a bug that propagates. | `raise NotImplementedError` | Core |
 | F-ROUTE-03 | **Handoff.** `squish!` inside a squished method sends *this call* to the LLM with per-call overrides (F-LAYER-05) and returns the typed result. It works anywhere beneath a squished method on the same object, and raises `Squishling::Error` elsewhere or from a fallback. | `squish!(context:, append_to_purpose:, purpose:, model:, escalation:, provider:, params:, cache:, harness:, max_total_*:)` | Core |
 | F-ROUTE-04 | **Declared rescue.** When the implementation raises a declared `StandardError` class, the call is handed off as if by `squish!` with the error as context (default key `error`, `as:` renames it). The first match wins, and a subclass's declarations come before its parent's. Squishling's own errors, `NotImplementedError`, and non-`StandardError` classes are refused at declaration. | `squish_rescue Klass, as:, **squish_options` | Extended |
 | F-ROUTE-05 | **Inner calls.** Each call is routed on its own. A call from the method's own `squish_when`, `squish_fallback`, or a purpose callable is not routed again (it runs the implementation). A recursive call is routed independently. A subclass override calling `super` is one call. | `Router.nested?` | Core |
-| F-ROUTE-06 | **Deterministic returns are validated.** Whatever the implementation returns (a Hash, `nil`, a String, another schema's result) is validated against the schema and typed. A mismatch raises `InvalidOutputError`. | | Core |
+| F-ROUTE-06 | **Hardened returns are validated.** Whatever the implementation returns (a Hash, `nil`, a String, another schema's result) is validated against the schema and typed. A mismatch raises `InvalidOutputError`. | | Core |
 | F-ROUTE-07 | **Provenance.** The result answers `squished?`: true when the LLM produced it, false for the implementation and for a `squish_fallback`. | `result.squished?` | Core |
 | F-ROUTE-08 | **The hardening workflow.** (1) Ship purpose and schema with no implementation. (2) Watch which inputs carry the volume, using `squished?`. (3) Write code for those and narrow `squish_when`. Callers never change, because both paths return the same type. | | Core (a design goal) |
 
@@ -211,7 +211,7 @@ A step is a model name, or a Hash with these keys.
 
 | ID | Capability | Tier |
 |---|---|---|
-| F-VALID-01 | `squish_validate`: it runs on schema-valid LLM output only. It gets the typed result and the inputs as keywords, on the instance. It returns `nil`, `true`, `""`, `[]` to accept, or a message or list of messages to reject. `false` rejects with a generic message. The messages are sent back to the model on the next attempt. It does **not** run on deterministic or fallback returns. | Core |
+| F-VALID-01 | `squish_validate`: it runs on schema-valid LLM output only. It gets the typed result and the inputs as keywords, on the instance. It returns `nil`, `true`, `""`, `[]` to accept, or a message or list of messages to reject. `false` rejects with a generic message. The messages are sent back to the model on the next attempt. It does **not** run on hardened-path or fallback returns. | Core |
 | F-VALID-02 | Field `validate:`: a callable on a *top-level* field, given the value and the inputs, returning what F-VALID-01 accepts. It runs after the schema check and before `squish_validate`. A null `optional` field isn't checked. If the rule responds to `description`, that text is appended to the field's description. Every failing field is reported together, each message prefixed with the field name. | Core |
 | F-VALID-03 | **Message hygiene.** Validator messages must not contain the model's value. Their `source` is `:validator`, and they are never flagged `model_derived?`. | Core |
 | F-VALID-04 | An exception raised inside any user callable propagates unwrapped (INV-08). | Core |
@@ -257,7 +257,7 @@ Squishling::Error
 |---|---|---|
 | F-INPUT-01 | **Arguments go as JSON.** The method's arguments, mapped to their parameter names, are sent under `"arguments"`. Plain data only: JSON primitives, `Time`/`Date`, containers, `Struct`/`Data`/`OpenStruct`, `Set`, exceptions (class and message), and a `Image`/`Document`. Any other object raises `ConfigurationError` naming its class, unless it defines `to_squishling`, which wins over everything except `String`, `Image`, and `Document`. An input nested about 100 levels deep is an `InputRejectedError`. | Core |
 | F-INPUT-02 | **One pipeline: normalize, sanitize, serialize** (INV-14). It is built on the caller's thread. Every refusal is one `InputRejectedError` listing each problem by path. | Core (normalize, serialize), Extended (sanitize) |
-| F-INPUT-03 | `squish_sanitize`: a callable offered every node (`value:`, `path:`, `reject:`), parents first. Its return value replaces the node. Levels compose and none can be switched off: config, then each class in the chain, then the method. It never covers keys, the purpose, or the Ruby path: `squish_when`, the implementation, and `squish_fallback` get the input as it was passed. | Extended |
+| F-INPUT-03 | `squish_sanitize`: a callable offered every node (`value:`, `path:`, `reject:`), parents first. Its return value replaces the node. Levels compose and none can be switched off: config, then each class in the chain, then the method. It never covers keys, the purpose, or the hardened path: `squish_when`, the implementation, and `squish_fallback` get the input as it was passed. | Extended |
 | F-INPUT-04 | **Files.** Recognized by duck typing (ActiveStorage blob, upload, IO, `Pathname`, a binary String with a known signature, an image `URI`). They are read as `Image`, `Document` (PDF), or text, and sent as `{attached_image: N}` / `{attached_document: N}` placeholders plus content parts. An adapter sends only the media types it declares. | Extended |
 | F-INPUT-05 | **Limits.** `max_files` (20), `max_file_bytes` (20 MB), `max_total_file_bytes` (100 MB). Sizes are checked before reading when known. A text String is never read as a file. | Extended |
 | F-INPUT-06 | **Only named context leaves** (INV-16): arguments, `squish_context` values, a `squish!` call's `context:`, and explicitly appended source. Instance variables are never dumped. | Core |
@@ -280,9 +280,9 @@ Squishling::Error
 
 | ID | Capability | Tier |
 |---|---|---|
-| F-APPR-01 | `apprentice_mode: true \| false \| { when:, compare:, key:, report:, report_baseline_output:, goal: }`. The caller always gets the Ruby result (INV-10). On the calls `when:` picks, the same inputs also run down the LLM path, and the two typed results are compared and reported. Shadow-run failures go to the report hook's `error:`, never to the caller. | Extended |
+| F-APPR-01 | `apprentice_mode: true \| false \| { when:, compare:, key:, report:, report_baseline_output:, goal: }`. The caller always gets the hardened result (INV-10). On the calls `when:` picks, the same inputs also run down the LLM path, and the two typed results are compared and reported. Shadow-run failures go to the report hook's `error:`, never to the caller. | Extended |
 | F-APPR-02 | `key:` classifies the disagreement into an `outcome`: `:same`, `:both_empty`, `:baseline_only`, `:apprentice_only`, `:different`, or `:apprentice_error`. | Extended |
-| F-APPR-03 | Runners: `:inline`, `:thread` (a bounded pool), or a callable. A non-inline runner takes a copy of the inputs and the Ruby result. `Apprentice.drain` waits for pending runs. | Extended |
+| F-APPR-03 | Runners: `:inline`, `:thread` (a bounded pool), or a callable. A non-inline runner takes a copy of the inputs and the hardened result. `Apprentice.drain` waits for pending runs. | Extended |
 | F-APPR-04 | `Squishling.record_outcome(chosen:, request_id:|call_id:, apprentice:, person:)` reports what a person did with an apprentice call. | Extended |
 | F-EXP-01 | `squish_experiment name, on:, goal: do hypothesis ...; window ...; split_by ...; challenger traffic_percent:, ...changes end`. It has exactly one challenger. A method uses an experiment or apprentice mode, never both. | Extended |
 | F-EXP-02 | **Assignment.** The arm is chosen by hashing the experiment key and the unit (`split_by`, else the call id) into 10,000 buckets: `bucket = uint32_big_endian(first 4 bytes of SHA-256("<key>\n<unit>")) mod 10000`, where `<unit>` is the unit's text form. The challenger takes buckets below `round(traffic_percent * 100)`. It is deterministic, with no stored state, and a ramp only moves units onto the challenger. The **fingerprint** of a treatment is the first 12 hex characters of `SHA-256(JSON(plain(settings)))`, where `plain` turns Hashes, Arrays, scalars, names of classes and symbols into plain JSON data. A callable counts by where it is defined (`file:line`), which is **not portable across languages**, so fingerprints match across implementations only for declarative settings. | Extended |
@@ -336,7 +336,7 @@ satisfies it.
 | **INV-01** | **Strict schemas only.** Always request strict structured output, reject `strict: false`, and require every key, with `additionalProperties: false`, everywhere (root, nested, items, `$defs`, union branches, `$ref` targets). "Not provided" is a nullable field. |
 | **INV-02** | **Adapters are the only code that talks to a provider.** An adapter is stateless and thread-safe, and it raises only the taxonomy's classes. Squishling owns the conversation, validation, retries, and escalation. No code outside the adapters calls a provider SDK or an HTTP client. Built-in and custom adapters share one registry. |
 | **INV-03** | **The adapter classifies a failure, and Squishling manages what follows.** Core never inspects a provider's status, code, or message. It sees only the error classes. |
-| **INV-04** | **One result type from both paths.** Deterministic returns and fallback returns are validated against the schema and typed exactly like LLM results. |
+| **INV-04** | **One result type from both paths.** A hardened-path return and a fallback return are validated against the schema and typed exactly like LLM results. |
 | **INV-05** | **Validate everything that comes back, locally.** Adapters don't validate, and some providers don't enforce strict mode. Conditional keywords are local-only. `pattern` is ECMA-262, and unsupported syntax is a configuration error when the schema is built. |
 | **INV-06** | **The escalation decides attempts.** A level declares `model:` (one attempt) or `escalation:`. There is no separate retry count, and levels are never merged. |
 | **INV-07** | **A budget stops a call, never a request.** It is checked before each request, and a request in flight is never cut short. |

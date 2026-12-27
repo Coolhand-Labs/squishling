@@ -51,7 +51,7 @@ failure, in one place":
 
 **Why the implementation is a separate method, not the partial's own body.** A partial method has one defining and one
 implementing declaration. The generator must own the implementing one, because it is the routing wrapper (predicate,
-validation of the return, fallback, metadata). The deterministic code therefore lives in a sibling method marked
+validation of the return, fallback, metadata). The [hardened path](../routing.md#hardening-a-path)'s code therefore lives in a sibling method marked
 `[SquishImpl]`. This is what makes Stage A to Stage B **purely additive** (P6): the Stage A declaration is never edited.
 The alternatives and why they lost:
 
@@ -212,7 +212,7 @@ public sealed partial class TicketTriager(string customerTier)
     [SquishWhen]
     private static bool NeedsModel(string ticketText) => !Routine().IsMatch(ticketText);
 
-    // added: the deterministic path
+    // added: the hardened path
     [SquishImpl]
     private static Triage TriageRoutine() => new(Priority.Low, "support", null);
 }
@@ -288,7 +288,7 @@ changed; the reason is in the notes), **Not implemented** (with the reason). "Ex
 | F-ROUTE-03 | `Handoff<T>` parameter on the `[SquishImpl]` method; `await handoff.SquishAsync(options)` | Core | Scope enforced by the type: the handle exists only inside the implementation, and a captured one throws after the method returns. |
 | F-ROUTE-04 | `[SquishRescue(typeof(E), As = "name")]`, repeatable on class or method | Extended | First match wins, subclass before parent. `SquishlingException`, `OperationCanceledException`, and `NotImplementedException` types are refused (`SQZ0009`, and at runtime for the builder). |
 | F-ROUTE-05 | `AsyncLocal<RoutingFrame>` (section 8.3) | Core | Calls from the unit's own `[SquishWhen]`, `[SquishFallback]`, or purpose methods run the implementation. |
-| F-ROUTE-06 | Generated routing wrapper round-trips every deterministic return | Core | Section 5.9. |
+| F-ROUTE-06 | Generated routing wrapper round-trips every hardened return | Core | Section 5.9. |
 | F-ROUTE-07 | `Squished<T>.IsSquished` from the `…DetailedAsync` sibling | Core | P12. |
 | F-ROUTE-08 | Stage A to Stage B is additive (section 3) | Core | Analyzer `SQZ1001` (info) points at a unit with no `[SquishImpl]` as a hardening candidate. |
 
@@ -408,7 +408,7 @@ changed; the reason is in the notes), **Not implemented** (with the reason). "Ex
 |---|---|---|---|
 | F-APPR-01 | `[Apprentice(When = nameof(M), Compare = nameof(M), Key = nameof(M), Report = nameof(M), Goal = "...")]` | Extended | Section 10.4. |
 | F-APPR-02 | `ApprenticeOutcome` enum | Extended | |
-| F-APPR-03 | `ApprenticeRunner.Inline` / `.Background(size, maxQueue)` (`Channel<T>`-based) / a delegate; `await Apprentice.DrainAsync()` | Extended | Inputs and the Ruby result are deep-copied for a background runner. |
+| F-APPR-03 | `ApprenticeRunner.Inline` / `.Background(size, maxQueue)` (`Channel<T>`-based) / a delegate; `await Apprentice.DrainAsync()` | Extended | Inputs and the hardened result are deep-copied for a background runner. |
 | F-APPR-04 | `runtime.RecordOutcome(new Outcome { ... })` | Extended | |
 | F-EXP-01 | A `static` method marked `[SquishExperiment]` returning an `ExperimentDefinition` built with `Experiment.On(...)` | Extended | Section 10.4. One challenger. Exclusive with `[Apprentice]` (`SQZ0011`). |
 | F-EXP-02 | `ExperimentAssignment`: SHA-256 of key and unit into 10,000 buckets | Extended | Bucket hash and fingerprint digest are defined in the reference (F-EXP-02). Callables fingerprint by definition site, which is implementation-local. |
@@ -583,10 +583,10 @@ LLM reply text -> JsonDocument -> schema validate -> T.Read(...) -> field checks
 [SquishImpl] / [SquishFallback] T -> T.Write(...) -> schema validate -> T.Read(...) -> T (no [SquishValidate])
 ```
 
-The deterministic path serializes the value it was given with the same generated writer, validates the JSON against
+The hardened path serializes the value it was given with the same generated writer, validates the JSON against
 the same schema, and materializes a **fresh** `T`. A hand-built record that breaks a `[MinLength]`, a `[Range]`, a
 `[RegularExpression]`, or a `null!` in a non-nullable member is caught, and the typed signature can't make the
-validation unreachable. The cost is one small serialize per deterministic call, and it is the price of INV-04. (A
+validation unreachable. The cost is one small serialize per hardened-path call, and it is the price of INV-04. (A
 `[SquishImpl]` that returns `JsonObject` goes through the same validation without the write step.)
 
 ### 5.10 `squished?` as a sibling entry point (P12)
@@ -607,7 +607,7 @@ public sealed record Squished<T>(
 ```
 
 `IsSquished` is true when the LLM produced the value and false for `[SquishImpl]` and `[SquishFallback]`. `RequestId` names
-the request that answered, and is null for a deterministic return. The user's record stays clean. A `Detailed` name that
+the request that answered, and is null for a hardened-path return. The user's record stays clean. A `Detailed` name that
 collides with a member is `SQZ0013`.
 
 ## 6. Routing and handoff
@@ -942,7 +942,7 @@ client exists** (open question Q-6); the interface is the same.
 The core owns `ActivitySource("Squishling")` and `Meter("Squishling")` from `System.Diagnostics.DiagnosticSource`, which is part
 of the .NET runtime. OpenTelemetry users add `.AddSource("Squishling").AddMeter("Squishling")` and need **no Squishling package**. Spans: `squishling.call`
 and `squishling.request`; tags: label, model, provider, harness, attempt, role, outcome, token counts, `call_id`. Never input, output, or a prompt (the
-purpose is as sensitive as the prompt itself, so it is opt-in as a tag: `SquishlingOptions.TracePurpose`). Meters: `squishling.calls` (tag `route=elastic|deterministic|fallback`),
+purpose is as sensitive as the prompt itself, so it is opt-in as a tag: `SquishlingOptions.TracePurpose`). Meters: `squishling.calls` (tag `route=llm|hardened|fallback`),
 `squishling.tokens`, `squishling.rejections`, `squishling.request.duration`. The optional `Squishling.Extensions.OpenTelemetry` package is one extension method that does both `AddSource`/`AddMeter`.
 
 **Apprentice and experiments (Extended).**
@@ -970,7 +970,7 @@ public sealed partial class TicketTriager
 }
 ```
 
-Apprentice mode always returns the Ruby result: the shadow run is `Task`-scheduled after the caller's value is computed, runs through `Invoker`
+Apprentice mode always returns the hardened result: the shadow run is `Task`-scheduled after the caller's value is computed, runs through `Invoker`
 (never `squish_fallback`), and any exception, the developer's `when`/`compare`/`key` included, goes to the report hook's `Error` and `ISquishLog`, never the caller (INV-10).
 A background runner copies the inputs (records and collections deeply) and the result first. Experiment assignment is `SHA-256(key + "\0" + unit)`
 mapped to 10,000 buckets (deterministic, stateless); the challenger builder has no members for fields, validators, the fallback, the predicate, or sanitizers (INV-11).
