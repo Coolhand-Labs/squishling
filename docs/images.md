@@ -44,7 +44,7 @@ after the text, in that order. The system prompt gets one line explaining the pl
 `a` and `b` attached. The same `Image` passed twice is attached once. Images can sit inside Hashes and Arrays, and in
 `squish_context` values.
 
-The Ruby path gets the `Image` objects as they were passed.
+The hardened path gets the `Image` objects as they were passed.
 
 Every chat starts with the images: a retry continues the same chat (the model already has them), an escalation to a new
 step starts a fresh chat that carries them again, and a sample harness sends them to every sample. A `:chat` judge is

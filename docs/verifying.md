@@ -45,7 +45,7 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but
   aren't checked.
-- **`apprentice_mode:`:** that the method has a Ruby implementation to run alongside the LLM, and that its `when:` and
+- **`apprentice_mode:`:** that the method has an implementation to run alongside the LLM, and that its `when:` and
   `compare:` callables can be called with the method's inputs (a `compare:` takes the two results, then the inputs as
   keywords or one Hash), that a `key:` lambda can take the result as its one required positional argument, and that
   no `key:` requires a keyword.
@@ -68,7 +68,7 @@ For each squished method (inherited ones too, with the subclass's settings) it c
 
 A problem in an inherited method is reported once for each subclass, since each is checked with its own settings.
 
-Nothing is sent to a provider, and your own code (the Ruby implementation, `squish_when`, the procs) is not run.
+Nothing is sent to a provider, and your own code (the implementation, `squish_when`, the procs) is not run.
 
 ## Only loaded classes are checked
 

@@ -22,7 +22,7 @@ RSpec.describe Squishling, ".squish_rescue" do
     end
   end
 
-  it "keeps the Ruby result when nothing raises" do
+  it "keeps the hardened result when nothing raises" do
     chats = stub_llm
 
     result = parser(ArgumentError).call(record: "Ada,1815")
@@ -32,7 +32,7 @@ RSpec.describe Squishling, ".squish_rescue" do
     expect(chats).to be_empty
   end
 
-  it "hands a call to the LLM when the Ruby implementation raises a declared error" do
+  it "hands a call to the LLM when the implementation raises a declared error" do
     chats = stub_llm({ "name" => "Ada" })
 
     result = parser(ArgumentError).call(record: "Ada born 1815")
@@ -82,7 +82,7 @@ RSpec.describe Squishling, ".squish_rescue" do
   end
 
   describe "when StandardError is declared" do
-    it "does not rescue Squishling's own errors from the Ruby path" do
+    it "does not rescue Squishling's own errors from the hardened path" do
       chats = stub_llm
       klass = parser(StandardError) do
         def call(**) = raise(Squishling::ConfigurationError, "bad setup")
@@ -116,7 +116,7 @@ RSpec.describe Squishling, ".squish_rescue" do
       expect(fake_adapter.chats.size).to eq(1)
     end
 
-    it "does not rescue an invalid deterministic result, which is validated outside the rescue" do
+    it "does not rescue an invalid hardened result, which is validated outside the rescue" do
       chats = stub_llm
       klass = parser(StandardError) do
         def call(**) = { nope: 1 }

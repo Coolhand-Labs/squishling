@@ -82,7 +82,7 @@ RSpec.describe Squishling::Schema::Patterns do
       expect(klass.call(text: "x").slug).to eq("ok-1")
     end
 
-    it "checks a deterministic return the same way" do
+    it "checks a hardened return the same way" do
       raw = slug_schema
       ruby = Class.new do
         include Squishling

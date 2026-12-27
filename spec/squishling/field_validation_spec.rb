@@ -124,7 +124,7 @@ RSpec.describe Squishling::FieldValidation do
     expect { klass.call(**inputs) }.to raise_error(Squishling::ConfigurationError, /validate: rule of file must return/)
   end
 
-  it "doesn't run on the Ruby implementation's return" do
+  it "doesn't run on the implementation's return" do
     klass.class_eval do
       squish_when { |ruby: false, **| !ruby }
       def call(**) = { pattern: "x" * 20, file: "nope", note: "n" }

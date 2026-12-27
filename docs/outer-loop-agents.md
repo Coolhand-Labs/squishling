@@ -91,7 +91,7 @@ Anything else raises `ConfigurationError` when you assign it.
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
 `around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through
 [`report`](#reports-and-output-report) (or [`squawk`](failures.md#observing-every-attempt-squawk)). (The other exceptions
-are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages `invalid_output(rejection)`
+are an apprentice's hardened result, which `apprentice(review)` gets, and the failure messages `invalid_output(rejection)`
 gets, which can quote a key name the model chose or a value your own validators put in their messages; see below.)
 
 ## Supplying your own call id
@@ -106,7 +106,7 @@ The first squished call started inside the block uses `"ticket-123"` as its `cal
 `"ticket-123.1"`, `"ticket-123.2"`, ... Any other squished call in the block (a second one, or one the first makes)
 gets its [declared](#declaring-the-call-id) `call_id:` if it has one (then keeping that unique is up to the
 declaration), else a generated UUID, so no two requests in the block share an id. The first call keeps the id even when it runs its
-Ruby implementation and never reaches the LLM. Across blocks, uniqueness is yours to keep: reusing an id (a job retried
+hardened path and never reaches the LLM. Across blocks, uniqueness is yours to keep: reusing an id (a job retried
 under the same ticket id, say) repeats `request_id`s such as `ticket-123.1`, and Coolhand feedback matched by
 `client_unique_id` then becomes ambiguous. The id is a String of 1-250 characters without surrounding
 whitespace and without control or invisible (zero-width, bidi, line-separator) characters, or `with_call_id` raises
@@ -133,7 +133,7 @@ class RecordTriage
   squishling model: "claude-haiku-4-5", call_id: :record_id # an input of the method
 
   def call(record_id:, text:)
-    # the Ruby implementation
+    # the implementation
   end
 end
 
@@ -145,7 +145,7 @@ as `->(ticket:, **) { "ticket-#{ticket.id}" }` (the `**` is for the method's oth
 (the method's wins; `false` turns off an inherited one; subclasses inherit it). The value is used as text (an Integer or
 Symbol is converted), must be a valid id as above, and a `nil` one gives that call a generated UUID. The input
 must be a String, Symbol or Integer (anything else raises). It is read when the call reaches the LLM, or when an
-apprentice shadows it (its `when:` skipping the call skips this too), so a Ruby-only call never evaluates it. Nested
+apprentice shadows it (its `when:` skipping the call skips this too), so a call that only takes the hardened path never evaluates it. Nested
 calls each get their own. An id from `with_call_id` wins for the call it names, and the declaration isn't read for that
 call. Declared on a class, it applies to every squished method of the class: a method without the input gets a
 generated UUID (a Proc that requires it raises `ArgumentError`), and `Squishling.verify` flags it, so give such a method
@@ -169,7 +169,7 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `call_id`: the shadow run's call, `nil` when it ended before it started (`when:` or building the request raised).
 - `request_id`: the request whose output was accepted, `nil` when none was.
 - `model`.
-- `ruby`: the Ruby result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
+- `ruby`: the hardened result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
   (declared on the method or class, or `config.apprentice_report_baseline_output`).
 - `match`: `true`, `false`, or `nil` when there was nothing to compare.
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
@@ -179,17 +179,17 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
   `settings`: what it sends its requests with, as plain data (the model or escalation, and the provider, harness and
   params when set).
 - `request_ids`: every request the run made (`[]` when it made none).
-- `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the Ruby implementation).
+- `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the implementation).
 - `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
 - `occurred_at`: when the run ended, before the report hook ran (UTC).
-- `report_baseline_output`: `false` when the apprentice withholds the Ruby result.
+- `report_baseline_output`: `false` when the apprentice withholds the hardened result.
 - `goal`: the apprentice's [`goal:`](apprentice.md#stating-the-goal), or `nil`.
 
-It never carries the model's output. Because it does carry the Ruby result (unless withheld), a reviewing outer-loop
+It never carries the model's output. Because it does carry the hardened result (unless withheld), a reviewing outer-loop
 agent sees the method's output, which a request's `around` never does. A `Review` built with only the first seven
 members still builds: the rest default.
 
-The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
+The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the hardened result as feedback on the
 request, and the run as a [shadow test's exposure](coolhand.md#shadow-tests-paired-exposures).
 
 ## Outcomes

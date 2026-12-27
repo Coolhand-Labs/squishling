@@ -80,7 +80,7 @@ end
 - A field the model left `null` (an `optional` one) isn't checked.
 - A Proc runs against the instance, like `squish_validate`; any other callable is called directly. Both get all of
   the method's inputs as keywords, so a lambda needs `**` (or every input named).
-- Like `squish_validate`, it doesn't run on a value the Ruby implementation or a `squish_fallback` returns. A rule is a
+- Like `squish_validate`, it doesn't run on a value the implementation or a `squish_fallback` returns. A rule is a
   plain callable, so a method can call the same one itself.
 - It works only on the schema's own top-level fields, not inside a nested `object`, array items, or a `given` block,
   and not on `raw`. A `validate:` there, on an unnamed field, or with something that isn't callable raises
@@ -152,7 +152,7 @@ r.squished?                      # => true when it came from the LLM
 ```
 
 An `integer` field always holds a Ruby `Integer`. JSON Schema accepts an integral float such as `3.0` or `1e3` as an
-integer, so a model reply or a Ruby return of `3.0` is valid, and Squishling turns it into `3` in the result (on both
+integer, so a model reply or a hardened return of `3.0` is valid, and Squishling turns it into `3` in the result (on both
 paths, including nullable integers, array items, nested objects, and the integer branch of a union). `3.5` is still
 invalid. A `number` field keeps whatever it was given, `3.0` or `3`.
 
@@ -172,7 +172,7 @@ up in the typed result where a nested result belongs. Squishling raises `Configu
 `tuple` (`prefixItems`, with or without `of:`), the object branch of an `optional`, or a `$ref` target. A union that
 includes it, like `["object", "null"]`, is fine. The DSL always sets the type for you.
 
-On the deterministic path, return a `Hash` or build the result with `result(...)`. Either way it's validated
+On the hardened path, return a `Hash` or build the result with `result(...)`. Either way it's validated
 against the schema, and so is anything else you return (`nil`, a string, another schema's result), which raises
 `Squishling::InvalidOutputError` unless it matches.
 

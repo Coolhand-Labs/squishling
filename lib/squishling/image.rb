@@ -6,7 +6,7 @@ module Squishling
   # An image sent to the model with a squished call. Pass it as an argument (or inside one, in a Hash or an Array):
   # in the JSON input the model sees {"attached_image": N} where the image was, and the image itself goes with the
   # call's first message as an image content part, through any adapter that takes images (Adapter::Base#images?).
-  # The Ruby path gets the Image as it was passed.
+  # The hardened path gets the Image as it was passed.
   #
   #   Squishling::Image.from_path("receipt.jpg")
   #   Squishling::Image.new(data: blob.download, media_type: "image/png", detail: :high)

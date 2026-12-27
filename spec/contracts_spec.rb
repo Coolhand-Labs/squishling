@@ -130,7 +130,7 @@ RSpec.describe "Squishling output contracts" do
       expect { Class.new(klass).call }.to raise_error(Squishling::InvalidOutputError, /sum of amounts/)
     end
 
-    it "doesn't run on deterministic or fallback returns" do
+    it "doesn't run on hardened-path or fallback returns" do
       klass.squish_fallback { |_error, **| { total: 9, amounts: [] } }
       klass.class_eval do
         squish_when { |ruby: false, **| !ruby }

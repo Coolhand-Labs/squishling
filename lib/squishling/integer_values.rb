@@ -2,9 +2,9 @@
 
 module Squishling
   # JSON Schema counts an integral number written as a float (`3.0`, `1e3`) as an `integer`, so such a value passes
-  # validation, and both paths (JSON.parse of a reply, Schema.jsonify of a Ruby return) hand it over as a Ruby Float.
-  # Schema#build runs every validated value through here first, so a field typed `integer` always holds an Integer
-  # in the result, whichever path built it.
+  # validation, and both paths (JSON.parse of a reply, Schema.jsonify of a hardened return) hand it over as a Ruby
+  # Float. Schema#build runs every validated value through here first, so a field typed `integer` always holds an
+  # Integer in the result, whichever path built it.
   #
   # The value is walked with the schema (properties, items, $refs, and the branch of a union that accepts it), so
   # only a value some schema node types as an integer changes. A `number` field keeps its Float, and so does a value

@@ -205,7 +205,7 @@ module Squishling
       @predicate || klass.squishling_predicate
     end
 
-    # Whether the method has a Ruby implementation (otherwise every call goes to the LLM).
+    # Whether the method has an implementation (otherwise every call goes to the LLM).
     def implemented?
       !Wrapper.implementation(klass.instance_method(name)).nil?
     end
@@ -216,8 +216,8 @@ module Squishling
       receiver.instance_exec(**inputs, &predicate) ? true : false
     end
 
-    # Runs the elastic path. When the LLM fails (InvalidOutputError or LLMError) and a fallback is
-    # declared, the fallback's return value is used instead, coerced like a deterministic return.
+    # Runs the LLM path. When the LLM fails (InvalidOutputError or LLMError) and a fallback is
+    # declared, the fallback's return value is used instead, coerced like a hardened return.
     # supplied is the CallId::Handle that gave the call its id (Squishling.with_call_id), told the accepted request.
     def invoke_llm(receiver, inputs, call_id: nil, supplied: nil)
       Invoker.new(self, receiver, inputs, call_id: call_id_for(receiver, inputs, call_id), supplied:).call
@@ -229,14 +229,14 @@ module Squishling
       coerce(receiver.instance_exec(e, **inputs, &handler)).tap { @trial&.fallback_answered! }
     end
 
-    # Deterministic and fallback return values: with an output_schema, every value is validated and
+    # Hardened-path and fallback return values: with an output_schema, every value is validated and
     # typed like an LLM result. Without one, the value passes through untouched.
     def coerce(value)
       schema ? build_result(value, squished: false) : value
     end
 
     # A result of this schema's own class passes through; any other result is re-validated via to_h, against the
-    # schema a Ruby result is checked against (see Experiment::Arms#result_schema).
+    # schema a hardened result is checked against (see Experiment::Arms#result_schema).
     def build_result(attrs, squished:)
       raise ConfigurationError, "#{label} has no output_schema" unless schema
       return attrs if schema.result_class && attrs.is_a?(schema.result_class)

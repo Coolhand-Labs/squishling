@@ -55,7 +55,7 @@ RSpec.describe Squishling::Testing::Stubs do
         .to raise_error(ArgumentError, /one value, or a Hash and keywords/)
     end
 
-    it "stands in for a Ruby-path result with squished: false" do
+    it "stands in for a hardened-path result with squished: false" do
       stub_squishling_result(klass, { regex: "x", score: 1 }, squished: false)
 
       expect(klass.call.squished?).to be(false)

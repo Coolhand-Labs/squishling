@@ -595,7 +595,7 @@ RSpec.describe "Squishling squawk" do
   describe "paths that don't call the LLM" do
     before { Squishling.configure { |c| c.squawk = recorder } }
 
-    it "doesn't fire for a deterministic return" do
+    it "doesn't fire for a hardened return" do
       klass.squish_when { |**| false }
       klass.define_method(:call) { |text:| result(label: text) }
 

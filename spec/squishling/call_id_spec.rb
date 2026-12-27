@@ -88,7 +88,7 @@ RSpec.describe Squishling::CallId do
       expect(events.map(&:call_id).uniq).not_to include("ticket-123")
     end
 
-    it "is kept by a first call that only runs Ruby, so a later call gets its own id" do
+    it "is kept by a first call that only takes the hardened path, so a later call gets its own id" do
       ruby_only = Class.new do
         include Squishling
 
@@ -591,7 +591,7 @@ RSpec.describe Squishling::CallId do
       expect(events.first.call_id).to eq("rec-9")
     end
 
-    it "isn't read by a Ruby-only call, or by the call a with_call_id block names" do
+    it "isn't read by a call that only takes the hardened path, or by the call a with_call_id block names" do
       reads = []
       declared.squishling(call_id: ->(record_id:, **) { (reads << record_id) && record_id })
       declared.class_eval do

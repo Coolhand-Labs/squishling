@@ -14,7 +14,7 @@ module Squishling
   # What a file becomes depends on what it is, found from its bytes, then its declared type, then its name's
   # extension: an Image (PNG, JPEG, GIF, WebP), text (HL7, FHIR JSON, CSV, XML: a String, so a sanitizer treats it like
   # any other), or a Document (a PDF, and any other type, such as a fax's TIFF, which a sanitizer may convert; one it
-  # leaves is refused before any request). Only the LLM path reads: the Ruby path gets what was passed, as it was.
+  # leaves is refused before any request). Only the LLM path reads: the hardened path gets what was passed, as it was.
   module Attachment
     module_function
 
@@ -230,7 +230,7 @@ module Squishling
     end
 
     # The whole stream, whatever position the caller left it at, and the position put back (even when the read
-    # fails) so the Ruby path (or the caller) reads it as before. A stream that can't seek is read from where it is.
+    # fails) so the hardened path (or the caller) reads it as before. A stream that can't seek is read from where it is.
     def read_stream(io, room = nil)
       position = seekable_position(io)
       io.rewind if position

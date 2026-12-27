@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Squishling
-  # Builds Data classes from a JSON Schema so both the LLM and deterministic paths return
+  # Builds Data classes from a JSON Schema so both the LLM and hardened paths return
   # the same typed object.
   module Result
     # Property names a generated class can't take: a Data member of the same name replaces the method, which the
@@ -23,7 +23,7 @@ module Squishling
         super(**attrs)
       end
 
-      # True when this result came from the LLM rather than Ruby code.
+      # True when this result came from the LLM rather than from the hardened path or a squish_fallback.
       def squished?
         @squished
       end

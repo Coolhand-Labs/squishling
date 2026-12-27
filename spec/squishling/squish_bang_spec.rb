@@ -25,7 +25,7 @@ RSpec.describe Squishling, "#squish!" do
     end
   end
 
-  it "keeps the Ruby result when nothing fails" do
+  it "keeps the hardened result when nothing fails" do
     chats = stub_llm
 
     result = parser.call(record: "Ada,1815")
