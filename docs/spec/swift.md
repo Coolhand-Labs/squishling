@@ -189,7 +189,7 @@ Nothing above changes. These members are added to the same declaration, and call
 +        !Self.routine.contains { ticketText.localizedCaseInsensitiveContains($0) }
 +    }
 +
-+    @SquishImpl  // the deterministic path
++    @SquishImpl  // the hardened path
 +    func triageRoutine(ticketText: String) -> Triage {
 +        Triage(priority: .low, team: "support", note: nil)
 +    }
@@ -264,7 +264,7 @@ Tiers: **Core** (first release), **Extended** (specified, shipped later), **Ruby
 | F-ROUTE-03 | A `Handoff<R>` parameter on `@SquishImpl`. `try await handoff.squish(options)` | Core | Scope is enforced by the type: no other hook can receive one. A handle used after the method returns throws `ConfigurationError`. |
 | F-ROUTE-04 | `@SquishRescue(E.self, as: "name", ...)`, repeatable on the type or method | Extended | First match wins. `SquishlingError`, `CancellationError`, and `Testing` errors are refused by the macro (literal names) and by `verify()` (resolved types). |
 | F-ROUTE-05 | `@TaskLocal` routing frame (section 8.3) | Core | A call from the unit's own `@SquishWhen`, `@SquishFallback`, or purpose method runs the implementation. |
-| F-ROUTE-06 | The generated wrapper round-trips every deterministic return | Core | Section 5.9. |
+| F-ROUTE-06 | The generated wrapper round-trips every hardened-path or fallback return | Core | Section 5.9. |
 | F-ROUTE-07 | `Squished<T>.isSquished` from the `…Detailed` sibling | Core | P12. |
 | F-ROUTE-08 | Stage A to Stage B is additive (section 3) | Core | Analyzer `SQZ1001` (note) marks a unit with no `@SquishImpl` as a hardening candidate. |
 
@@ -593,9 +593,9 @@ LLM reply text -> JSONValue -> schema validate -> T(squishing:) -> field checks 
 @SquishImpl / @SquishFallback T -> t.squishJSON() -> schema validate -> T(squishing:) -> T        (no @SquishValidate)
 ```
 
-A deterministic value is written with the same generated writer, validated against the same schema, and re-read as a **fresh**
+A hardened-path or fallback value is written with the same generated writer, validated against the same schema, and re-read as a **fresh**
 `T`. A hand-built struct that breaks `minLength`, a pattern, a range, or a `Double.nan` is caught, and the typed signature
-cannot make the validation unreachable. The cost is one small serialize per deterministic call; it is the price of INV-04.
+cannot make the validation unreachable. The cost is one small serialize per hardened-path call; it is the price of INV-04.
 
 ### 5.10 `squished?` as a sibling (P12)
 
@@ -615,7 +615,7 @@ public struct Squished<T: Sendable>: Sendable {
 }
 ```
 
-`requestID` names the request that answered, and is `nil` for a deterministic return. A name that collides with a member is
+`requestID` names the request that answered, and is `nil` for a hardened-path or fallback return. A name that collides with a member is
 a compile error (`SQZ0012`).
 
 ## 6. Routing and handoff

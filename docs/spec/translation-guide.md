@@ -327,7 +327,7 @@ These are the issues beyond the five stated goals that an implementation must no
   Core (with its OpenAI-compatible adapter) and any later adapter are separate artifacts. Versions track the **spec version** (a shared number), with
   per-implementation patch levels.
 - **Positioning against neighbors.** Instructor, BAML, Semantic Kernel, Spring AI, LangChain4j, and the Vercel AI SDK
-  all do structured output. Squishling's differentiator is the *hardening path* (code as a cache for AI judgment),
+  all do structured output. Squishling's differentiator is the *hardening workflow* (code as a cache for AI judgment),
   escalation, and experiments. Specs should say how Squishling relates to these libraries. Initially it
   talks to providers through its own OpenAI-compatible adapter, and a later ecosystem adapter could sit *on top of* a client
   instead of competing with it.
