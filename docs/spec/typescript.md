@@ -507,7 +507,7 @@ LLM path -> build payload (normalize, sanitize, serialize)     [caller's context
   retried, escalated, sent to `fallback`, rescued, or reverted by a challenger (INV-24), and `squawk` does not hear of it.
 - **`when(input, ctx)`** runs before `run`, on the parsed input. `ctx` is `{ context, signal, callId }`. A truthy return
   uses the LLM. An exception propagates (INV-08).
-- **`run(input, ctx)`** is the hardened implementation. `ctx` adds `handoff`, `super` (only in `.extend()` units), and
+- **`run(input, ctx)`** is the implementation (the hardened path). `ctx` adds `handoff`, `super` (only in `.extend()` units), and
   `signal`. Its return, a promise included, is passed to `accept()`.
 - **`handoff(overrides?)`** is a closure created for this call. It returns `Promise<Out>` and takes the per-call overrides
   (F-LAYER-05): `purpose`, `appendToPurpose`, `context`, `model`/`escalation`, `provider`, `params`, `cache`, `harness`,

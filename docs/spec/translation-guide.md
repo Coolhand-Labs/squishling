@@ -45,7 +45,7 @@ in one place, without chasing indirection?*
 | Language | Unit | Why |
 |---|---|---|
 | Ruby (baseline) | class with `include Squishling` | Open classes, class-level DSL, `Data` results. |
-| Java | **annotated interface (or abstract class)**; an annotation processor generates the implementation | Java has no runtime function declarations, but it has annotations and records. An abstract method is the "no implementation" state, and a `default` method is the hardened implementation. This is the Retrofit / Spring Data shape that Java developers already read. |
+| Java | **annotated interface (or abstract class)**; an annotation processor generates the implementation | Java has no runtime function declarations, but it has annotations and records. An abstract method is the "no implementation" state, and a `default` method is the implementation (the hardened path). This is the Retrofit / Spring Data shape that Java developers already read. |
 | C# | **`partial` class with `[Squish]` partial methods**; a source generator completes them | A `partial` method with no body is the "no implementation" state. Source generators are AOT- and trimming-safe where reflection is not, and attributes are the idiom. |
 | Python | **a decorated typed function**; an optional class for shared policy and inheritance | Python's natural unit is the function. A signature is the input schema and a return annotation is the output schema. Companions attach with decorators. |
 | TypeScript | **a `squish({...})` definition returning a typed function** | TS types are erased, so the schema must be a runtime value (Zod). An object literal reads as the declaration, and the return is a typed async function. |
@@ -327,7 +327,7 @@ These are the issues beyond the five stated goals that an implementation must no
   Core (with its OpenAI-compatible adapter) and any later adapter are separate artifacts. Versions track the **spec version** (a shared number), with
   per-implementation patch levels.
 - **Positioning against neighbors.** Instructor, BAML, Semantic Kernel, Spring AI, LangChain4j, and the Vercel AI SDK
-  all do structured output. Squishling's differentiator is the *hardening path* (code as a cache for AI judgment),
+  all do structured output. Squishling's differentiator is the *hardening workflow* (code as a cache for AI judgment),
   escalation, and experiments. Specs should say how Squishling relates to these libraries. Initially it
   talks to providers through its own OpenAI-compatible adapter, and a later ecosystem adapter could sit *on top of* a client
   instead of competing with it.

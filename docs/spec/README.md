@@ -15,6 +15,10 @@ changes the gem's code, and the Ruby behavior is unchanged.
 **Read in this order:** the reference (skim sections 1-2 and 14), the guide, then the language you care about. Every
 language spec has the same 15 sections, so they can be compared section by section.
 
+Shared vocabulary: the **hardened path** (the code you wrote for a method, with no model call) and the **LLM path** are
+defined once in [routing](../routing.md#hardening-a-path) and in the reference glossary (section 1). Specs for other
+languages use the same terms.
+
 ## The one idea every implementation keeps
 
 > One declaration owns the purpose, the schema, the routing, the policy, and the implementation. Adding or removing
