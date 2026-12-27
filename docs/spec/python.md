@@ -94,7 +94,7 @@ async def classify(text: str) -> Label:
 **Rationale.** The test in the translation guide is "can one reader see the purpose, the schema, when the LLM is used,
 and what happens on failure, in one place?" In Python the function is the smallest construct that carries all of it
 without indirection: the signature *is* the input, the return annotation *is* the schema, the docstring *is* the
-purpose, and the body *is* the deterministic path. A class would add `self` and `__init__` to every unit that has no
+purpose, and the body *is* the hardened path. A class would add `self` and `__init__` to every unit that has no
 state, and Python developers reach for a class only when there is state or inheritance. So the class is the second
 form, not the first.
 
@@ -518,7 +518,7 @@ Rules that follow from INV-01:
 3. It is built into the result type by the front end. Integral floats become `int` (F-SCHEMA-06).
 4. Field `validate=` rules run, then `@unit.validate` (F-VALID-01/02).
 
-**One result type from both paths (INV-04).** A deterministic or fallback return takes steps 2 to 4 after being
+**One result type from both paths (INV-04).** A hardened-path or fallback return takes steps 2 to 4 after being
 *serialized to wire data* with `squishling.to_data` (a dataclass is walked by field, never by `vars`, so an extra
 attribute set on an instance is not sent). A hand-built `Triage(priority="urgent", ...)` therefore fails the enum check
 and raises `InvalidOutputError`, and a returned `dict`, `None`, or another type's result is checked the same way. The
@@ -535,7 +535,7 @@ class Squished(Generic[T]):
     # True only when the LLM produced the value (F-ROUTE-07).
     squished: bool
     call_id: str
-    # The request whose output was accepted; None on deterministic paths.
+    # The request whose output was accepted; None on a hardened-path or fallback return.
     request_id: str | None
     model: str | None
     usage: Usage | None
@@ -774,7 +774,7 @@ The signature binds the passed arguments (`inspect.signature(fn).bind`, **withou
    deduplicated by content). A file no adapter takes (`adapter.media_types(step)`), or one over a limit, is refused.
 
 Every refusal is one `InputRejectedError` listing each problem by path. Only an identifier-shaped `str` key is quoted, and
-other keys are masked as `[key]`. It carries no values, bytes, file names, or URLs. The Ruby path, `when`, and `fallback`
+other keys are masked as `[key]`. It carries no values, bytes, file names, or URLs. The hardened path, `when`, and `fallback`
 receive the inputs as passed. The `squawk` `input`, judges, and escalation use the sanitized payload.
 
 ```python

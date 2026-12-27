@@ -24,12 +24,12 @@ Where this spec and the code disagree, the code wins and this spec is a bug.
 
 | Term | Meaning |
 |---|---|
-| **Implementation** | Squishling for one language: the Ruby gem, or a Java, C#, Python, TypeScript, or Swift library. A method's own code is not called an implementation here: it is the *deterministic path*, or the hardened code. |
+| **Implementation** | Squishling for one language: the Ruby gem, or a Java, C#, Python, TypeScript, or Swift library. A method's own code is not called an implementation here: it is the *hardened path*, defined below. |
 | **Squished unit** | One declaration that owns a purpose, an output schema, routing, policy, and an optional implementation. In Ruby, a class that does `include Squishling`. |
 | **Squished method** | An entry point of a unit: `call` by default, or any method declared with `squish :name`. A unit can have several. |
 | **Call** | One invocation of a squished method. It has a `call_id`, and it ends with a typed result or an error. |
-| **Deterministic path** | The method's own implementation runs. |
-| **Elastic path** (LLM path) | The call's inputs go to a model through an adapter. |
+| **Hardened path** | The code you wrote for a method, with no model call. A call takes it when no `squish_when` guard routes the call to the LLM, and the method has an implementation that doesn't hand off. "Hardened" means written as code, not proven robust. It never includes `squish_fallback`. Defined once in [routing](../routing.md#hardening-a-path). |
+| **LLM path** | The call's inputs go to a model through an adapter. |
 | **Result** | The validated, typed value both paths return. For an object schema it is a `Data` class (nested objects are nested `Data`) that also answers `squished?`. For a non-object schema it is a bare JSON value. |
 | **Step** | One attempt-bearing entry of an escalation: `{ model:, attempts:, ... }`. |
 | **Stage** | Consecutive identical steps (one model's attempts). |
