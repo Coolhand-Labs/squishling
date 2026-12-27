@@ -119,7 +119,7 @@ GEM
       schematist (~> 1.1)
       zeitwerk (~> 2)
     schematist (1.1.0)
-    simplecov (1.3.2)
+    simplecov (1.3.3)
     simpleidn (0.3.0)
     thor (1.5.0)
     timeout (0.6.1)
@@ -206,7 +206,7 @@ CHECKSUMS
   ruby-progressbar (1.13.0) sha256=80fc9c47a9b640d6834e0dc7b3c94c9df37f08cb072b7761e4a71e22cff29b33
   ruby_llm (2.2.3) sha256=a3b1ceccebde2894ca99e8b4d00a6329604f8481c78e7236526648a744c428fd
   schematist (1.1.0) sha256=905d8f0286830926e77e0d631bee325ee741c4b99640bc99735593b40ba73e7b
-  simplecov (1.3.2) sha256=2a22ec1759f1b8db60881a2e038758956fc69ef93ed669be0bde0678de6d0e85
+  simplecov (1.3.3) sha256=a24750402d426b580bcc84f65058b2e290bbc230b90122dbadc685af81a3a427
   simpleidn (0.3.0) sha256=12ca730bed2f3db04d11e9bfd1bca3e11fb37f55b21eb2e9793fb5814bf54d03
   squishling (0.10.1)
   thor (1.5.0) sha256=e3a9e55fe857e44859ce104a84675ab6e8cd59c650a49106a05f55f136425e73

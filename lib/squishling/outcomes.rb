@@ -3,13 +3,13 @@
 module Squishling
   # What a person did with an apprentice call (Squishling.record_outcome): the answer they chose, reported against the
   # shadow request whose result they were (or weren't) shown (request_id:), or against the call as a whole (call_id:,
-  # the id the app gave the call), so a comparison of the apprentice and the Ruby can say which answer was right when
-  # they differ. See docs/apprentice.md.
+  # the id the app gave the call), so a comparison of the apprentice and the hardened path can say which answer
+  # was right when they differ. See docs/apprentice.md.
   module Outcomes
     module_function
 
     # Validates the arguments and tells the resolved outer-loop agent, when it takes outcomes (responds to outcome).
-    # chosen and apprentice go out as plain JSON data (see .answer), the same shape a Ruby result or an LLM's goes
+    # chosen and apprentice go out as plain JSON data (see .answer), the same shape a hardened result or an LLM's goes
     # through, so they compare with both. Returns nil.
     def record(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
       request_id, call_id = target(request_id, call_id)

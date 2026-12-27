@@ -76,13 +76,13 @@ module Squishling
     attr_reader :apprentice_report
 
     # Where an apprentice's shadow run (see Apprentice) runs: :inline (the default; on the caller's thread, after the
-    # Ruby result), :thread (the built-in Apprentice::ThreadRunner, so the caller doesn't wait), or anything that
+    # hardened result), :thread (the built-in Apprentice::ThreadRunner, so the caller doesn't wait), or anything that
     # responds to call(job) and runs the job eventually, e.g. ->(job) { pool.post(&job) }.
     attr_reader :apprentice_runner
 
-    # Whether an apprentice's Ruby result goes to the outer-loop agent (see Apprentice::Review#ruby, which the Coolhand
-    # agent sends as baseline_output and revised_output): true (the default), or false to keep it in the process for
-    # every apprentice that doesn't declare its own report_baseline_output:.
+    # Whether an apprentice's hardened result goes to the outer-loop agent (see Apprentice::Review#ruby, which the
+    # Coolhand agent sends as baseline_output and revised_output): true (the default), or false to keep it in the
+    # process for every apprentice that doesn't declare its own report_baseline_output:.
     attr_reader :apprentice_report_baseline_output
 
     # Whether apprentice mode runs at all: true (the default), or false to stop every shadow run, whatever the classes

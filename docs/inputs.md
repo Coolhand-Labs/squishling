@@ -44,7 +44,7 @@ Squishling recognizes these by what they respond to, so no ActiveStorage or Rack
 What a file is comes from its bytes, then its declared type, then its name's extension.
 
 A text String is never read as a file: a string that names a path would let input choose which file leaves the process,
-and a text String that happens to start with `%PDF-` is still text. Only the LLM path reads files: the Ruby path gets
+and a text String that happens to start with `%PDF-` is still text. Only the LLM path reads files: the hardened path gets
 exactly what was passed.
 
 An object is recognized by the methods it answers (`download`, `read`, `attachment`, and so on), which is a guess, so
@@ -137,8 +137,8 @@ process as input. The squawk report's `input`, a judge, and escalation all build
 `Squishling::Testing.preview`. It does **not** cover:
 
 - The purpose and `append_to_purpose` (your own text and source).
-- The Ruby path, `squish_when`, and `squish_fallback`, which get the input as it was passed. An
-  [apprentice](apprentice.md) therefore compares the Ruby result on the raw input with the model's on the sanitized one.
+- The hardened path, `squish_when`, and `squish_fallback`, which get the input as it was passed. An
+  [apprentice](apprentice.md) therefore compares the hardened result on the raw input with the model's on the sanitized one.
 - Hash keys. A sanitizer is offered every value, never a key, so it can neither redact nor reject one, and a key is
   sent to the model as it is. Squishling treats keys as schema (field names you chose), not data, and a sanitizer is
   about data, so don't put an identifier (a name, an MRN, an email) in a key: key the Hash by a field name and put the

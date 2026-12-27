@@ -52,7 +52,7 @@ RSpec.describe "Squishling failure handling" do
       expect(chats.first.messages.last).to include("not valid JSON")
     end
 
-    it "rejects a number JSON can't represent, as the deterministic path does" do
+    it "rejects a number JSON can't represent, as the hardened path does" do
       klass.output_schema { number :score }
       chats = stub_llm('{"score": 1e400}', { "score" => 2 })
 
@@ -294,7 +294,7 @@ RSpec.describe "Squishling failure handling" do
       expect(failure_from(%({"label": "x\xFFy"}), %({"label": "x\xFFy"})).error_details.map(&:source)).to eq([:parse])
     end
 
-    it "marks a deterministic return JSON can't represent as a parse failure" do
+    it "marks a hardened return JSON can't represent as a parse failure" do
       klass.squish_fallback { |_error, **| { label: Float::NAN } }
       error = failure_from(nil, nil)
 
@@ -302,7 +302,7 @@ RSpec.describe "Squishling failure handling" do
       expect(error.error_details.map(&:source)).to eq([:parse])
     end
 
-    it "doesn't quote the caller's data when a deterministic return can't be generated as JSON" do
+    it "doesn't quote the caller's data when a hardened return can't be generated as JSON" do
       klass.squish_fallback { |_error, **| { "label" => "a", label: "customer-secret@example.com" } }
       error = failure_from(nil, nil)
 
@@ -333,7 +333,7 @@ RSpec.describe "Squishling failure handling" do
       expect(error.error_details.map(&:source).tally).to eq(schema: 20, squishling: 1)
     end
 
-    it "marks a deterministic return's schema errors" do
+    it "marks a hardened return's schema errors" do
       klass.squish_fallback { |_error, **| { label: 1 } }
       error = failure_from(nil, nil)
 
@@ -516,7 +516,7 @@ RSpec.describe "Squishling failure handling" do
       expect { klass.call(text: "hi") }.to raise_error(Squishling::InvalidOutputError)
     end
 
-    it "runs the Ruby implementation when the fallback calls the method itself" do
+    it "runs the implementation when the fallback calls the method itself" do
       klass.squish_when { |text:| text.length > 5 }
       klass.squish_fallback { |_error, **inputs| call(**inputs) }
       klass.define_method(:call) { |text:| { label: "ruby #{text}" } }

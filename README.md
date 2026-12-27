@@ -11,8 +11,8 @@
 
 **Don't just use AI to write code. Use AI to not need code.** Write code only where it's worth maintaining.
 
-A squished method either runs its Ruby implementation, with the LLM as a failover, or routes some callers
-through an LLM as a way of eliminating (or discovering) the cost of maintaining them as deterministic code.
+A squished method either runs its implementation, with the LLM as a failover, or routes some callers
+through an LLM as a way of eliminating (or discovering) the cost of maintaining them as code.
 Either way it returns the same strict-schema-validated, typed result, so callers can't tell the difference.
 
 Think of code as a cache for AI judgment. Every line you write is something to maintain, so the LLM is the
@@ -56,11 +56,11 @@ update.squished?     # => true
 ```
 
 When one carrier carries the volume, write `def call` for it and add
-`squish_when { |carrier:, **| carrier != "ups" }`. UPS then runs in Ruby, everything else stays on the
+`squish_when { |carrier:, **| carrier != "ups" }`. UPS then takes the hardened path, everything else stays on the
 LLM, and callers don't change. See [Hardening a path](docs/routing.md#hardening-a-path).
 
 Validation guarantees the *shape* of the result, not that it's true. Where a wrong value is costly (money,
-identity), cross-check it against another source or keep that path in Ruby.
+identity), cross-check it against another source or keep that path hardened.
 
 ### Rescue errors your code can't handle yet
 
@@ -152,15 +152,18 @@ end
 ## How it works
 
 A squishling class needs a **purpose** (the system prompt) and an **output schema** (the shape of the result,
-validated on both paths). A squished call goes to the LLM when:
+validated on both paths). A call takes one of two paths. The **hardened path** is the code you wrote for the method,
+with no model call ("hardened" means written as code, not proven robust). The **LLM path** sends the inputs to a model.
+`squished?` is true when the LLM produced the result. `squish_fallback` is neither path: it's the last resort after
+the LLM fails. See [Hardening a path](docs/routing.md#hardening-a-path). A call to a squished method goes to the LLM when:
 
 - its `squish_when` predicate is truthy for these inputs,
 - the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`),
-- the Ruby implementation calls `squish!`, or
-- the Ruby implementation raises an error a [`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue)
+- the implementation calls `squish!`, or
+- the implementation raises an error a [`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue)
   declares.
 
-Otherwise the Ruby runs, and whatever it returns is validated and typed like LLM output.
+Otherwise the implementation runs, and whatever it returns is validated and typed like LLM output.
 
 **Best practice: describe fields in the schema, not the purpose.** Put per-field guidance in a `description:` on
 the field (`string :status, description: "..."`, or `optional(:eta, description: "...") { string }`). The model
@@ -169,7 +172,7 @@ sees it right where the value goes, and the purpose stays short and about the go
 
 ## Features
 
-- **One contract, two paths**: Ruby returns and LLM output are validated against the same strict schema and
+- **One contract, two paths**: hardened returns and LLM output are validated against the same strict schema and
   returned as the same typed `Data` objects. `squished?` tells you which path served a call.
 - **Your code as context**: `append_to_purpose` adds sections to the prompt, including a class's or method's
   own Ruby source.
@@ -241,7 +244,7 @@ sees it right where the value goes, and the purpose stays short and about the go
 - [Inputs](docs/inputs.md): pass files (PDFs, images, a fax), HL7, or FHIR as they are, and filter or rewrite
   everything sent with `squish_sanitize`
 - [Images](docs/images.md): what the model sees of an image, and the `Squishling::Image` class
-- [Apprentice mode](docs/apprentice.md): return the Ruby result and run the LLM alongside it, on every call or a
+- [Apprentice mode](docs/apprentice.md): return the hardened result and run the LLM alongside it, on every call or a
   sample, to measure the model against your mature code (with Coolhand Labs feedback)
 - [Experiments](docs/experiments.md): A/B test one change to a squished method (a model, a prompt, a harness, or which
   code runs) on live traffic, champion against challenger, judged by your outer-loop agent

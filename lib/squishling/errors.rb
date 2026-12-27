@@ -61,7 +61,7 @@ module Squishling
   end
 
   # Output that didn't match the schema (or a squish_validate check): from the LLM after every attempt in the
-  # escalation, or from the deterministic path.
+  # escalation, or from a hardened-path or fallback return.
   class InvalidOutputError < Error
     # Added to the message (and the log line) when the last reply was cut off at the output token cap.
     CUTOFF_NOTE = "cut off at the output token limit"

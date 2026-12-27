@@ -69,7 +69,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(klass.new.call("R").value).to eq("R")
   end
 
-  it "hands off the same trailing value that the Ruby implementation received" do
+  it "hands off the same trailing value that the implementation received" do
     klass = klass_with do
       squish_when { false }
       def call(*items, tail) = squish!(context: { ruby_values: [items, tail] })
@@ -160,7 +160,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(sent_arguments(middle, "f", [1, 2], "t")).to eq("first" => "f", "arg0" => [1, 2], "third" => "t")
   end
 
-  it "routes an anonymous splat method to the LLM when its Ruby implementation is missing" do
+  it "routes an anonymous splat method to the LLM when its implementation is missing" do
     klass = Class.new do
       include Squishling
 

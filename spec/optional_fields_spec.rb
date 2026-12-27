@@ -106,7 +106,7 @@ RSpec.describe "Squishling optional (nullable) fields" do
     expect(union.call.value).to eq(a: "x")
   end
 
-  it "builds the same types on the deterministic path" do
+  it "builds the same types on the hardened path" do
     det = Class.new(klass) do
       def call = { symptoms: ["cough"], vitals: { bpm: 60 }, medications: nil }
     end

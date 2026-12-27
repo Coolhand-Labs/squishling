@@ -1,7 +1,13 @@
-# Routing: Ruby or LLM
+# Routing: hardened path or LLM
 
-Every squished method call is routed to one of two paths: the method's own Ruby implementation (the
-*deterministic* path) or an LLM call (the *elastic* path). Both return the same validated, typed result.
+Every squished method call is routed to one of two paths: the method's own implementation (the *hardened* path)
+or an LLM call (the *LLM* path). Both return the same validated, typed result.
+
+The **hardened path** is the code you wrote for a method, with no model call. A call takes it when no `squish_when`
+guard routes the call to the LLM, and the method has an implementation that doesn't hand off. "Hardened" means
+*written as code*, not *proven robust*: that code can still call a clock, a database or an API, and its return value
+is validated against the schema like LLM output. `squish_fallback` is not part of it: that is the last resort after
+the LLM fails.
 
 ## Which methods are squished
 
@@ -12,16 +18,16 @@ Every squished method call is routed to one of two paths: the method's own Ruby 
 
 ## When a call goes to the LLM
 
-A squished call runs its Ruby implementation unless one of these sends it to the LLM:
+A squished call takes the hardened path unless one of these sends it to the LLM:
 
 | Trigger | Declared where | Decided |
 |---|---|---|
-| `squish_when` (or `when:`) predicate is truthy | class, or per method | before Ruby runs |
-| The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when Ruby gives up |
-| `squish!` | inside the method, e.g. in a `rescue` | after Ruby has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
-| `squish_rescue` | class | when Ruby raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
+| `squish_when` (or `when:`) predicate is truthy | class, or per method | before the implementation runs |
+| The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when the implementation gives up |
+| `squish!` | inside the method, e.g. in a `rescue` | after the implementation has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
+| `squish_rescue` | class | when the implementation raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
 
-With no predicate and a working implementation, every call runs Ruby. To run the LLM *alongside* the Ruby path and
+With no predicate and a working implementation, every call takes the hardened path. To run the LLM *alongside* it and
 compare the two without changing what the caller gets, see [Apprentice mode](apprentice.md).
 
 The predicate receives the method's inputs as keywords and is evaluated against the instance, so it can read
@@ -37,10 +43,10 @@ end
 def summarize(text) = raise NotImplementedError   # elastic until someone writes it
 ```
 
-When the Ruby implementation runs, whatever it returns (a `Hash`, `nil`, a string, another schema's result, …)
+When the hardened path runs, whatever it returns (a `Hash`, `nil`, a string, another schema's result, …)
 is validated against the schema and turned into the same typed result the LLM path produces.
 `squishling_result(...)` does the same explicitly; `result(...)` is a convenience alias, skipped when the class
-already has a `result` (see [Naming and collisions](naming.md)). Invalid deterministic output raises
+already has a `result` (see [Naming and collisions](naming.md)). Invalid hardened-path output raises
 `Squishling::InvalidOutputError` too, so a hardened path can't silently drift from the contract.
 
 Only the method's own stub routes: a `NotImplementedError` raised directly in the method body (`raise
@@ -55,8 +61,8 @@ send those calls to the LLM).
 Each call is routed on its own, including a squished method that calls itself on smaller inputs (those
 recursive calls must return schema-valid values too). A subclass
 override that calls `super` is one call: it's routed once, at the subclass. A call to the method from its own
-`squish_when` or `squish_fallback` (or a purpose proc) isn't routed again: it runs the Ruby
-implementation, so a fallback can hand the input back to Ruby with `call(**inputs)`. These inner calls
+`squish_when` or `squish_fallback` (or a purpose proc) isn't routed again: it runs the
+implementation, so a fallback can hand the input back to the hardened path with `call(**inputs)`. These inner calls
 return a `Hash` as the typed result and any other value unchanged; only the outermost return is validated in full.
 
 ## Hardening a path
@@ -65,7 +71,7 @@ This is the workflow from [Elastic Software](https://everythingengineer.substack
 
 1. Ship the class with purpose and a schema but no implementation. Every call goes to the LLM.
 2. Watch which inputs carry the volume. `squished?` on each result tells you which path served it.
-3. Write Ruby for the high-volume cases and narrow `squish_when` so only the rest go to the LLM.
+3. Write code for the high-volume cases and narrow `squish_when` so only the rest go to the LLM.
 
 Callers never change, because both paths return the same result class.
 
@@ -148,7 +154,7 @@ end
 | `context:` | A Hash sent under `"context"` with any `squish_context` values (a same-named key wins). Exceptions are sent as `{ "class", "message" }`, never their backtrace. |
 | `append_to_purpose:` | Added to the declared sections; `false` (alone or first in an Array) drops them for this call |
 | `purpose:` | Replaces the purpose |
-| `model:` or `escalation:`, `provider:`, `params:` | E.g. send this call to a stronger model, or a whole [escalation](configuration.md#models-and-escalation), when Ruby fails. A `provider:` needs a `model:` or `escalation:`; `params:` merge key by key over the declared ones. |
+| `model:` or `escalation:`, `provider:`, `params:` | E.g. send this call to a stronger model, or a whole [escalation](configuration.md#models-and-escalation), when the hardened path fails. A `provider:` needs a `model:` or `escalation:`; `params:` merge key by key over the declared ones. |
 | `cache:` | Replaces the declared [prompt caching](configuration.md#prompt-caching) setting (`:system`, `true`, a Hash); `false` turns it off for this call |
 | `harness:` | Replaces the declared [harness](harnesses.md), e.g. `harness: :judged_squishsum` to double-check a hand-off |
 | `max_total_output_tokens:`, `max_total_input_tokens:` | Cap what this call may spend, e.g. a tighter budget for a hand-off; `false` lifts a declared cap. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
@@ -163,7 +169,7 @@ end
     begin
       squish!(context: { parse_error: e })
     rescue Squishling::InvalidOutputError, Squishling::LLMError
-      raise InvoiceUnreadable, "neither Ruby nor the LLM could parse invoice #{client_name}"
+      raise InvoiceUnreadable, "neither the hardened path nor the LLM could parse invoice #{client_name}"
     end
   ```
 
@@ -173,7 +179,7 @@ end
 
 ## Rescuing declared errors with `squish_rescue`
 
-To hand a call to the LLM whenever the Ruby raises a known error, declare the error once on the class. You do not
+To hand a call to the LLM whenever the implementation raises a known error, declare the error once on the class. You do not
 write a `rescue` in each method:
 
 ```ruby
@@ -200,7 +206,7 @@ A declared error acts as `rescue ParseError => e; squish!(..., context: { error:
 the class, `call` and the methods you declare with `squish`. The error reaches the LLM as context, as its class and
 message, whatever raised it, so a broad declaration such as `StandardError` can send the text of a library's error
 (a database key value, a URL with a token). Declare the narrow error classes of your own code. A call that raises
-no declared error stays in Ruby, and any other error propagates.
+no declared error stays on the hardened path, and any other error propagates.
 
 `squish_rescue` accepts:
 
@@ -212,9 +218,9 @@ no declared error stays in Ruby, and any other error propagates.
 
 Rules:
 
-- **Only the Ruby path is rescued.** An error from `squish_when`, from the LLM path, or from `squish_fallback` of the
+- **Only the hardened path is rescued.** An error from `squish_when`, from the LLM path, or from `squish_fallback` of the
   same call is never rescued, so a fallback cannot loop. (A call to another squished object is its own call: if its
-  `squish_fallback` raises a declared error, the enclosing call's Ruby raised it, and the enclosing call rescues
+  `squish_fallback` raises a declared error, the enclosing call's implementation raised it, and the enclosing call rescues
   it.) If the LLM also fails, the error it raises has the declared error as its
   `cause`, and `squish_fallback` decides what to return, as for `squish!`. Once the body has called `squish!`, the
   declared rescues are off for the rest of that call: a declared error the body raises afterward propagates.

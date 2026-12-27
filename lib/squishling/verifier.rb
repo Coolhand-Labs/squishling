@@ -136,7 +136,7 @@ module Squishling
         gates.flat_map { |callable, what| KeywordCheck.messages(callable, names, open).map { "#{what} #{_1}" } }
       end
 
-      # Apprentice mode shadows the Ruby implementation, so a method that declares it needs one. compare: gets the two
+      # Apprentice mode shadows the implementation, so a method that declares it needs one. compare: gets the two
       # results, then the inputs as keywords.
       def apprentice
         settings = shadowed_apprentice
@@ -151,7 +151,7 @@ module Squishling
       end
 
       # The apprentice settings of a method that can be shadowed, or nil. Declared on a class, they apply only to the
-      # methods with a Ruby implementation, so an LLM-only method isn't checked against them; declared on a method,
+      # methods with an implementation, so an LLM-only method isn't checked against them; declared on a method,
       # they always apply (and the method must have one).
       def shadowed_apprentice
         settings = @definition.apprentice

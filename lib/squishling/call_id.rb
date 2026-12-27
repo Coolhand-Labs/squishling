@@ -2,9 +2,9 @@
 
 module Squishling
   # A call id the caller supplies (Squishling.with_call_id), in place of the UUID Squishling generates. It names the
-  # first squished call started inside the block (whether that call then runs Ruby or the LLM), so within the block
-  # each call id and "<call_id>.<n>" request id stays unique; across blocks that is the caller's job. Fiber-local like
-  # the Router's frames.
+  # first squished call started inside the block (whether that call then takes the hardened path or the LLM), so within
+  # the block each call id and "<call_id>.<n>" request id stays unique; across blocks that is the caller's job.
+  # Fiber-local like the Router's frames.
   module CallId
     KEY = :__squishling_call_id__
 

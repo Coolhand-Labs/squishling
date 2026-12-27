@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Squishling
-  # The elastic path: sends a squished method's inputs through the configured adapter with structured output.
+  # The LLM path: sends a squished method's inputs through the configured adapter with structured output.
   class Invoker
     INPUT_NOTE = <<~NOTE
       The input is a JSON object. "arguments" holds the values passed to this operation; "context", when
@@ -105,8 +105,8 @@ module Squishling
       raise
     end
 
-    # What a harness returns must be a result its run produced: validated output, typed like the deterministic
-    # path's. One built by hand, or a hash, would skip the schema and squish_validate.
+    # What a harness returns must be a result its run produced: validated output, typed like the hardened
+    # path's results. One built by hand, or a hash, would skip the schema and squish_validate.
     def accepted(value, run, harness)
       return value if run.produced?(value)
 

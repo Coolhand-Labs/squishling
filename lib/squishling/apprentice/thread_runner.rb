@@ -3,7 +3,7 @@
 module Squishling
   module Apprentice
     # The built-in background runner (config.apprentice_runner = :thread): a small pool of threads that run shadow
-    # runs after the caller has its Ruby result, so the LLM adds no latency to the call. At most max_queue runs are
+    # runs after the caller has its hardened result, so the LLM adds no latency to the call. At most max_queue runs are
     # pending (queued or running) at once; a run beyond that is dropped and logged, never waited for. Threads start on
     # first use and again in a forked child (a preforking server's workers), and pending runs get a few seconds to
     # finish when the process exits.

@@ -167,7 +167,7 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
     end
   end
 
-  describe "the Ruby path" do
+  describe "the hardened path" do
     it "gets the file as passed and never reads it" do
       seen = nil
       klass.squish_when { |**| false }

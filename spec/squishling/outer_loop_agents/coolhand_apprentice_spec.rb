@@ -220,7 +220,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(exposure[:facts].keys).not_to include(:tokens, :outcome)
     end
 
-    it "leaves out a Ruby result over 64KB, and says so" do
+    it "leaves out a hardened result over 64KB, and says so" do
       klass.class_eval { def call(text:) = { priority: text * 70_000 } }
       fake_squishling { |script| script.apprentice.reply(reply(priority: "low")) }
 
@@ -232,7 +232,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(exposure[:facts]).to include(match: false)
     end
 
-    it "keeps the Ruby result in the process with report_baseline_output: false" do
+    it "keeps the hardened result in the process with report_baseline_output: false" do
       klass.squishling(apprentice_mode: { report_baseline_output: false })
       fake_squishling { |script| script.apprentice.reply(reply(priority: "low")) }
 
@@ -288,7 +288,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(feedback.first).to include(sentiment: "like")
     end
 
-    it "keeps the Ruby result in the process with config.apprentice_report_baseline_output = false" do
+    it "keeps the hardened result in the process with config.apprentice_report_baseline_output = false" do
       Squishling.configure { |c| c.apprentice_report_baseline_output = false }
       fake_squishling { |script| script.apprentice.reply(priority: "low") }
 
@@ -300,7 +300,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       expect(feedback.first).not_to include(:revised_output)
     end
 
-    it "shares a class's Ruby result again when it declares report_baseline_output: true over the config" do
+    it "shares a class's hardened result again when it declares report_baseline_output: true over the config" do
       Squishling.configure { |c| c.apprentice_report_baseline_output = false }
       klass.squishling(apprentice_mode: { report_baseline_output: true })
       fake_squishling { |script| script.apprentice.reply(priority: "low") }

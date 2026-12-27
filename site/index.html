@@ -310,7 +310,7 @@
   <div class="axis spectrum">
     <div class="ends">
       <div><b>Flexible</b><span>The model handles it. Higher cost per request.</span></div>
-      <div><b>Efficient</b><span>Deterministic code. Cost per request near zero.</span></div>
+      <div><b>Efficient</b><span>Plain code, no model call. Cost per request near zero.</span></div>
     </div>
     <input id="mix" class="mix nudge" type="range" min="0" max="4" step="1" value="4"
            aria-label="How much of the work is handled by code instead of the model" aria-describedby="mixText">
@@ -321,7 +321,7 @@
     </div>
     <div class="mix-out" aria-live="polite">
       <h3 id="mixTitle">Traditional software</h3>
-      <p id="mixText">Fully deterministic, cheap to scale. Logical complexity and failure states often balloon with features.</p>
+      <p id="mixText">Written as code, cheap to scale. Logical complexity and failure states often balloon with features.</p>
       <div class="split" aria-hidden="true"><i id="mixRuby" style="width:100%"></i></div>
       <p class="split-label"><span class="sw sw-ruby" aria-hidden="true"></span><span id="mixRubyLabel">Ruby 100%</span><span class="sw sw-model" aria-hidden="true"></span><span id="mixModelLabel">LLM 0%</span></p>
     </div>
@@ -392,7 +392,7 @@ end</code></pre>
   </div>
   <p>The objection is cost: every request spends tokens. The answer:</p>
   <ul class="plain">
-    <li>Refactor the high-volume bits to be deterministic.</li>
+    <li>Refactor the high-volume bits into hardened code.</li>
     <li>Keep AI for everything else.</li>
   </ul>
   <p class="pull">Now your tech debt has a quantity you can <em>measure</em>.</p>
@@ -619,6 +619,13 @@ end</code></pre>
   </table>
   <p class="small">Results from the talk's demo, using 100 synthetic records and Anthropic Claude models. They show the
   shape of the trade, not a benchmark of your data.</p>
+  <h3>Words we use</h3>
+  <div class="cols">
+    <div class="card"><h3>Hardened path</h3><p>The code you wrote for a method, with no model call. &ldquo;Hardened&rdquo; means written as code, not proven robust.</p></div>
+    <div class="card"><h3>LLM path</h3><p>The call's inputs go to a model, and the reply is validated against the same schema.</p></div>
+    <div class="card"><h3>Squished</h3><p>A result is squished when the LLM path produced it. <code>squished?</code> is true for these, and false for a hardened-path or fallback return.</p></div>
+    <div class="card"><h3>Fallback</h3><p>The last resort after the LLM fails. It isn't part of the hardened path.</p></div>
+  </div>
   <div class="lang-note" data-note="note_harden" hidden></div>
 </section>
 
@@ -797,7 +804,7 @@ ChartReader.call(chart: params[:upload]) # a PDF, a photo, an HL7 file</code></p
   ...
 
   def call(ticket_text:)
-    # the mature Ruby implementation
+    # the mature implementation
   end
 end</code></pre>
   <p>A failure in the shadow run is reported, never raised to your caller, and one setting turns every shadow run off.
@@ -955,7 +962,7 @@ gem "squishling"</code></pre>
       calls: 100000000, share: 100, tin: 800, tout: 150, hw: 16, hm: 2, rate: 100,
       lost: 0, recov: 0, ni: 0, wk: 0, rpw: 0 },
     exceptions: {
-      note: 'Ruby handles every request. The model only sees the roughly 0.2% that raise an error, so the tokens are ' +
+      note: 'The hardened path handles every request. The model only sees the roughly 0.2% that raise an error, so the tokens are ' +
             'tiny, and each rescued error is business you keep.',
       calls: 500000, share: 0.2, tin: 3000, tout: 200, hw: 24, hm: 4, rate: 100,
       lost: 20, recov: 60, ni: 0, wk: 0, rpw: 0 },
@@ -1142,14 +1149,14 @@ gem "squishling"</code></pre>
       text: 'Write Ruby only for the one or two shapes that carry the volume, and send everything else to the model. ' +
             'The code stays small, unexpected inputs still work, and your busiest traffic gets cheap.', ruby: 20, note: '~' },
     { title: 'Code the standard shapes, squish the rest',
-      text: '<a href="#elastic">In the demo below</a>, 63% of requests fit a standard format and run as plain Ruby. The rest go to the ' +
+      text: '<a href="#elastic">In the demo below</a>, 63% of requests fit a standard format and run as hardened code. The rest go to the ' +
             'model. Same 95 out of 100 pass rate, and 76% cheaper than squishing every request.', ruby: 63, note: '' },
     { title: 'Mostly code, squish the exceptions',
-      text: 'Ruby handles nearly everything, and the model only sees what the code can\u2019t: ' +
+      text: 'Hardened code handles nearly everything, and the model only sees what the code can\u2019t: ' +
             '<a href="#services">a parse error rescued with squish!</a>, or the long tail. Cost approaches zero, and a surprise becomes a recovered result instead of an incident.',
       ruby: 90, note: '~' },
     { title: 'Traditional software',
-      text: 'Fully deterministic, cheap to scale. Logical complexity and failure states often balloon with features.',
+      text: 'Written as code, cheap to scale. Logical complexity and failure states often balloon with features.',
       ruby: 100, note: '' }
   ];
   var slider = document.getElementById('mix');

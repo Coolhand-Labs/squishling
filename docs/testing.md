@@ -131,7 +131,7 @@ typed result, or raise the real error class, without `allow(...).to receive`:
 
 ```ruby
 stub_squishling_result(PatternGenerator, regex: "x")                          # squished? is true
-stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the Ruby path would return it
+stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the hardened path would return it
 stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # for the block only
 stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
@@ -193,9 +193,9 @@ on only when yours defines one.
 ## Apprentice mode
 
 An [apprentice's](apprentice.md) shadow run makes real requests, so once a class declares `apprentice_mode:`, its
-tests meet a forbidden or unscripted request on every call the Ruby path answers. There are three helpers for this.
+tests meet a forbidden or unscripted request on every call the hardened path answers. There are three helpers for this.
 
-**Turn shadow runs off** for the tests that only check the Ruby result. `disable_apprentice!` sets
+**Turn shadow runs off** for the tests that only check the hardened result. `disable_apprentice!` sets
 `config.apprentice_enabled = false` until `reset!`, so call it in a suite-wide `before`/`setup`.
 `without_apprentice { ... }` does the same for one block.
 

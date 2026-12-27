@@ -408,9 +408,9 @@ module LiveHarness
       check(result.line_items.first.is_a?(Data), "line items should be typed Data objects")
       "#{result.invoice_number}, total #{result.total}"
     }),
-    Scenario.new("routing predicate keeps hardened input in Ruby", lambda {
+    Scenario.new("routing predicate keeps a call on the hardened path", lambda {
       result = InvoiceParser.call(vendor: "acme", text: "7")
-      check(!result.squished?, "expected the deterministic path")
+      check(!result.squished?, "expected the hardened path")
       check(result.invoice_number == "ACME-7", "invoice_number was #{result.invoice_number.inspect}")
     }),
     Scenario.new("both paths return the same result class", lambda {
@@ -424,9 +424,9 @@ module LiveHarness
       check(result.team == "platform", "team was #{result.team.inspect}")
       "#{result.priority} / #{result.team}"
     }),
-    Scenario.new("squish! keeps well-formed input in Ruby", lambda {
+    Scenario.new("squish! keeps well-formed input on the hardened path", lambda {
       result = ContactParser.call(text: "Ada Lovelace <ada@example.com>")
-      check(!result.squished?, "expected the deterministic path")
+      check(!result.squished?, "expected the hardened path")
       check(result.email == "ada@example.com", "email was #{result.email.inspect}")
     }),
     Scenario.new("squish! hands a failed Ruby parse to the LLM with the class source appended", lambda {

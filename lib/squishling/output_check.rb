@@ -44,7 +44,7 @@ module Squishling
     def parse_error(message) = InvalidOutputError::Detail.new(message, :parse)
 
     # JSON.parse turns an out-of-range number such as 1e400 into Infinity, and accepts invalid UTF-8 in a string.
-    # Both can satisfy the schema but can't be serialized again (and the deterministic path rejects them), so
+    # Both can satisfy the schema but can't be serialized again (and the hardened path rejects them), so
     # they are invalid output.
     def representable?(data)
       JSON.generate(data)

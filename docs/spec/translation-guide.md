@@ -324,7 +324,7 @@ These are the issues beyond the five stated goals that a port must not ignore.
   Core and each adapter are separate artifacts. Versions track the **spec version** (a shared number), with
   per-port patch levels.
 - **Positioning against neighbors.** Instructor, BAML, Semantic Kernel, Spring AI, LangChain4j, and the Vercel AI SDK
-  all do structured output. Squishling's differentiator is the *hardening path* (code as a cache for AI judgment),
+  all do structured output. Squishling's differentiator is the *hardening workflow* (code as a cache for AI judgment),
   escalation, and experiments. Specs should say how Squishling sits *on top of* these libraries (as adapters)
   instead of competing with their clients.
 - **Observability.** OpenTelemetry (or the language's standard) as an optional package. `squawk` remains the core

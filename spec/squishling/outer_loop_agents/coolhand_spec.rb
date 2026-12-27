@@ -310,7 +310,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       klass.squishling(apprentice_mode: true)
     end
 
-    it "tags each request with its id, marks the workload, and sends the Ruby result as feedback on a mismatch" do
+    it "tags each request with its id, marks the workload, and sends the hardened result as feedback on a mismatch" do
       stub_const("Coolhand", coolhand_with_ids)
       stub_llm(low)
 
@@ -442,7 +442,7 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
       }])
     end
 
-    it "sends chosen: even where the Ruby result is kept in the process, since the app passed it on purpose" do
+    it "sends chosen: even where the hardened result is kept in the process, since the app passed it on purpose" do
       Squishling.configure { |c| c.apprentice_report_baseline_output = false }
 
       sent = settled { Squishling.record_outcome(call_id: "ticket-123", chosen: { priority: "low", team: nil }) }
