@@ -1387,11 +1387,11 @@ RSpec.describe "Squishling experiments" do
         window ends_at: "2999-01-01"
         challenger traffic_percent: 50, squish: true
       end
-      klass.squish_when Squishling::Guards.blank(:text)
+      klass.squish_when Squishling::Guards.unrecognized_lines(:text, known: /\Ax/)
       klass.define_method(:call) { |text:| { priority: text } }
       stub_llm({ "priority" => "squished" })
 
-      expect(forced(klass) { klass.call(text: " ") }.priority).to eq("squished")
+      expect(forced(klass) { klass.call(text: "y") }.priority).to eq("squished")
       expect(agent.exposures).to be_empty
     end
 

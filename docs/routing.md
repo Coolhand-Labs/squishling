@@ -104,7 +104,6 @@ class InvoiceParser
     number :total, description: "The amount the customer has to pay."
   end
 
-  squish_when Guards.blank(:document)
   squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /, /\ANet Payable: /])
   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }   # a block is a guard too
 
@@ -112,15 +111,15 @@ class InvoiceParser
 end
 ```
 
-### Built-in guards
+### The built-in guard
 
-- `Guards.blank(input)` is truthy when the input is `nil` or only whitespace.
-- `Guards.unrecognized_lines(input, known:)` is truthy when any non-blank line matches none of the `known` Regexps.
-  `known:` is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses the values).
-  Each line is matched on its own, with its line ending removed, so write the patterns with `\A`. An input that isn't
-  a String is truthy too, so the guard fails closed.
+`Guards.unrecognized_lines(input, known:)` is truthy when any non-blank line matches none of the `known` Regexps.
+`known:` is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses the values). Each line is
+matched on its own, with its line ending removed, so write the patterns with `\A`. An input that isn't a String is
+truthy too, so the guard fails closed. For any other check (an empty input, a size limit, an allow-list), write a
+block or callable: it is a guard too.
 
-Both are checked when you declare them (the input's name, and `known:` as a Regexp or a non-empty Array or Hash of
+It is checked when you declare it (the input's name, and `known:` as a Regexp or a non-empty Array or Hash of
 Regexp), and `Squishling.verify` checks that the input is one the method takes. A guard of your own is any object that
 responds to `call`, and a Proc or block runs against the instance, as `squish_when` always has.
 
@@ -146,7 +145,7 @@ The guard matches each line on its own, so it can't mirror a parser pattern that
 - Per method, `when:` takes one guard, an Array of them, or `false`, and replaces the class's guards for that method:
 
   ```ruby
-  squish :call, when: [Guards.blank(:document), Guards.unrecognized_lines(:document, known: KNOWN)]
+  squish :call, when: [Guards.unrecognized_lines(:document, known: KNOWN), ->(vendor:, **) { vendor != "acme" }]
   squish :call, when: false    # no guards for this method, whatever the class declares
   ```
 

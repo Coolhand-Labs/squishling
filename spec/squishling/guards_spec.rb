@@ -3,41 +3,6 @@
 require "logger"
 
 RSpec.describe Squishling::Guards do
-  describe ".blank" do
-    subject(:guard) { described_class.blank(:document) }
-
-    it "is truthy for nil, an empty String, and a whitespace-only String" do
-      expect([nil, "", "  ", " \n\t ", "\u00A0"].map { |value| guard.call(document: value) }).to all(be(true))
-    end
-
-    it "is falsy for text, and for a missing input reads as nil" do
-      expect(guard.call(document: "Total: 1")).to be(false)
-      expect(guard.call(other: "x")).to be(true)
-    end
-
-    it "is falsy for a value that isn't a String or nil" do
-      expect(guard.call(document: 0)).to be(false)
-    end
-
-    it "is truthy for text that is invalid in its encoding, rather than raising" do
-      expect(guard.call(document: "ab\xFF")).to be(true)
-    end
-
-    it "is truthy for text it can't compare with its pattern, rather than raising" do
-      expect(guard.call(document: "  ".encode("UTF-16LE"))).to be(true)
-    end
-
-    it "labels itself, and accepts the input's name as a String" do
-      expect(guard.label).to eq("blank :document")
-      expect(described_class.blank("document").input).to eq(:document)
-    end
-
-    it "refuses an input name that isn't a Symbol or String" do
-      expect { described_class.blank(42) }.to raise_error(Squishling::ConfigurationError, /Symbol, got 42/)
-      expect { described_class.blank("") }.to raise_error(Squishling::ConfigurationError, /Symbol/)
-    end
-  end
-
   describe ".unrecognized_lines" do
     subject(:guard) do
       described_class.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /, /\ANet Payable: /])
@@ -88,8 +53,16 @@ RSpec.describe Squishling::Guards do
       expect(guard.call(document: "Total: 1".encode("UTF-16LE"))).to be(true)
     end
 
-    it "labels itself" do
+    it "labels itself, and accepts the input's name as a String" do
       expect(guard.label).to eq("unrecognized_lines :document")
+      expect(described_class.unrecognized_lines("document", known: /a/).input).to eq(:document)
+    end
+
+    it "refuses an input name that isn't a Symbol or String" do
+      expect { described_class.unrecognized_lines(42, known: /a/) }
+        .to raise_error(Squishling::ConfigurationError, /Symbol, got 42/)
+      expect { described_class.unrecognized_lines("", known: /a/) }
+        .to raise_error(Squishling::ConfigurationError, /Symbol/)
     end
 
     it "takes known: as a single Regexp" do
@@ -152,7 +125,7 @@ RSpec.describe Squishling::Guards do
       expect(described_class.normalize(nil, "x")).to be_nil
       expect(described_class.normalize(false, "x")).to eq([])
       expect(described_class.normalize(guard, "x")).to eq([guard])
-      expect(described_class.normalize([guard, described_class.blank(:a)], "x").size).to eq(2)
+      expect(described_class.normalize([guard, described_class.unrecognized_lines(:a, known: /a/)], "x").size).to eq(2)
     end
 
     it "refuses an empty Array" do
@@ -194,13 +167,13 @@ RSpec.describe Squishling::Guards do
 
     it "stacks squish_when declarations in a class, so each one applies" do
       klass = parser do
-        squish_when Squishling::Guards.blank(:document)
+        squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/)
         squish_when { |vendor: nil, **| vendor == "globex" }
       end
       chats = stub_llm(llm, llm, llm)
 
       expect(klass.call(document: "x").squished?).to be(false)
-      expect(klass.call(document: " ").squished?).to be(true)
+      expect(klass.call(document: "y").squished?).to be(true)
       expect(klass.call(document: "x", vendor: "globex").squished?).to be(true)
       expect(chats.size).to eq(2)
     end
@@ -239,29 +212,29 @@ RSpec.describe Squishling::Guards do
     end
 
     it "is replaced, whole, by a subclass that declares any guard, and inherited by one that declares none" do
-      base = parser { squish_when Squishling::Guards.blank(:document) }
+      base = parser { squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/) }
       replaced = Class.new(base) { squish_when { |vendor: nil, **| vendor == "globex" } }
       inherited = Class.new(base)
       stub_llm(llm, llm, llm)
 
-      expect(replaced.call(document: " ").squished?).to be(false)
+      expect(replaced.call(document: "y").squished?).to be(false)
       expect(replaced.call(document: "x", vendor: "globex").squished?).to be(true)
-      expect(inherited.call(document: " ").squished?).to be(true)
+      expect(inherited.call(document: "y").squished?).to be(true)
       expect(base.call(document: "x").squished?).to be(false)
     end
 
     it "is cleared by squish_when false, in the class and for a subclass of it" do
-      base = parser { squish_when Squishling::Guards.blank(:document) }
+      base = parser { squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/) }
       cleared = Class.new(base) { squish_when false }
       restacked = parser do
-        squish_when Squishling::Guards.blank(:document)
+        squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/)
         squish_when false
         squish_when { |vendor: nil, **| vendor == "globex" }
       end
       stub_llm(llm)
 
-      expect(cleared.call(document: " ").squished?).to be(false)
-      expect(restacked.call(document: " ").squished?).to be(false)
+      expect(cleared.call(document: "y").squished?).to be(false)
+      expect(restacked.call(document: "y").squished?).to be(false)
       expect(restacked.call(document: "x", vendor: "globex").squished?).to be(true)
     end
 
@@ -277,8 +250,10 @@ RSpec.describe Squishling::Guards do
     it "lets a method's when: take an array, a callable, or false, replacing the class's guards" do
       klass = parser do
         squish_when { |**| true }
-        squish :listed, when: [Squishling::Guards.blank(:document), ->(vendor: nil, **) { vendor == "globex" }]
-        squish :single, when: Squishling::Guards.blank(:document)
+        only_x = Squishling::Guards.unrecognized_lines(:document, known: /\Ax/)
+        globex = ->(vendor: nil, **) { vendor == "globex" }
+        squish :listed, when: [only_x, globex]
+        squish :single, when: only_x
         squish :none, when: false
         squish :inherited
         %i[listed single none inherited].each do |name|
@@ -289,14 +264,14 @@ RSpec.describe Squishling::Guards do
 
       expect(klass.new.listed(document: "x").squished?).to be(false)
       expect(klass.new.listed(document: "x", vendor: "globex").squished?).to be(true)
-      expect(klass.new.single(document: " ").squished?).to be(true)
-      expect(klass.new.none(document: " ").squished?).to be(false)
+      expect(klass.new.single(document: "y").squished?).to be(true)
+      expect(klass.new.none(document: "y").squished?).to be(false)
       expect(klass.new.inherited(document: "x").squished?).to be(true)
     end
 
     it "logs the guard that fired, never the input" do
       klass = parser do
-        squish_when Squishling::Guards.blank(:document)
+        squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/)
         squish_when Squishling::Guards.unrecognized_lines(:document, known: [/\AInvoice #/])
       end
       stub_llm(llm)
@@ -338,11 +313,11 @@ RSpec.describe Squishling::Guards do
       reports = []
       klass = parser do
         squishling apprentice_mode: { report: ->(**report) { reports << report } }
-        squish_when Squishling::Guards.blank(:document)
+        squish_when Squishling::Guards.unrecognized_lines(:document, known: /\Ax/)
       end
       chats = stub_llm(llm)
 
-      expect(klass.call(document: " ").squished?).to be(true)
+      expect(klass.call(document: "y").squished?).to be(true)
       expect(chats.size).to eq(1)
       expect(reports).to be_empty
     end
@@ -366,7 +341,6 @@ RSpec.describe Squishling::Guards do
 
     it "finds the built-in guards sound when they read an input the method has" do
       klass = klass_with do
-        squish_when Squishling::Guards.blank(:document)
         squish_when Squishling::Guards.unrecognized_lines(:document, known: [/\AA/])
         def triage(document:); end
       end
@@ -376,16 +350,17 @@ RSpec.describe Squishling::Guards do
 
     it "reports a built-in guard that reads an input the method doesn't have" do
       klass = klass_with do
-        squish_when Squishling::Guards.blank(:body)
+        squish_when Squishling::Guards.unrecognized_lines(:body, known: /a/)
         def triage(document:); end
       end
 
-      expect(messages(klass).join).to include("guard blank :body reads body:, which is not an input of the method")
+      expect(messages(klass).join)
+        .to include("guard unrecognized_lines :body reads body:, which is not an input of the method")
     end
 
     it "accepts any input when the method takes **" do
       klass = klass_with do
-        squish_when Squishling::Guards.blank(:body)
+        squish_when Squishling::Guards.unrecognized_lines(:body, known: /a/)
         def triage(**); end
       end
 

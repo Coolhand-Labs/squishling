@@ -146,11 +146,11 @@ module Squishling
       @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
-    # Routing guards: a block, or callables such as Guards.blank(:document), called with the method's inputs as keywords
-    # (a block or Proc is evaluated against the instance). Truthy sends the call to the LLM; all falsy takes the
-    # hardened path. Declarations in one class stack, in order, and the first truthy guard routes the call. A subclass
-    # that declares any replaces its parent's whole set, and `squish_when false` clears it.
-    #   squish_when Guards.blank(:document)
+    # Routing guards: a block, or callables such as Guards.unrecognized_lines(:document, known: ...), called with the
+    # method's inputs as keywords (a block or Proc is evaluated against the instance). Truthy sends the call to the
+    # LLM; all falsy takes the hardened path. Declarations in one class stack, in order, and the first truthy guard
+    # routes the call. A subclass that declares any replaces its parent's whole set, and `squish_when false` clears it.
+    #   squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /])
     #   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }
     def squish_when(*guards, &block)
       items = (block ? [*guards, block] : guards).compact

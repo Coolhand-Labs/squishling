@@ -6,7 +6,6 @@ module Squishling
   # LLM. They stack: `squish_when` declarations in one class all apply, in order, and the first truthy one routes the
   # call.
   #
-  #   squish_when Guards.blank(:document)
   #   squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /])
   #   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }
   #
@@ -44,21 +43,6 @@ module Squishling
       end
     end
 
-    # Truthy when the input is nil or only whitespace.
-    class Blank < Base
-      def initialize(input)
-        super(input, "Guards.blank")
-        freeze
-      end
-
-      private
-
-      # Text that isn't valid in its encoding can't be read as blank, so it goes to the LLM rather than raising.
-      def fires?(value)
-        value.nil? || (value.is_a?(String) && (!value.valid_encoding? || value.match?(BLANK)))
-      end
-    end
-
     # Truthy when any non-blank line of the input matches none of the known patterns. An input that isn't a String,
     # or isn't valid in its encoding, is truthy too, so the guard fails closed.
     class UnrecognizedLines < Base
@@ -82,8 +66,6 @@ module Squishling
     end
 
     module_function
-
-    def blank(input) = Blank.new(input)
 
     def unrecognized_lines(input, known:) = UnrecognizedLines.new(input, known:)
 
