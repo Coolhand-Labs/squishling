@@ -116,12 +116,25 @@ end
 
 - `Guards.blank(input)` is truthy when the input is `nil` or only whitespace.
 - `Guards.unrecognized_lines(input, known:)` is truthy when any non-blank line matches none of the `known` Regexps.
+  `known:` is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses the values).
   Each line is matched on its own, with its line ending removed, so write the patterns with `\A`. An input that isn't
   a String is truthy too, so the guard fails closed.
 
-Both are checked when you declare them (the input's name, and `known:` as a non-empty Array of Regexp), and
-`Squishling.verify` checks that the input is one the method takes. A guard of your own is any object that responds to
-`call`, and a Proc or block runs against the instance, as `squish_when` always has.
+Both are checked when you declare them (the input's name, and `known:` as a Regexp or a non-empty Array or Hash of
+Regexp), and `Squishling.verify` checks that the input is one the method takes. A guard of your own is any object that
+responds to `call`, and a Proc or block runs against the instance, as `squish_when` always has.
+
+Pass the patterns your hardened path reads from, so the guard and the parser can't drift apart: a line the parser
+doesn't recognize is a line the guard sends to the LLM. The guard reads the patterns when it is declared, so
+patterns added to the table later aren't seen.
+
+```ruby
+LINE = { number: /\AInvoice # *(?<value>\S+)/, total: /\ATotal: *(?<value>[\d,.]+)/ }.freeze
+
+squish_when Guards.unrecognized_lines(:document, known: LINE)   # the same constant the parser reads from
+```
+
+The guard matches each line on its own, so it can't mirror a parser pattern that spans several lines.
 
 ### Which guards apply
 

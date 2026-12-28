@@ -136,15 +136,25 @@ module Squishling
       raise ConfigurationError, "#{where} takes the input's name as a Symbol, got #{Appendices.describe(input)}"
     end
 
+    # The Regexps a known: gives: one Regexp, an Array of them, or a Hash of name to Regexp (its values), so a parser's
+    # own table of line patterns can be passed as it is. Frozen, and a copy: later changes to the caller's list don't
+    # reach the guard.
     def patterns(known, where)
-      unless known.is_a?(Array) && !known.empty?
-        raise ConfigurationError, "#{where} must be a non-empty Array of Regexp, got #{Appendices.describe(known)}"
+      list = case known
+             when Regexp then [known]
+             when Hash then known.values
+             else known
+      end
+      unless list.is_a?(Array) && !list.empty?
+        raise ConfigurationError,
+          "#{where} must be a Regexp, a non-empty Array of Regexp, or a non-empty Hash of Regexp, " \
+          "got #{list.respond_to?(:empty?) && list.empty? ? 'an empty one' : Appendices.describe(known)}"
       end
 
-      bad = known.index { |pattern| !pattern.is_a?(Regexp) }
+      bad = list.index { |pattern| !pattern.is_a?(Regexp) }
       raise ConfigurationError, "#{where} must hold only Regexp, but position #{bad + 1} is not one" if bad
 
-      known.dup.freeze
+      list.dup.freeze
     end
   end
 end

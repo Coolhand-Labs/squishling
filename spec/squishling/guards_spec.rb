@@ -92,13 +92,46 @@ RSpec.describe Squishling::Guards do
       expect(guard.label).to eq("unrecognized_lines :document")
     end
 
-    it "refuses known: patterns that aren't a non-empty Array of Regexp, without echoing them" do
-      [nil, [], "Total", ["Total: "]].each do |known|
+    it "takes known: as a single Regexp" do
+      single = described_class.unrecognized_lines(:document, known: /\A(Invoice #|Total: )/)
+
+      expect(single.known).to eq([/\A(Invoice #|Total: )/])
+      expect(single.call(document: "Invoice #1\nTotal: 5")).to be(false)
+      expect(single.call(document: "Invoice #1\nVolume rebate: -25")).to be(true)
+    end
+
+    it "takes known: as a Hash of name to Regexp, using the values, so a parser's own table can be shared" do
+      table = { number: /\AInvoice # *(?<value>\S+)/, total: /\ATotal: *(?<value>[\d,.]+)/ }.freeze
+      shared = described_class.unrecognized_lines(:document, known: table)
+
+      expect(shared.known).to eq(table.values)
+      expect(shared.call(document: "Invoice # 42\nTotal: 15,379.05")).to be(false)
+      expect(shared.call(document: "Invoice # 42\nVolume rebate: -25.00")).to be(true)
+    end
+
+    it "refuses known: patterns that aren't a Regexp or a non-empty Array or Hash of them, without echoing them" do
+      [nil, [], {}, "Total", ["Total: "], { total: "Total: " }, 42].each do |known|
         expect { described_class.unrecognized_lines(:document, known:) }
-          .to raise_error(Squishling::ConfigurationError, /known:.*Regexp/) { |error| expect(error.message).not_to include("Total") }
+          .to raise_error(Squishling::ConfigurationError, /known:.*Regexp/) do |error|
+            expect(error.message).not_to include("Total")
+          end
       end
+    end
+
+    it "names the position of a value that isn't a Regexp, in an Array or a Hash" do
       expect { described_class.unrecognized_lines(:document, known: [/a/, :b]) }
         .to raise_error(Squishling::ConfigurationError, /position 2/)
+      expect { described_class.unrecognized_lines(:document, known: { a: /a/, b: nil }) }
+        .to raise_error(Squishling::ConfigurationError, /position 2/)
+    end
+
+    it "is frozen, with a known: list the caller can't change, from a Hash too" do
+      table = { a: /a/ }
+      from_hash = described_class.unrecognized_lines(:text, known: table)
+      table[:b] = /b/
+
+      expect(from_hash.known).to eq([/a/])
+      expect(from_hash.known).to be_frozen
     end
 
     it "is frozen, with a known: list the caller can't change" do
