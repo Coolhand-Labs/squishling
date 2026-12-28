@@ -2,7 +2,7 @@
 
 Most mistakes in a squished class fail when the class loads (a bad `escalation:`, `params:`, `harness:` or `squawk:`
 raises `ConfigurationError` as the declaration runs). The output schema and its typed result are built on the first
-call, and the keywords your `include_when:` and `squish_when` procs take are only used when a call is routed. So
+call, and the keywords your `include_when:` procs and `squish_when` guards take are only used when a call is routed. So
 Squishling keeps a list of the classes that include it and can check them all without making a request, for example
 in CI.
 
@@ -40,7 +40,7 @@ For each squished method (inherited ones too, with the subclass's settings) it c
   harness a rescue's options resolve to, reported under `Class#method squish_rescue`.
 - **The harness:** that it is still registered (not removed or replaced since the class declared it), and that a
   `type: :judgment` judge has an adapter that supports judgments.
-- **Keywords:** that each `include_when:` and the `squish_when` block can be called with the method's inputs as keywords
+- **Keywords:** that each `include_when:` and each `squish_when` guard can be called with the method's inputs as keywords
   (`instance_exec(**inputs, &proc)`): no required keyword that isn't an input, and no input a lambda (or a proc that names
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but

@@ -157,7 +157,7 @@ with no model call ("hardened" means written as code, not proven robust). The **
 `squished?` is true when the LLM produced the result. `squish_fallback` is neither path: it's the last resort after
 the LLM fails. See [Hardening a path](docs/routing.md#hardening-a-path). A call to a squished method goes to the LLM when:
 
-- its `squish_when` predicate is truthy for these inputs,
+- a `squish_when` guard is truthy for these inputs,
 - the method has no implementation (it isn't defined, or its own body raises `NotImplementedError`),
 - the implementation calls `squish!`, or
 - the implementation raises an error a [`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue)

@@ -146,14 +146,23 @@ module Squishling
       @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
-    # Routing predicate, called with the method's inputs as keywords and evaluated against the
-    # instance. Truthy sends the call to the LLM; falsy runs the implementation.
-    def squish_when(&block)
-      @squishling_predicate = block
+    # Routing guards: a block, or callables such as Guards.blank(:document), called with the method's inputs as keywords
+    # (a block or Proc is evaluated against the instance). Truthy sends the call to the LLM; all falsy runs the
+    # implementation. Declarations in one class stack, in order, and the first truthy guard routes the call. A subclass
+    # that declares any replaces its parent's whole set, and `squish_when false` clears it.
+    #   squish_when Guards.blank(:document)
+    #   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }
+    def squish_when(*guards, &block)
+      items = (block ? [*guards, block] : guards).compact
+      declared = Guards.normalize(items.size == 1 ? items.first : items, "#{self} squish_when")
+      # Only false gives an empty set (Guards.normalize refuses an empty list): it clears, anything else stacks.
+      @squishling_guards = declared.empty? ? [] : (@squishling_guards || []) + declared
+      self
     end
 
-    def squishling_predicate
-      squishling_lookup(:@squishling_predicate)
+    # The guards that apply to the class's methods: the nearest class's that declares any.
+    def squishling_guards
+      squishling_lookup(:@squishling_guards) || []
     end
 
     # Called with the error and the method's inputs (as keywords) when the LLM path fails with an
@@ -245,8 +254,9 @@ module Squishling
       budget = Budget.build("#{self} squish", output: max_total_output_tokens, input: max_total_input_tokens)
       apprentice = Apprentice.normalize(apprentice_mode, "#{self} squish")
       call_id = CallId.normalize_source(call_id, "#{self} squish")
+      guards = Guards.normalize(binding.local_variable_get(:when), "#{self} squish when:")
       options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:, harness:,
-                  predicate: binding.local_variable_get(:when), fallback:, validator: validate,
+                  guards:, fallback:, validator: validate,
                   squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
 
       names.map(&:to_sym).each do |name|

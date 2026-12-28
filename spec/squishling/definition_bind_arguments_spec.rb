@@ -3,13 +3,13 @@
 require "squishling/testing"
 
 RSpec.describe Squishling::Definition, "#bind_arguments" do
-  def klass_with(&body)
+  def klass_with(route: true, &body)
     Class.new do
       include Squishling
 
       purpose "Echo."
       output_schema { string :value }
-      squish_when { |**| true }
+      squish_when { |**| true } if route
       class_eval(&body) if body
     end
   end
@@ -60,7 +60,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
   end
 
   it "routes on the tail after an anonymous splat" do
-    klass = klass_with do
+    klass = klass_with(route: false) do
       squish_when { |tail:, **| tail == "T" }
       def call(*, tail) = { value: tail }
     end
@@ -70,7 +70,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
   end
 
   it "hands off the same trailing value that the implementation received" do
-    klass = klass_with do
+    klass = klass_with(route: false) do
       squish_when { false }
       def call(*items, tail) = squish!(context: { ruby_values: [items, tail] })
     end

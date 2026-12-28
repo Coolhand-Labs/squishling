@@ -343,6 +343,6 @@ end
   raises `Squishling::Error` rather than looping. See [Handing off to the LLM](routing.md#handing-off-to-the-llm-with-squish).
 - Without a fallback, the error propagates.
 
-Routing to the hardened path isn't automatic on failure. The predicate already chose the LLM for this input, so the
+Routing to the hardened path isn't automatic on failure. The `squish_when` guard already chose the LLM for this input, so the
 fallback is where you decide whether the hardened path can handle it after all. Calling the method from its fallback
 (`call(**inputs)`) runs its implementation directly, without routing it back to the LLM.

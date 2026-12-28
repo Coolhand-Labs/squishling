@@ -22,15 +22,15 @@ A squished call takes the hardened path unless one of these sends it to the LLM:
 
 | Trigger | Declared where | Decided |
 |---|---|---|
-| `squish_when` (or `when:`) predicate is truthy | class, or per method | before the implementation runs |
+| A `squish_when` (or `when:`) guard is truthy | class, or per method | before the implementation runs, see [Guarding a hardened path](#guarding-a-hardened-path) |
 | The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when the implementation gives up |
 | `squish!` | inside the method, e.g. in a `rescue` | after the implementation has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
 | `squish_rescue` | class | when the implementation raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
 
-With no predicate and a working implementation, every call takes the hardened path. To run the LLM *alongside* it and
+With no guard and a working implementation, every call takes the hardened path. To run the LLM *alongside* it and
 compare the two without changing what the caller gets, see [Apprentice mode](apprentice.md).
 
-The predicate receives the method's inputs as keywords and is evaluated against the instance, so it can read
+A guard receives the method's inputs as keywords and is evaluated against the instance, so it can read
 instance state too. Accept `**` to ignore inputs you don't need.
 
 ```ruby
@@ -78,6 +78,72 @@ Callers never change, because both paths return the same result class.
 To keep a particular model off certain inputs (a client that needs a BAA, say), give its escalation step an
 `include_when:` Proc; see [Excluding a model per call](configuration.md#excluding-a-model-per-call).
 
+## Guarding a hardened path
+
+Ruby written from recorded calls can agree with the LLM on every recorded call and still silently ignore part of an
+input it has never seen. A parser that picks out the first `Total:` line answers this invoice with 15,379.05, and the
+schema is satisfied, nothing raises, so the LLM is never asked:
+
+```
+Total: 15,379.05 USD
+Volume rebate: -25.00
+Net Payable: 15,354.05 USD
+```
+
+A **guard** is a callable that gets the method's inputs as keywords (like a `squish_when` block) and is truthy when the
+call should go to the LLM instead of the hardened path. `squish_when` takes a block, guards, or both, and
+declarations stack:
+
+```ruby
+class InvoiceParser
+  include Squishling
+
+  purpose "Extract the invoice fields from the vendor's document."
+  output_schema do
+    string :invoice_number
+    number :total, description: "The amount the customer has to pay."
+  end
+
+  squish_when Guards.blank(:document)
+  squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /, /\ANet Payable: /])
+  squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }   # a block is a guard too
+
+  def call(vendor:, document:) = ...
+end
+```
+
+### Built-in guards
+
+- `Guards.blank(input)` is truthy when the input is `nil` or only whitespace.
+- `Guards.unrecognized_lines(input, known:)` is truthy when any non-blank line matches none of the `known` Regexps.
+  Each line is matched on its own, with its line ending removed, so write the patterns with `\A`. An input that isn't
+  a String is truthy too, so the guard fails closed.
+
+Both are checked when you declare them (the input's name, and `known:` as a non-empty Array of Regexp), and
+`Squishling.verify` checks that the input is one the method takes. A guard of your own is any object that responds to
+`call`, and a Proc or block runs against the instance, as `squish_when` always has.
+
+### Which guards apply
+
+- Guards in a class run in declaration order, and the first truthy one routes the call to the LLM. One that raises
+  propagates unwrapped, like any of your own code.
+- Within one class declarations stack: two `squish_when` lines both apply.
+- Across classes, the nearest class that declares any guard replaces its parent's whole set. `squish_when false`
+  clears it, in that class and for its subclasses.
+- Per method, `when:` takes one guard, an Array of them, or `false`, and replaces the class's guards for that method:
+
+  ```ruby
+  squish :call, when: [Guards.blank(:document), Guards.unrecognized_lines(:document, known: KNOWN)]
+  squish :call, when: false    # no guards for this method, whatever the class declares
+  ```
+
+The debug log says which guard sent a call to the LLM, and never the input:
+`InvoiceParser#call -> LLM (guard: unrecognized_lines :document)`. A block is named by where it was written.
+
+A guarded call is routed like any `squish_when` call, so [apprentice mode](apprentice.md) starts no shadow run for it.
+Guards check the *input* before the hardened path runs; the schema (and `squish_validate`) check what it returns
+afterwards.
+
 ## Entry points
 
 Squish methods other than `call` with `squish`, optionally overriding the class-level settings per method:
@@ -109,7 +175,7 @@ end
 - `model:` or `escalation:`, `provider:`, `params:` (generation params), and `cache:` (prompt caching); see [Configuration](configuration.md)
 - `harness:` (see [Harnesses](harnesses.md), including your own)
 - `max_total_output_tokens:` and `max_total_input_tokens:` (see [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets))
-- `when:`, a predicate proc
+- `when:`, a guard, an Array of guards, or `false` (see [Guarding a hardened path](#guarding-a-hardened-path))
 - `validate:` and `fallback:` (see [Failure handling](failures.md))
 - `sanitize:` (see [Sanitizing inputs](inputs.md#sanitizing-inputs)), `apprentice_mode:` (see
   [Apprentice mode](apprentice.md)), `call_id:` (see

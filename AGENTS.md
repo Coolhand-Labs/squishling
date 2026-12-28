@@ -101,6 +101,17 @@ Flag any change that breaks one of these; they are behavior contracts, not style
     does), `squish_fallback` (absorbs `LLMError`, a `RateLimitError` included, never a
     `ConfigurationError`), the token budget, and `squawk`. Squishling core never inspects a provider's status,
     code, or message; it sees only the adapter's error classes.
+- **Guards route before the hardened path, and say which one fired.** `squish_when` takes a block, callables, or both
+  (`squish_when false` clears), and a method's `when:` takes one, an Array, or `false`: a guard gets the method's
+  inputs as keywords (`Guards.fires?`: a Proc runs on the instance, any other callable is `call`ed) and a truthy one
+  sends the call to the LLM. Declarations in one class stack in order, the first truthy one routes
+  (`Definition#firing_guard`), the nearest class that declares any replaces its parent's whole set
+  (`squishling_guards`), a method's `when:` replaces the class's (`false` is `[]`), and a bare `squish_when` is a
+  `ConfigurationError`. Squishling never wraps a guard's exceptions. The debug log names the guard that fired
+  (`Guards.reason`: a built-in's label, a block's source location), never the input's value. The built-ins
+  (`Squishling::Guards.blank`, `.unrecognized_lines`) check their arguments when declared, with errors that name the
+  position, never a value, and `unrecognized_lines` fails closed on a non-String; `Squishling.verify` checks each guard's
+  keywords or input name without running it. Apprentice mode treats a guarded call like any routed call: no shadow run.
 - **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
   schema and typed exactly like LLM results.
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
@@ -439,7 +450,8 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `cache:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
-`output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
+`output_schema`, `squish_when` (stackable; takes a block, guards, or `false`; `squish`'s `when:` takes one, an Array, or `false`),
+`Squishling::Guards` (`blank`, `unrecognized_lines`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
 `squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
 `path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
