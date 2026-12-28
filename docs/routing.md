@@ -22,7 +22,7 @@ A squished call takes the hardened path unless one of these sends it to the LLM:
 
 | Trigger | Declared where | Decided |
 |---|---|---|
-| A `squish_when` (or `when:`) guard is truthy | class, or per method | before the implementation runs, see [Guarding a hardened path](#guarding-a-hardened-path) |
+| A `squish_when` (or `when:`) guard is truthy | class, or per method | before the hardened path runs, see [Guarding a hardened path](#guarding-a-hardened-path) |
 | The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when the implementation gives up |
 | `squish!` | inside the method, e.g. in a `rescue` | after the implementation has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
 | `squish_rescue` | class | when the implementation raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
@@ -91,7 +91,7 @@ Net Payable: 15,354.05 USD
 ```
 
 A **guard** is a callable that gets the method's inputs as keywords (like a `squish_when` block) and is truthy when the
-call should go to the LLM instead of the hardened path. `squish_when` takes a block, guards, or both, and
+call should go to the LLM instead of the [hardened path](#hardening-a-path). `squish_when` takes a block, guards, or both, and
 declarations stack:
 
 ```ruby

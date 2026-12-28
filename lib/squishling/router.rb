@@ -64,7 +64,7 @@ module Squishling
       private
 
       # Sends the call down one path: to the LLM when squish is truthy (the guard that routed it, see Guards), else
-      # through the implementation, on definition.
+      # through the hardened path, on definition.
       # Called again on the champion when an experiment's challenger failed, so the frame starts over.
       def route(frame, definition, impl, squish)
         frame.definition = definition
