@@ -26,7 +26,7 @@ GEM
       bigdecimal (~> 3.1)
       herb (~> 0.11)
       prism (~> 1.9)
-    faraday (2.15.1)
+    faraday (2.17.0)
       faraday-net_http (>= 2.0, < 3.6)
       json
       logger
@@ -42,7 +42,7 @@ GEM
     herb (0.12.0-aarch64-linux-gnu)
     herb (0.12.0-x86_64-darwin)
     herb (0.12.0-x86_64-linux-gnu)
-    json (3.2.0)
+    json (3.3.2)
     json_schemer (2.5.0)
       bigdecimal
       hana (~> 1.3)
@@ -53,7 +53,7 @@ GEM
     logger (1.7.0)
     marcel (2.1.0)
     multipart-post (2.4.1)
-    net-http (0.10.0)
+    net-http (0.11.1)
       net-protocol (>= 0.3.0)
       uri (>= 0.11.1)
     net-protocol (0.4.0)
@@ -107,7 +107,7 @@ GEM
       lint_roller (~> 1.1)
       rubocop (~> 1.92)
     ruby-progressbar (1.13.0)
-    ruby_llm (2.2.3)
+    ruby_llm (2.3.0)
       base64
       faraday (>= 1.10.0, != 2.0.0)
       faraday-multipart (>= 1)
@@ -126,13 +126,13 @@ GEM
     unicode-display_width (3.3.0)
       unicode-emoji (~> 4.3)
     unicode-emoji (4.3.0)
-    uri (1.1.2)
+    uri (1.1.4)
     webmock (5.1.0)
       addressable (>= 2.8.0)
       crack (>= 0.4.6)
       diff-lcs (>= 1.3, < 3)
       hashdiff (>= 0.4.0, < 2.0.0)
-    zeitwerk (2.8.3)
+    zeitwerk (2.8.4)
 
 PLATFORMS
   aarch64-linux
@@ -150,7 +150,7 @@ DEPENDENCIES
   rubocop (~> 1.93)
   rubocop-performance (~> 1.23)
   rubocop-rspec (~> 3.11)
-  ruby_llm (~> 2.2)
+  ruby_llm (~> 2.3)
   simplecov
   squishling!
   webmock (~> 5.1)
@@ -165,7 +165,7 @@ CHECKSUMS
   crack (1.0.1) sha256=ff4a10390cd31d66440b7524eb1841874db86201d5b70032028553130b6d4c7e
   diff-lcs (1.6.2) sha256=9ae0d2cba7d4df3075fe8cd8602a8604993efc0dfa934cff568969efb1909962
   exhale (0.2.0) sha256=e8b0373c2cea10f7b2261b2335a12fbf30d9fc4f000f96d66cdc9cca025e29e1
-  faraday (2.15.1) sha256=8708154deda739c5e86cc42b74960e23e8491fce0eba9e11639a6a34b1ac288f
+  faraday (2.17.0) sha256=03133b59bf91442cc161eca7300b5c923024d2f67100b651baf584ce3d6c081d
   faraday-multipart (1.2.0) sha256=7d89a949693714176f612323ca13746a2ded204031a6ba528adee788694ef757
   faraday-net_http (3.5.0) sha256=2e7094c34e38754ee048cc3df47376f8657005d9375f8473bce1c3b526a22e36
   faraday-retry (2.4.0) sha256=7b79c48fb7e56526faf247b12d94a680071ff40c9fda7cf1ec1549439ad11ebe
@@ -175,14 +175,14 @@ CHECKSUMS
   herb (0.12.0-aarch64-linux-gnu) sha256=098aa7d0ca1880a9333efde375ac885c448fb7f0776af239d9389bb6c24ec69f
   herb (0.12.0-x86_64-darwin) sha256=37db06f3ea596de26729540173c27b22b668a14841c19f06661fdd6d24df0ac1
   herb (0.12.0-x86_64-linux-gnu) sha256=c036c80cce9bfcb38917cc23ce774ac52fbdb5e97426d10d5c11407b51318b2a
-  json (3.2.0) sha256=4a4e222a9ee6ffb296ab3171b6b39d85fec83afc4e7b57eee17edf68c74aec87
+  json (3.3.2) sha256=c0bb984ea82012f44b89384d10769b0898030c1068acc5f1cd1b4f2d7ff17759
   json_schemer (2.5.0) sha256=2f01fb4cce721a4e08dd068fc2030cffd0702a7f333f1ea2be6e8991f00ae396
   language_server-protocol (3.17.0.6) sha256=5ef2c0c138f8267e1bc631d3328347d354f96724b0af22f2c79516120443b7f0
   lint_roller (1.1.0) sha256=2c0c845b632a7d172cb849cc90c1bce937a28c5c8ccccb50dfd46a485003cc87
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   marcel (2.1.0) sha256=f8b0327111dc7e516331eeefe052e981ce50e2bd826c1042a53cdf047fcc3512
   multipart-post (2.4.1) sha256=9872d03a8e552020ca096adadbf5e3cb1cd1cdd6acd3c161136b8a5737cdb4a8
-  net-http (0.10.0) sha256=1a2ff6e37a05724973c43f2bf7bf105f59c36a4cd0a7e9b1c021a0a566987c27
+  net-http (0.11.1) sha256=2d9b4c8547220c22943efa35447b324a8f84151a98a15159ff62f608981aac48
   net-protocol (0.4.0) sha256=f9f90c8c6f64794a45160bf422177a336db12809de3beeeaa26b88fcd2e8c853
   ostruct (0.6.3) sha256=95a2ed4a4bd1d190784e666b47b2d3f078e4a9efda2fccf18f84ddc6538ed912
   parallel (2.3.0) sha256=f75a3e904101ce6a1ccb6b8dc800cbafd42166d83330192438dcf29395167a6f
@@ -204,7 +204,7 @@ CHECKSUMS
   rubocop-performance (1.27.0) sha256=eeeb1374d062a368ee1c787b70eb0b0cc4b184cb1f8565f424760946146d61ce
   rubocop-rspec (3.11.0) sha256=3be37ecf0330634f4e53e0491ed71424daf004e33120bb6c7c5e17d67267c091
   ruby-progressbar (1.13.0) sha256=80fc9c47a9b640d6834e0dc7b3c94c9df37f08cb072b7761e4a71e22cff29b33
-  ruby_llm (2.2.3) sha256=a3b1ceccebde2894ca99e8b4d00a6329604f8481c78e7236526648a744c428fd
+  ruby_llm (2.3.0) sha256=f636b8b055db35cdc98985af8ec59776e52711579acc8f4f6eb18d34fd1e0bfb
   schematist (1.1.0) sha256=905d8f0286830926e77e0d631bee325ee741c4b99640bc99735593b40ba73e7b
   simplecov (1.3.3) sha256=a24750402d426b580bcc84f65058b2e290bbc230b90122dbadc685af81a3a427
   simpleidn (0.3.0) sha256=12ca730bed2f3db04d11e9bfd1bca3e11fb37f55b21eb2e9793fb5814bf54d03
@@ -213,9 +213,9 @@ CHECKSUMS
   timeout (0.6.1) sha256=78f57368a7e7bbadec56971f78a3f5ecbcfb59b7fcbb0a3ed6ddc08a5094accb
   unicode-display_width (3.3.0) sha256=4b7aa66a4b11db50f6f7e98411215cd0dd10eaecb665d36eec5bcacb3fa0b613
   unicode-emoji (4.3.0) sha256=11c02fa73290378c066bb0562cd4c87d8e1b706fbbe0059ca12746a4244de8ce
-  uri (1.1.2) sha256=89292e98eabbef6248b0a0ed5e7e398e152f83f17560023a6d94a7f492b169fb
+  uri (1.1.4) sha256=06e7fcaad4d0798128e6e083cd41f73fcfcc2e287b69bbcdabd8a61b01dc5099
   webmock (5.1.0) sha256=d4d7928fb967d85dee6180c26a7e671424ca8f26e2d37341555ae680ae5aac17
-  zeitwerk (2.8.3) sha256=2c85125a8467ce069e20123d1e709a08955c9d29c118c25b46b7b7fafdbb92e5
+  zeitwerk (2.8.4) sha256=f400b6ff8361e23f594b17853d8a122a18a48666c8e7f68213db426b3b2681d2
 
 BUNDLED WITH
   4.0.7
