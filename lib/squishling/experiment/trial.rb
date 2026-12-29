@@ -185,7 +185,7 @@ module Squishling
       # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
       # call is known to differ or not before it runs.
       def route(impl, &)
-        champion_squish = @champion.squish?(@receiver, @inputs)
+        champion_squish = @champion.firing_guard(@receiver, @inputs)
         challenger_squish = challenger_squish?(champion_squish)
         plan(champion_squish, challenger_squish)
         return yield(@champion, impl, champion_squish) if @arm == :champion
@@ -219,7 +219,7 @@ module Squishling
       # Which differences between the arms are known before the call runs: how it is routed, and, when both run an
       # implementation, which one.
       def plan(champion_squish, challenger_squish)
-        @routes_differ = champion_squish != challenger_squish
+        @routes_differ = !champion_squish != !challenger_squish
         @implementation_differs = !@routes_differ && !champion_squish && !@experiment.challenger.implementation.nil?
       end
 

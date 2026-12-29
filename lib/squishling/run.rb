@@ -4,7 +4,7 @@ module Squishling
   # One squished call, as a harness sees it (see Harness::Base): the primitives that ask the model for outputs,
   # and everything they do for free: model, provider, and params resolution, schema and squish_validate checks,
   # retries in the same chat, escalation, squawk reports, and Squishling's own errors when attempts run out.
-  # Each returns typed results, the same type as the deterministic path.
+  # Each returns typed results, the same type as the hardened path.
   #
   # A stage is the attempts of one escalation step (a model with its attempts:), as an Array of
   # ModelPath::Step. Primitives take stages, or anything that declares one (a model name or a step Hash).

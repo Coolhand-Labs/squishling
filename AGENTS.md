@@ -4,7 +4,7 @@ Rules for any agent (or human) working in this repo. `CLAUDE.md` imports this fi
 
 ## What this gem is
 
-Squishling makes Ruby classes *elastic*: a squished method either runs its Ruby implementation or sends
+Squishling makes Ruby classes *elastic*: a squished method takes its hardened path (your code, no model call) or sends
 its inputs through an LLM (through an adapter: [RubyLLM](https://rubyllm.com), any OpenAI-compatible endpoint, or your
 own), returning a strict-schema-validated,
 typed result. Both paths must return the same type — that contract is the whole point of the gem.
@@ -54,6 +54,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   sets `additionalProperties: false`, at the root, in nested properties, `items`, `$defs`/`definitions`, union branches,
   and every `$ref` target, as a `ConfigurationError` naming JSON paths, never values (`Squishling.verify` reports it too).
   An object with no `properties` (a free-form map) isn't covered.
+  Before any of that, `Schema::Structure` refuses a keyword that holds the wrong kind of value (`properties: "x"`,
+  `items: 5`, `anyOf` that isn't a list) as a `ConfigurationError` naming the JSON path, never the value, so a raw
+  schema doesn't reach json_schemer's own `NoMethodError`; a `$ref` target is checked the same way as it is resolved,
+  and a parse error json_schemer still raises for a keyword nothing walks to (`Structure.guarding`, around the build
+  and ref resolution only) becomes a `ConfigurationError` naming the error's class, never its message.
 - **Adapters are the only code that talks to a provider.** An adapter (`Adapter::Base`, `#complete(request)`) is
   stateless: Squishling owns the conversation, validation, retries, and escalation. It raises `ConfigurationError`
   (never retried) or `LLMError`; any other exception propagates unwrapped. A provider's own message, response body,
@@ -101,7 +106,21 @@ Flag any change that breaks one of these; they are behavior contracts, not style
     does), `squish_fallback` (absorbs `LLMError`, a `RateLimitError` included, never a
     `ConfigurationError`), the token budget, and `squawk`. Squishling core never inspects a provider's status,
     code, or message; it sees only the adapter's error classes.
-- **Same type from both paths.** Deterministic returns (and fallback returns) are validated against the
+- **Guards route before the hardened path, and say which one fired.** `squish_when` takes a block, callables, or both
+  (`squish_when false` clears), and a method's `when:` takes one, an Array, or `false`: a guard gets the method's
+  inputs as keywords (`Guards.fires?`: a Proc runs on the instance, any other callable is `call`ed) and a truthy one
+  sends the call to the LLM. Declarations in one class stack in order, the first truthy one routes
+  (`Definition#firing_guard`), the nearest class that declares any replaces its parent's whole set
+  (`squishling_guards`), a method's `when:` replaces the class's (`false` is `[]`), and a bare `squish_when` is a
+  `ConfigurationError`. Squishling never wraps a guard's exceptions. The debug log names the guard that fired
+  (`Guards.reason`: a built-in's label, a block's source location), never the input's value. The built-ins
+  (`Squishling::Guards.unrecognized_lines`, `.unknown_keys`, `.violates`, `.unexpected_type`) check their arguments
+  when declared, with errors that name the position, never a value, and fail closed on a missing or unreadable
+  input, or a `known:` pattern that runs out of time (`Guards::MATCH_TIMEOUT`, per pattern and line, on a copy of the
+  Regexp unless it has a timeout of its own; the warning names the guard, never the line);
+  `Squishling.verify` checks each guard's
+  keywords or input name without running it. Apprentice mode treats a guarded call like any routed call: no shadow run.
+- **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
   schema and typed exactly like LLM results.
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
   don't enforce strict mode; Squishling's own `json_schemer` validation is the guarantee. Conditional keywords
@@ -152,7 +171,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   app hands it the answer a person chose and, if it likes, the apprentice's result it kept from a report, so Squishling
   reads no output for it (see the outer-loop agent bullet). That is the app's own disclosure and is never gated by
   `report_baseline_output:`/`config.apprentice_report_baseline_output` (the call names no definition, and where the
-  person kept the Ruby answer `chosen` is that answer), so an app that opted a method out passes `record_outcome` only
+  person kept the hardened answer `chosen` is that answer), so an app that opted a method out passes `record_outcome` only
   what it means to share. Error
   messages and `config.logger` lines carry parse positions and schema paths, never the response itself (the
   documented exceptions are model-chosen extra key names, which `InvalidOutputError#error_details` tags
@@ -166,16 +185,16 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   The RubyLLM adapter's `keep_cause: true` is the developer's opt-in to the original; core never touches `cause`.
   Transport errors that carry no body may stay as the cause.
 - **Apprentice mode never changes what the caller gets.** With `apprentice_mode:` (class, method; `config.apprentice_report`
-  and `config.apprentice_runner`), a call that the Ruby implementation answered returns that result, and `Apprentice.shadow`
+  and `config.apprentice_runner`), a call that the implementation answered returns that result, and `Apprentice.shadow`
   also runs the LLM path (`Invoker` directly, never `invoke_llm`, so `squish_fallback` is not used). It doesn't run after
-  `squish_when` routed the call, after `squish!`, when the Ruby path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
+  `squish_when` routed the call, after `squish!`, when the hardened path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
   shadow run, the developer's own `when:`/`compare:`/`key:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
   `error:` and a log warning, never to the caller. This is a deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
   background runner logs them), and so do `Squishling::Testing`'s errors (a background run holds them for the next
   `Apprentice.drain`, which `Testing.reset!` calls). The request is built (`Invoker#prepare`: purpose procs, payload) and
   a declared `call_id:` resolved on the caller's thread before the job is handed to the runner. On a non-inline runner
-  the Ruby result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
+  the hardened result and the inputs are copied there too (the inputs' Hashes, Arrays, Sets, and Strings; other objects and
   the receiver are shared live), so the job's `compare:`/`key:`/`squish_validate`/`include_when:`/report never see what the
   caller changes after returning. The job pushes its own `:llm` Router frame (`Router.within`) on whatever thread runs
   it. Unlike sample workers, `Apprentice::ThreadRunner` threads enter the Rails executor, since the caller isn't
@@ -184,14 +203,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   is checked (`Definition#apprentice_fingerprint`, digested by `Experiment.fingerprint` as a challenger's is; built inside
   the shadow run, so a skipped call never pays for it), in `squawk` metadata and an outer-loop agent's `Call`; a
   served call of the method has none. An outer-loop agent that
-  responds to `apprentice(review)` gets an `Apprentice::Review`: the Ruby result as JSON data (nil under `report_baseline_output: false`, method over class over `config.apprentice_report_baseline_output`, which keeps the Ruby result from every agent), the
+  responds to `apprentice(review)` gets an `Apprentice::Review`: the hardened result as JSON data (nil under `report_baseline_output: false`, method over class over `config.apprentice_report_baseline_output`, which keeps the hardened result from every agent), the
   verdict, the `key:` outcome, the run's tags, settings summary, request ids, both latencies, tokens, and the declared
   `goal:` (never part of the fingerprint), and only the
   class of any error (an `InvalidOutputError` carries the output), never the model's output. The Coolhand outer-loop agent sends it as feedback by `client_unique_id` when the gem supports one,
   and, with `experiment_service`, as a shadow test (`CoolhandExperiments#shadow_exposure`): a `traffic_mode: "shadow"`
   registration once per process and fingerprint (with the `goal` at its top level, as an experiment's registration has
   its `goal:`; the key is left out when none is declared), then one exposure per shadow run, a failed one included, with the
-  Ruby result as a top-level `baseline_output` capped at `ExperimentPayloads::MAX_BASELINE_OUTPUT_BYTES` (dropped, and
+  hardened result as a top-level `baseline_output` capped at `ExperimentPayloads::MAX_BASELINE_OUTPUT_BYTES` (dropped, and
   flagged `baseline_output_truncated`, above it).
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared
   once per method, frozen) tests one challenger against the method as declared (the champion). The challenger is a
@@ -276,7 +295,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed
   by `squish_fallback`, and it never carries values, bytes, file names, or URLs
   (a sanitizer's own `reject.call` text is the developer's). A sanitizer's exceptions propagate, so nothing is sent.
-  The Ruby path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
+  The hardened path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
   and `max_files` and `max_total_file_bytes` as files are found, so an oversized or numerous input is refused without
   reading all of it (the file or collection that crosses a limit is read, at most one byte past the limit for a
@@ -345,7 +364,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   may derive from an input): the outer-loop agent's return value is ignored and the real response goes to Squishling's own
   caller, so `around`'s `Call`/`Usage` never carry output, and output still leaves only through `InvalidOutputError#raw`,
   `squawk`, an agent's deliberate `report`, and an apprentice's `report:`. The
-  `Call` also holds `call_id`/`request_id`/`apprentice`, and an outer-loop agent's optional `apprentice(review)` gets the Ruby
+  `Call` also holds `call_id`/`request_id`/`apprentice`, and an outer-loop agent's optional `apprentice(review)` gets the hardened
   result (see the apprentice bullet), never the model's output. An optional `outcome(outcome)` gets an
   `OuterLoopAgent::Outcome` when the app calls `Squishling.record_outcome(chosen:, request_id:, call_id:, apprentice:, person:)`
   (what a person did with an apprentice call: exactly one of the request an apprentice's report named or the call id
@@ -396,8 +415,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Harnesses don't add a second rescue path.** Every harness failure surfaces as `InvalidOutputError`
   (disagreements as its `DisagreementError` subclass, a spent budget as `BudgetExhaustedError`) or `LLMError`, so `squish_fallback` stays the only fallback.
 - **`squish_rescue` is `squish!` from a rescue, not a fallback.** It rescues only the errors it declares, only while
-  the Ruby implementation runs (`Router.run_ruby`, where `NotImplementedError` is rescued too), and hands off through
-  `Router.hand_off`, so the cause chain, `squish_fallback`, and the "only from the Ruby phase" rule are those of
+  the implementation runs (`Router.run_ruby`, where `NotImplementedError` is rescued too), and hands off through
+  `Router.hand_off`, so the cause chain, `squish_fallback`, and the "only from the implementation phase" rule are those of
   `squish!`. An error from `squish_when`, the LLM path, or the same call's `squish_fallback` is never rescued, and
   an error already handed off (`frame.handed_off`) propagates. Only `StandardError` classes can be declared, and a
   `Squishling::Error` is never rescued (a `ConfigurationError` must not reach the LLM or a fallback), nor is a
@@ -440,7 +459,8 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `cache:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
-`output_schema`, `squish_when`, `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
+`output_schema`, `squish_when` (stackable; takes a block, guards, or `false`; `squish`'s `when:` takes one, an Array, or `false`),
+`Squishling::Guards` (`unrecognized_lines`, `unknown_keys`, `violates`, `unexpected_type`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
 `squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
 `path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the

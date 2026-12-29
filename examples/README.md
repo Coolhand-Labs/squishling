@@ -7,14 +7,14 @@ configures a default escalation (its model, with 2 attempts) and runs the same s
 |---|---|
 | an experiment serves both arms the same result type, and reports each exposure | `squish_experiment` with `split_by`: a champion and a challenger arm, each exposure told to an outer-loop agent |
 | routing predicate sends unhardened input to the LLM | `squish_when`, DSL schema, nested typed results |
-| routing predicate keeps hardened input in Ruby | deterministic path, `result(...)` |
+| routing predicate keeps a call on the hardened path | hardened path, `result(...)` |
 | both paths return the same result class | the elastic contract |
 | NotImplementedError falls back to the LLM with squish_context | `NotImplementedError` fallback, `squish`, per-method schema, opt-in context |
 | raw JSON Schema hash output | raw strict JSON Schema |
 | optional fields keep null (not mentioned) distinct from [] (none) | `optional` (nullable) fields, typed nullable objects |
 | conditional (given) rules pass strict mode and are enforced locally | `given` conditionals kept out of the provider's strict schema, validated locally |
 | squish_validate rejection escalates to a fresh chat on the next step | `squish_validate`, a two-step `escalation:`, the escalation message |
-| squish! keeps well-formed input in Ruby | `squish!` with no failure: the deterministic path |
+| squish! keeps well-formed input on the hardened path | `squish!` with no failure: the hardened path |
 | squish! hands a failed Ruby parse to the LLM with the class source appended | `squish!` from a `rescue`, the error as context, `append_to_purpose` with the class source |
 | squishsum accepts two agreeing samples and squawk reports each attempt | `harness: :squishsum` with a custom `compare:`, two concurrent samples, the `squawk` hook's output, `model`, and `usage` metadata from a real provider |
 | judged_squishsum samples concurrently and a chat judge picks a candidate | `harness:` concurrent samples, `compare:`, a dedicated chat `judge:` |
@@ -89,7 +89,7 @@ assertions read only that, never the model's wording.
 | split_by keeps each unit on one arm, and both arms return the same result class | `split_by`, a prompt challenger (`append_to_purpose:`), stable assignment, real token counts and latency on each exposure, request tags, squawk's `arm:` |
 | a challenger's narrower enum is the one its answer is held to | `output_schema_override` redeclaring an enum: the request with the challenger's schema succeeds, and its answer stays inside the narrower enum |
 | a squishsum challenger's two samples are counted on its exposure | a `harness:` challenger: two sample requests on one exposure |
-| squish: true sends the model a call the champion answers in Ruby | `squish: true`: the champion's Ruby result and the challenger's model result, the same result class |
+| squish: true sends the model a call the champion answers on the hardened path | `squish: true`: the champion's hardened result and the challenger's model result, the same result class |
 | a failing challenger reverts to the champion, which asks the model | `implementation:` and `revert_on:`: `reverted`, the error's class and message, squawk's `rescued:` |
 | the kill switch and a closed window send every call to the champion, unreported | `config.experiments_enabled = false`, a window that has ended, `experiment_ended`, and `squawk_on_end:` |
 

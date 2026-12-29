@@ -2,9 +2,9 @@
 
 module Squishling
   module Apprentice
-    # One shadow run: the LLM path of a call whose Ruby result the caller already has. Starts on the caller's thread
+    # One shadow run: the LLM path of a call whose hardened result the caller already has. Starts on the caller's thread
     # (when:, then the request is built, so the instance's state is read before the caller moves on; on a background
-    # runner the Ruby result and the inputs are copied too, since the caller may change them), and the rest (the
+    # runner the hardened result and the inputs are copied too, since the caller may change them), and the rest (the
     # requests, validation, compare:, key:, the report) runs as a job on the configured runner. The receiver is the
     # caller's own object, so the job reads it live (as it reads its state in include_when:, compare:, key:, and
     # squish_validate).
@@ -58,8 +58,8 @@ module Squishling
         @inputs = PlainCopy.of(@inputs, @definition.label)
       end
 
-      # A copy of the Ruby result the caller can't reach: a typed result's nested arrays and hashes stay mutable, and a
-      # background job reads it after the call returned. Built like the original (a typed result of the schema).
+      # A copy of the hardened result the caller can't reach: a typed result's nested arrays and hashes stay mutable,
+      # and a background job reads it after the call returned. Built like the original (a typed result of the schema).
       def snapshot(ruby)
         schema = @definition.schema
         schema ? schema.build(Schema.plain(ruby), squished: false) : ruby
@@ -178,7 +178,7 @@ module Squishling
           tokens: (invoker.tokens if request_ids.any?), occurred_at: finished_at }
       end
 
-      # The Ruby result as plain data, unless report_baseline_output: false (the method's, else the class's, else
+      # The hardened result as plain data, unless report_baseline_output: false (the method's, else the class's, else
       # config.apprentice_report_baseline_output) keeps it in the process.
       def baseline
         shared = @settings.fetch(:report_baseline_output) { Squishling.config.apprentice_report_baseline_output }

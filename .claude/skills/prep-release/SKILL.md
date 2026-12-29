@@ -41,7 +41,7 @@ what an individual PR's diff already contains.
      repo's style/conventions, does the PR description read as complete
      work rather than a stub or "WIP, not ready" note.
    - **Risk** (High/Medium/Low): does it touch the routing core or the
-     elastic path (`lib/squishling/router.rb`, `wrapper.rb`,
+     LLM path (`lib/squishling/router.rb`, `wrapper.rb`,
      `definition.rb`, `invoker.rb`), schema/result handling
      (`schema.rb`, `result.rb`), the error taxonomy (`errors.rb`), or the
      gemspec's runtime dependencies — weight those higher regardless of
@@ -304,7 +304,7 @@ rule `/loop-review` uses for stuck findings.
    script, including each script's scenario tally. A script that exits
    non-zero with a key present is a real failure and should be
    investigated before continuing to Phase 5 — it means this release
-   would ship with a broken elastic path for that provider.
+   would ship with a broken LLM path for that provider.
 
 ## Phase 5: Open the release-prep PR, report everything
 

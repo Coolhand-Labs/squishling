@@ -1,6 +1,6 @@
 # Measuring token spend
 
-A squished path costs tokens on every call. A Ruby path costs engineer time once, plus upkeep. Measuring the
+A squished path costs tokens on every call. A hardened path costs engineer time once, plus upkeep. Measuring the
 first tells you when the second is worth paying.
 
 ## What Squishling gives you
@@ -23,8 +23,8 @@ token cost  =  calls × (input tokens × input price + output tokens × output p
 code cost   =  time to write it  +  upkeep  (new cases, format changes, on-call)
 ```
 
-Write the Ruby when the token cost keeps exceeding the code cost, and narrow `squish_when` so only the inputs
-Ruby can't handle still go to the LLM. See [Hardening a path](routing.md#hardening-a-path). If the token cost
+Harden the path when the token cost keeps exceeding the code cost, and narrow `squish_when` so only the inputs
+the hardened path can't handle still go to the LLM. See [Hardening a path](routing.md#hardening-a-path). If the token cost
 stays small, the debt you haven't taken on is cheaper than the code.
 
 ## Tools
@@ -77,7 +77,7 @@ reported once, with `metadata[:stopped]` set (`:budget` or `:disagreement`) and 
 it with empty counts; check `metadata[:stopped]` to count it apart from an attempt.
 
 Each line carries the `"Class#method"` that made the call, so grouping by label gives you tokens per squishling. A call
-that stays in Ruby makes no LLM request and never reaches the hook, so a label that stops appearing is a path that has
+that takes the hardened path makes no LLM request and never reaches the hook, so a label that stops appearing is a path that has
 been hardened. You can also set the hook per class (`squishling squawk: ...`) or per method. See
 [Observing every attempt](failures.md#observing-every-attempt-squawk) for every keyword and the rules for exceptions.
 Under a [harness](harnesses.md), including a [custom one](harnesses.md#custom-harnesses), every sample and judge

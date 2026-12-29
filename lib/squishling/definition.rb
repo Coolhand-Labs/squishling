@@ -20,7 +20,7 @@ module Squishling
     attr_reader :klass, :name, :call_context, :handed_off, :apprentice_run
 
     def initialize(klass:, name:, purpose: nil, append_to_purpose: nil, output_schema: nil, model: nil,
-      provider: nil, params: nil, cache: nil, harness: nil, predicate: nil, fallback: nil, validator: nil,
+      provider: nil, params: nil, cache: nil, harness: nil, guards: nil, fallback: nil, validator: nil,
       sanitizer: nil, squawk: nil, squawk_on: nil, budget: nil, apprentice: nil, call_id: nil, call_context: {},
       handed_off: false)
       @klass = klass
@@ -33,7 +33,7 @@ module Squishling
       @params = params
       @cache = cache
       @harness = harness
-      @predicate = predicate
+      @guards = guards
       @fallback = fallback
       @validator = validator
       @sanitizer = sanitizer
@@ -47,7 +47,7 @@ module Squishling
       @apprentice_run = false
     end
 
-    # This definition with one call's overrides on top. The output schema, predicate, fallback, and validator
+    # This definition with one call's overrides on top. The output schema, guards, fallback, and validator
     # can't be overridden: the call must still return the method's result type.
     def for_call(purpose: nil, append_to_purpose: nil, context: nil, model: nil, escalation: nil,
       provider: nil, params: nil, cache: nil, harness: nil, max_total_output_tokens: nil,
@@ -200,24 +200,23 @@ module Squishling
       !(@apprentice.nil? || @apprentice == false)
     end
 
-    # The squish_when predicate: the method's, else the class's.
-    def predicate
-      @predicate || klass.squishling_predicate
+    # The routing guards (see Guards): the method's when:, else the class's squish_when. An empty list is no guards.
+    def guards
+      @guards.nil? ? klass.squishling_guards : @guards
     end
 
-    # Whether the method has a Ruby implementation (otherwise every call goes to the LLM).
+    # Whether the method has an implementation (otherwise every call goes to the LLM).
     def implemented?
       !Wrapper.implementation(klass.instance_method(name)).nil?
     end
 
-    def squish?(receiver, inputs)
-      return false unless predicate
-
-      receiver.instance_exec(**inputs, &predicate) ? true : false
+    # The first guard that sends this call to the LLM, or nil when the hardened path takes it.
+    def firing_guard(receiver, inputs)
+      guards.find { |guard| Guards.fires?(guard, receiver, inputs) }
     end
 
-    # Runs the elastic path. When the LLM fails (InvalidOutputError or LLMError) and a fallback is
-    # declared, the fallback's return value is used instead, coerced like a deterministic return.
+    # Runs the LLM path. When the LLM fails (InvalidOutputError or LLMError) and a fallback is
+    # declared, the fallback's return value is used instead, coerced like a hardened return.
     # supplied is the CallId::Handle that gave the call its id (Squishling.with_call_id), told the accepted request.
     def invoke_llm(receiver, inputs, call_id: nil, supplied: nil)
       Invoker.new(self, receiver, inputs, call_id: call_id_for(receiver, inputs, call_id), supplied:).call
@@ -229,14 +228,14 @@ module Squishling
       coerce(receiver.instance_exec(e, **inputs, &handler)).tap { @trial&.fallback_answered! }
     end
 
-    # Deterministic and fallback return values: with an output_schema, every value is validated and
+    # Hardened-path and fallback return values: with an output_schema, every value is validated and
     # typed like an LLM result. Without one, the value passes through untouched.
     def coerce(value)
       schema ? build_result(value, squished: false) : value
     end
 
     # A result of this schema's own class passes through; any other result is re-validated via to_h, against the
-    # schema a Ruby result is checked against (see Experiment::Arms#result_schema).
+    # schema a hardened result is checked against (see Experiment::Arms#result_schema).
     def build_result(attrs, squished:)
       raise ConfigurationError, "#{label} has no output_schema" unless schema
       return attrs if schema.result_class && attrs.is_a?(schema.result_class)

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Squishling
-  # Decides, per call, whether a squished method runs its Ruby implementation or the LLM.
+  # Decides, per call, whether a squished method runs its implementation or the LLM.
   module Router
     # One squished call in progress. `phase` is :routing (deciding, e.g. running squish_when), :ruby (running
     # the implementation), or :llm (on the LLM path, including any fallback); `handed_off` records that squish!
@@ -26,7 +26,7 @@ module Squishling
         begin
           # An experiment picks the arm, and which definition and implementation answer the call (see Experiment).
           frame.trial = Experiment::Trial.start(frame, outer_trial(frame), [args, kwargs, block])
-          return route(frame, definition, impl, definition.squish?(receiver, frame.inputs)) unless frame.trial
+          return route(frame, definition, impl, definition.firing_guard(receiver, frame.inputs)) unless frame.trial
 
           frame.trial.run(impl) { |arm, arm_impl, squish| route(frame, arm, arm_impl, squish) }
         ensure
@@ -63,13 +63,14 @@ module Squishling
 
       private
 
-      # Sends the call down one path: to the LLM when squish is true, else through the implementation, on definition.
+      # Sends the call down one path: to the LLM when squish is truthy (the guard that routed it, see Guards), else
+      # through the hardened path, on definition.
       # Called again on the champion when an experiment's challenger failed, so the frame starts over.
       def route(frame, definition, impl, squish)
         frame.definition = definition
         frame.phase = :routing
         frame.handed_off = false
-        return route_to_llm(frame, definition, "predicate") if squish
+        return route_to_llm(frame, definition, Guards.reason(squish)) if squish
 
         run_ruby(frame, definition, frame.receiver, impl)
       end
@@ -104,8 +105,8 @@ module Squishling
       else
         ruby_seconds = Apprentice.clock - started
         definition.coerce(value).tap do |result|
-          # The Ruby path answered (not squish!, not a rescue), so an apprentice may run the LLM alongside it: once, for
-          # the outermost call, not again for each call the method makes to itself.
+          # The hardened path answered (not squish!, not a rescue), so an apprentice may run the LLM alongside it: once,
+          # for the outermost call, not again for each call the method makes to itself.
           shadow(frame, definition, result, ruby_seconds)
         end
       end
@@ -133,7 +134,7 @@ module Squishling
         frame.phase = previous
       end
 
-      # Hands a call the Ruby path answered to its apprentice (see Apprentice), unless squish! answered it, or it is
+      # Hands a call the hardened path answered to its apprentice (see Apprentice), unless squish! answered it, or it is
       # nested in another call of the same method.
       def shadow(frame, definition, result, ruby_seconds)
         return if frame.handed_off || frame.trial || nested?(frame)
@@ -153,10 +154,10 @@ module Squishling
         Thread.current[FRAMES_KEY] ||= []
       end
 
-      # The call in progress that this one is part of, which runs its Ruby implementation without routing again:
+      # The call in progress that this one is part of, which runs its implementation without routing again:
       # a subclass override's `super` (entered through an ancestor's wrapper), or a call made while deciding or on
-      # the LLM path (squish_when, squish_fallback, a purpose proc). Only recursion from the Ruby
-      # implementation itself is a new call, routed on its own.
+      # the LLM path (squish_when, squish_fallback, a purpose proc). Only recursion from the hardened path
+      # itself is a new call, routed on its own.
       def enclosing_frame(receiver, name, wrapper)
         frame = frames.reverse_each.find do |candidate|
           candidate.receiver.equal?(receiver) && candidate.definition.name == name

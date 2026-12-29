@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
 module Squishling
-  # Apprentice mode: a squished method returns its Ruby result, and the LLM runs alongside it on the same inputs (every
-  # call, or those its when: picks), so how well the model does against a mature implementation can be measured before
-  # it is trusted with any traffic. The two typed results are compared (compare:, or exact equality) and handed to the
-  # report hook, and to the outer-loop agent when it takes reviews (the Coolhand outer-loop agent sends the Ruby result
-  # as feedback on the request that produced the LLM's). See docs/apprentice.md.
+  # Apprentice mode: a squished method returns its hardened result, and the LLM runs alongside it on the same inputs
+  # (every call, or those its when: picks), so how well the model does against a mature implementation can be measured
+  # before it is trusted with any traffic. The two typed results are compared (compare:, or exact equality) and handed
+  # to the report hook, and to the outer-loop agent when it takes reviews (the Coolhand outer-loop agent sends the
+  # hardened result as feedback on the request that produced the LLM's). See docs/apprentice.md.
   #
   #   squishling apprentice_mode: { when: ->(**) { rand < 0.05 }, report: ->(match:, metadata:, **) { ... } }
   #
@@ -16,7 +16,7 @@ module Squishling
     KEYS = %i[when compare key report report_baseline_output goal].freeze
     # The keywords the report hook is called with (it gets those it declares, see KeywordHook).
     REPORT_KEYWORDS = %i[ruby llm match outcome error inputs metadata].freeze
-    # What a shadow run's answer was next to the Ruby one's, when key: names the answer (see .outcome); a run that
+    # What a shadow run's answer was next to the hardened one's, when key: names the answer (see .outcome); a run that
     # failed (whatever ended it, so whenever the report's error: is set) is :apprentice_error.
     OUTCOMES = %i[same both_empty baseline_only apprentice_only different apprentice_error].freeze
     # The outcomes that count as a match when key: decides it (no compare:).
@@ -26,18 +26,18 @@ module Squishling
     # The arm an apprentice's requests are tagged with (see #experiment_key).
     ARM = :apprentice
 
-    # What an outer-loop agent's apprentice(review) is told: the call's result from the Ruby path (as plain JSON data;
-    # nil when report_baseline_output: false withholds it, see report_baseline_output), whether the LLM's matched it
-    # (nil when the LLM failed or compare: raised), the class of the error that ended the shadow run (nil when it
-    # completed; the class only, as an InvalidOutputError carries the model's output), and the request that produced
-    # the LLM's result (request_id, see OuterLoopAgent::Call; nil when there is none). Then, so the run can be reported
-    # as a paired exposure: its outcome by key: (nil without one), its experiment key and fingerprint (see
+    # What an outer-loop agent's apprentice(review) is told: the call's result from the hardened path (as plain JSON
+    # data; nil when report_baseline_output: false withholds it, see report_baseline_output), whether the LLM's matched
+    # it (nil when the LLM failed or compare: raised), the class of the error that ended the shadow run (nil when it
+    # completed; the class only, as an InvalidOutputError carries the model's output), and the request that produced the
+    # LLM's result (request_id, see OuterLoopAgent::Call; nil when there is none). Then, so the run can be reported as a
+    # paired exposure: its outcome by key: (nil without one), its experiment key and fingerprint (see
     # Definition#apprentice_tags; nil when they couldn't be built), settings (what the apprentice sends its requests
-    # with, as plain data, see Definition#apprentice_settings), the ids of every request it made, latency_ms (the
-    # shadow run; nil when it never started) and baseline_latency_ms (the Ruby path), tokens by kind (see TokenCount;
-    # nil when it made no request), when it ended (occurred_at), and whether the Ruby result may leave the process
-    # (report_baseline_output), and the apprentice's stated goal (goal: a String, or nil). Never the model's output.
-    # The later members default, so a Review built with the first seven alone (as before they were added) still builds.
+    # with, as plain data, see Definition#apprentice_settings), the ids of every request it made, latency_ms (the shadow
+    # run; nil when it never started) and baseline_latency_ms (the hardened path), tokens by kind (see TokenCount; nil
+    # when it made no request), when it ended (occurred_at), and whether the hardened result may leave the process
+    # (report_baseline_output), and the apprentice's stated goal (goal: a String, or nil). Never the model's output. The
+    # later members default, so a Review built with the first seven alone (as before they were added) still builds.
     Review = Data.define(:label, :call_id, :request_id, :model, :ruby, :match, :error, :outcome, :experiment,
       :fingerprint, :settings, :request_ids, :latency_ms, :baseline_latency_ms, :tokens, :occurred_at,
       :report_baseline_output, :goal) do
@@ -63,10 +63,10 @@ module Squishling
 
     # An apprentice_mode: setting, or nil to inherit: false (off), true (on, with the defaults), or a Hash of when:
     # (a Proc, evaluated against the instance with the inputs as keywords; truthy runs the LLM alongside),
-    # compare: (a Proc, evaluated against the instance with the Ruby and LLM results and the inputs as keywords;
+    # compare: (a Proc, evaluated against the instance with the hardened and LLM results and the inputs as keywords;
     # truthy for a match), key: (a Proc, evaluated against the instance with one result, giving its answer, which
     # classifies the run, see .outcome), report: (a callable taking keywords, see REPORT_KEYWORDS; false silences
-    # an inherited one), report_baseline_output: (true, or false to keep the Ruby result from every outer-loop
+    # an inherited one), report_baseline_output: (true, or false to keep the hardened result from every outer-loop
     # agent, see Review#ruby; config.apprentice_report_baseline_output when left out) and goal: (what decision the
     # shadow test informs, in prose, see Experiment.normalize_goal; sent to the outer-loop agent, never part of the
     # fingerprint). A nil value is the same as leaving the key out.
@@ -167,7 +167,7 @@ module Squishling
       LOCK.synchronize { (@held ||= []) << error }
     end
 
-    # How the LLM's answer compares with the Ruby one's, each what key: extracted from its result: :both_empty when
+    # How the LLM's answer compares with the hardened one's, each what key: extracted from its result: :both_empty when
     # neither has one, :baseline_only or :apprentice_only when only one does, else :same or :different (compared as
     # plain data, like two results). See .empty_answer?.
     def outcome(ruby_answer, llm_answer)
@@ -204,7 +204,7 @@ module Squishling
       !!defined?(Squishling::Testing::Error) && error.is_a?(Squishling::Testing::Error)
     end
 
-    # Called by the Router once a call's Ruby implementation returned its (validated) result, with the Router's
+    # Called by the Router once a call's hardened path returned its (validated) result, with the Router's
     # frame for the call: starts a shadow run when apprentice mode is on for the method and when: picks this call.
     def shadow(frame, definition, ruby, ruby_seconds)
       settings = definition.apprentice

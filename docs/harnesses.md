@@ -295,7 +295,7 @@ To check options against each other, define `def self.validate_options!(options,
 ### The run
 
 `call(run, **options)` gets a `Squishling::Run`: one squished call, with these primitives. Each returns typed
-results, the same type the deterministic path returns.
+results, the same type the hardened path returns.
 
 | Method | What it does |
 |---|---|

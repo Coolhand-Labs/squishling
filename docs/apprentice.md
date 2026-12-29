@@ -1,7 +1,7 @@
-# Apprentice mode: measure the LLM against your Ruby
+# Apprentice mode: measure the LLM against your hardened path
 
-You have a Ruby implementation you trust, and you want to know how well an LLM would do in its place before you let it
-answer a single real call. **Apprentice mode** runs both. The caller always gets the Ruby result, validated and typed as
+You have an implementation you trust, and you want to know how well an LLM would do in its place before you let it
+answer a single real call. **Apprentice mode** runs both. The caller always gets the hardened result, validated and typed as
 usual. Alongside it, Squishling sends the same inputs down the LLM path, compares the two typed results, and hands the
 comparison to you. Run it on every call or on a sample, and you get a baseline for the model on real traffic.
 
@@ -22,12 +22,12 @@ class TicketTriage
   end
 
   def call(ticket_text:)
-    # the mature Ruby implementation
+    # the mature implementation
   end
 end
 ```
 
-`TicketTriage.call(ticket_text: "...")` returns the Ruby result, as it would without `apprentice_mode:`. On the calls
+`TicketTriage.call(ticket_text: "...")` returns the hardened result, as it would without `apprentice_mode:`. On the calls
 `when:` picks, the LLM runs as well, and `report:` hears how it did.
 
 When the model agrees often enough, put it in front of users with an [experiment](experiments.md): a challenger that
@@ -49,10 +49,10 @@ A method's Hash is merged over the class's key by key, so a class can set the `r
 | Key | Called with | Default |
 |---|---|---|
 | `when:` | the method's inputs as keywords, evaluated against the instance (like `squish_when`). Truthy runs the LLM alongside. | every call |
-| `compare:` | the Ruby result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | with `key:`, the two answers [agree](#classifying-disagreements); otherwise the two results hold exactly the same data |
+| `compare:` | the hardened result and the LLM's result, then the inputs as keywords, evaluated against the instance (like a harness's `compare:`). Truthy is a match. | with `key:`, the two answers [agree](#classifying-disagreements); otherwise the two results hold exactly the same data |
 | `key:` | one result, evaluated against the instance; returns the result's answer (see [Classifying disagreements](#classifying-disagreements)) | none: no `outcome` |
 | `report:` | keywords (below); it gets only those it declares, or all with `**`. `false` silences an inherited one. | `config.apprentice_report` |
-| `report_baseline_output:` | not called: `false` keeps the Ruby result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
+| `report_baseline_output:` | not called: `false` keeps the hardened result from every outer-loop agent, `true` gives it to them (see [Coolhand Labs](#coolhand-labs)) | `config.apprentice_report_baseline_output` (`true`) |
 | `goal:` | not called: a String of at most 2,000 characters saying what decision the shadow test informs (see [Stating the goal](#stating-the-goal)) | none |
 
 ```ruby
@@ -64,7 +64,7 @@ The report hook receives:
 
 | Keyword | |
 |---|---|
-| `ruby:` | The Ruby result (what the caller got; on a background runner, a copy taken before the call returned) |
+| `ruby:` | The hardened result (what the caller got; on a background runner, a copy taken before the call returned) |
 | `llm:` | The LLM's typed result, or `nil` when the shadow run failed before producing one |
 | `match:` | `true` or `false`, or `nil` when there is nothing to compare (the shadow run failed, or `compare:` or `key:` raised) |
 | `outcome:` | With [`key:`](#classifying-disagreements), one of `Squishling::Apprentice::OUTCOMES` (`:apprentice_error` whenever `error:` is set, even when the answers were already classified); `nil` without it |
@@ -93,7 +93,7 @@ and each shadow run gets an `outcome`:
 squishling apprentice_mode: { key: ->(result) { result.ticket_id } }
 ```
 
-`key:` is called once with the Ruby result and once with the LLM's. Under a nullable schema a result itself can be `nil`, so write
+`key:` is called once with the hardened result and once with the LLM's. Under a nullable schema a result itself can be `nil`, so write
 `->(result) { result&.ticket_id }` there. An answer is **empty** when it is `nil`, a String of only whitespace, or an
 empty collection (`[]`, `{}`).
 
@@ -101,7 +101,7 @@ empty collection (`[]`, `{}`).
 |---|---|
 | `:same` | Both have an answer, and it is the same (compared as plain data, like two results) |
 | `:both_empty` | Neither has an answer |
-| `:baseline_only` | Only the Ruby result has one: the LLM missed it |
+| `:baseline_only` | Only the hardened result has one: the LLM missed it |
 | `:apprentice_only` | Only the LLM's has one: a coverage gain, or a false positive |
 | `:different` | Both have one, and they differ |
 | `:apprentice_error` | The shadow run failed: whatever ended it (see [Failures never reach the caller](#failures-never-reach-the-caller)), so whenever the report's `error:` is set |
@@ -132,7 +132,7 @@ They are in `squawk` metadata (with `rescued: false`) and on an outer-loop agent
 `call.arm`, `call.fingerprint`), where an experiment's arm would be. The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback)
 sends them with each log. A served call of the same method has none.
 
-It runs only when the Ruby implementation answered the call, which means all of these hold:
+It runs only when the implementation answered the call, which means all of these hold:
 
 - It is the outermost call: not a `super`, and not a call nested inside another call of the same method, so a
   recursive method is shadowed once.
@@ -164,7 +164,7 @@ The exceptions are what you'd want to hear about at once:
 
 ## Running it in the background
 
-By default the shadow run is part of the call: after the Ruby result is ready, the LLM runs on the caller's thread,
+By default the shadow run is part of the call: after the hardened result is ready, the LLM runs on the caller's thread,
 and then the call returns. To keep the LLM's latency out of the call, give it a runner:
 
 ```ruby
@@ -182,7 +182,7 @@ end
   as a background job would be.
 - **A callable** gets `job`, a Proc that takes no arguments. Call it on whatever thread you like. It can't be
   serialized into ActiveJob or Sidekiq, because it holds the instance it runs against. If the callable raises (a full
-  pool refusing the job), that run is dropped and logged; the call still returns its Ruby result.
+  pool refusing the job), that run is dropped and logged; the call still returns its hardened result.
 - `Squishling::Apprentice.drain(timeout: 5)` waits for the pending runs: in a test, or a shutdown hook. `Testing.reset!`
   calls it for you, and raises `Testing::SetupError` if runs are still pending after 5 seconds.
 
@@ -191,7 +191,7 @@ there, and the arguments and `squish_context` values are read there, so later ch
 The rest runs in the job, against the same instance: the escalation (with any `include_when:`), `squish_validate`,
 `compare:`, `key:` and the report. Keep those free of state the caller goes on to change, or use the inline runner.
 
-On a background runner the Ruby result and the inputs are also copied before the call returns, so a caller that changes
+On a background runner the hardened result and the inputs are also copied before the call returns, so a caller that changes
 either afterwards isn't seen by `compare:`, `key:`, `squish_validate`, `include_when:`, or the report (`inputs:`). The inputs
 are copied all the way down through their Hashes, Arrays, Sets, and Strings; anything else (a model, a Struct, an IO)
 can't be copied without running its code, so it is shared, and so is the instance. On the inline runner nothing is
@@ -215,9 +215,9 @@ With the [Coolhand outer-loop agent](coolhand.md) active, each apprentice result
 request:
 
 - a match is sent as "like";
-- a mismatch as "dislike", with the Ruby result as the revised output.
+- a mismatch as "dislike", with the hardened result as the revised output.
 
-Over time that gives you the model's agreement rate with your Ruby code, per workload, in Coolhand. It needs coolhand
+Over time that gives you the model's agreement rate with your hardened code, per workload, in Coolhand. It needs coolhand
 0.12.0 or later, which tags each log with the request's id (`Coolhand.with_context(client_unique_id:)`), and a Coolhand
 server that matches feedback by that id (see [Apprentice feedback](coolhand.md#apprentice-feedback)). With an older gem
 the logs carry no id, so no feedback is sent and everything else works as before. From coolhand 0.13 the feedback also
@@ -226,10 +226,10 @@ waits for its own log when it was queued in the same process. What a person did 
 
 ## Reporting what a person did
 
-An agreement rate says how often the model matches your Ruby. It can't say **which answer was right** when they differ, and
-that decides whether an apprentice should replace its Ruby. Only what a person does afterwards can answer it: they accept
-the Ruby's suggestion, pick something else, or delete the item. `Squishling.record_outcome` reports that, against the
-call (or its shadow request), so a comparison of the apprentice and the Ruby can use it.
+An agreement rate says how often the model matches your hardened path. It can't say **which answer was right** when they differ, and
+that decides whether an apprentice should replace its hardened path. Only what a person does afterwards can answer it: they accept
+the hardened path's suggestion, pick something else, or delete the item. `Squishling.record_outcome` reports that, against the
+call (or its shadow request), so a comparison of the apprentice and the hardened path can use it.
 
 There are two ways to say which call the outcome is about. Use one of them, never both.
 
@@ -240,7 +240,7 @@ nothing to store from the report hook:
 ```ruby
 TicketTriage.call(ticket_text: text, ticket_id: ticket.id) # with `call_id: :ticket_id` declared on the method
 
-# later, in any process: the person was shown the Ruby's suggestion and picked something else (or nothing)
+# later, in any process: the person was shown the hardened path's suggestion and picked something else (or nothing)
 Squishling.record_outcome(
   call_id: ticket.id.to_s,                   # the id you gave the call
   chosen: { priority: "low", team: nil },    # what the person actually chose
@@ -274,7 +274,7 @@ Squishling.record_outcome(
 ```
 
 - `chosen:` is the answer **as the method's `output_schema` describes it**: a result, or a Hash with the same fields. Use
-  `nil` fields for "none of them". It is sent as plain JSON, so it compares with both the Ruby result and the apprentice's.
+  `nil` fields for "none of them". It is sent as plain JSON, so it compares with both the hardened result and the apprentice's.
 - `apprentice:` is sent as the original output. It is optional, and the call is complete without it.
 - It is a no-op without an [outer-loop agent](outer-loop-agents.md#outcomes) that takes outcomes (the
   [Coolhand one](coolhand.md#reporting-what-a-person-did) does), so it is safe to leave in place when Coolhand is off.
@@ -294,14 +294,14 @@ Squishling.record_outcome(
   opened), `NaN`, or text that isn't valid UTF-8. The error names the
   argument (`chosen:` or `apprentice:`), never its value. Over 64KB serialized (the limit an exposure's `baseline_output` has)
   is refused rather than cut, since a partial answer would mislead: send the fields that decide the comparison.
-- **They are your own disclosure, so `report_baseline_output: false` doesn't gate them.** That setting keeps the *Ruby result*
+- **They are your own disclosure, so `report_baseline_output: false` doesn't gate them.** That setting keeps the *hardened result*
   that Squishling itself would read out of the process. `record_outcome` reads nothing: you hand it the answer, and when the
-  person kept the Ruby's suggestion that answer is the same data. The call names no class or method, so it couldn't tell
+  person kept the hardened path's suggestion that answer is the same data. The call names no class or method, so it couldn't tell
   which one opted out anyway. If a method keeps its result in, pass `record_outcome` only what you mean to share (a Hash of
   the fields that identify the choice, or leave the outcome off); with the Coolhand agent `chosen:` is sent as `revised_output`.
 
 **Report what the person chose, not which side it matched.** Don't report "the user attached this, which is what the model
-picked". The person is never shown the apprentice's answer, so they can never confirm the Ruby's: wording like that can only
+picked". The person is never shown the apprentice's answer, so they can never confirm the hardened path's: wording like that can only
 ever show the apprentice right, and a comparison built on it leans towards the apprentice whatever the truth. Report the
 answer the person actually chose, and let the comparison decide which side it agrees with.
 
@@ -310,10 +310,10 @@ call id is yours, and the request id and the apprentice's result are yours to st
 
 With a coolhand gem that has `Coolhand.experiment_service`, each shadow run is also reported as a **shadow test**: a
 registration once per [fingerprint](#tags), then a paired exposure per run, with whether it matched, its
-[`outcome`](#classifying-disagreements), both paths' latency, its tokens and error class, and the Ruby result as
+[`outcome`](#classifying-disagreements), both paths' latency, its tokens and error class, and the hardened result as
 `baseline_output` (see [Shadow tests](coolhand.md#shadow-tests-paired-exposures)). A failed shadow run is reported too.
 
-The Ruby result leaves your process this way (and in a mismatch's feedback). To keep it in, set
+The hardened result leaves your process this way (and in a mismatch's feedback). To keep it in, set
 `report_baseline_output: false`, for every apprentice or for one class or method:
 
 ```ruby
@@ -360,7 +360,7 @@ until the old ones stop.
 ## Turning it off
 
 `config.apprentice_enabled = false` stops every shadow run, whatever the classes declare: a kill switch for an incident,
-or for an environment where the LLM shouldn't run. Calls keep returning their Ruby results.
+or for an environment where the LLM shouldn't run. Calls keep returning their hardened results.
 
 ## Testing
 
@@ -375,7 +375,7 @@ capture = with_apprentice { TicketTriage.call(ticket_text: "Checkout is down") }
 capture.reports.first.match # => false
 ```
 
-[`Squishling.verify`](verifying.md) flags an `apprentice_mode:` declared on a method with no Ruby implementation (a
+[`Squishling.verify`](verifying.md) flags an `apprentice_mode:` declared on a method with no implementation (a
 class's `apprentice_mode:` simply skips its LLM-only methods), and a `when:`, `compare:` or `key:` that can't take what
 it is called with. A method whose body only raises `NotImplementedError` counts as implemented to `verify`, which can't
 tell the stub from real Ruby: give it `apprentice_mode: false`, since it never answers a call itself and so is never

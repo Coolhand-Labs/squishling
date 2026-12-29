@@ -380,7 +380,7 @@ RSpec.describe Squishling::OuterLoopAgent do
       expect(calls.map(&:harness)).to eq([:once])
     end
 
-    it "is skipped on the deterministic path" do
+    it "is skipped on the hardened path" do
       klass.squish_when { false }
       klass.define_method(:call) { |text:| result(priority: "low", team: text) }
 

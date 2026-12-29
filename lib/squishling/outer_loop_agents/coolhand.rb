@@ -8,9 +8,9 @@ module Squishling
     # "Class#method/squish:L2" (an escalation attempt), "/sample:a", or "/judge". The model isn't in the key: it's on
     # the log, and the place is the stable identity. With coolhand 0.12.0+ (Coolhand.with_context(client_unique_id:)),
     # each log also carries the request's id (OuterLoopAgent::Call#request_id), and an apprentice's review (see
-    # Apprentice) is sent as feedback on the request that produced the LLM's result (the Ruby result as the revised
+    # Apprentice) is sent as feedback on the request that produced the LLM's result (the hardened result as the revised
     # output when they differ) and, with Coolhand.experiment_service, as a shadow test's exposure (see
-    # CoolhandExperiments#shadow_exposure); report_baseline_output: false keeps the Ruby result out of both. Each
+    # CoolhandExperiments#shadow_exposure); report_baseline_output: false keeps the hardened result out of both. Each
     # message of a rejected response (see #invalid_output) is sent as disliking feedback on its request too. Under an
     # experiment (see Experiment), each log is tagged with the experiment, arm, and fingerprint (with a coolhand gem
     # whose with_context takes experiment:), each exposure and the experiment's registration go to
@@ -214,14 +214,14 @@ module Squishling
 
       # Sends an apprentice's review (see Apprentice::Review) as a shadow test's paired exposure (see
       # CoolhandExperiments#shadow_exposure), and as feedback on the request that produced the LLM's result, found by
-      # its client id: liked when it matched the Ruby result, otherwise disliked with the Ruby result as the revised
-      # output (unless report_baseline_output: false withheld it). No feedback is sent without such a request (the LLM
-      # failed), without a verdict (compare: raised), or with a coolhand gem that can't tag logs with client ids. It is
-      # sent right away, from the shadow run's job, with no Coolhand.flush (which waits on every queued log and can't
-      # confirm delivery). Coolhand 0.13+ makes feedback that names a client_unique_id wait for that request's own log
-      # when it was queued in this process, and skips it if that log failed; on 0.12 the feedback can arrive before its
-      # log, and attaching it then is up to the Coolhand server, which matches the two by client_unique_id. Coolhand's
-      # feedback call returns nil on a failure instead of raising, and nothing here retries it.
+      # its client id: liked when it matched the hardened result, otherwise disliked with the hardened result as the
+      # revised output (unless report_baseline_output: false withheld it). No feedback is sent without such a request
+      # (the LLM failed), without a verdict (compare: raised), or with a coolhand gem that can't tag logs with client
+      # ids. It is sent right away, from the shadow run's job, with no Coolhand.flush (which waits on every queued log
+      # and can't confirm delivery). Coolhand 0.13+ makes feedback that names a client_unique_id wait for that request's
+      # own log when it was queued in this process, and skips it if that log failed; on 0.12 the feedback can arrive
+      # before its log, and attaching it then is up to the Coolhand server, which matches the two by client_unique_id.
+      # Coolhand's feedback call returns nil on a failure instead of raising, and nothing here retries it.
       def apprentice(review)
         shadow_exposure(review)
         failsafe("feedback") { send_review(review) }

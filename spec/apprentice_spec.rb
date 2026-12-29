@@ -35,7 +35,7 @@ RSpec.describe "Squishling apprentice mode" do
   end
 
   describe "a call" do
-    it "returns the Ruby result and reports the LLM's alongside it, matched" do
+    it "returns the hardened result and reports the LLM's alongside it, matched" do
       chats = stub_llm(high)
 
       result = klass.call(text: "site down")
@@ -99,7 +99,7 @@ RSpec.describe "Squishling apprentice mode" do
       expect(report[:metadata][:request_id]).to be_nil
     end
 
-    it "reports a mismatch, and still returns the Ruby result" do
+    it "reports a mismatch, and still returns the hardened result" do
       stub_llm(low)
 
       expect(klass.call(text: "site down").priority).to eq("high")
@@ -132,7 +132,7 @@ RSpec.describe "Squishling apprentice mode" do
       expect(reports.map { |report| report[:inputs] }).to eq([{ text: "shadow: site down" }])
     end
 
-    it "returns the Ruby result and still reports when it is data JSON can't hold" do
+    it "returns the hardened result and still reports when it is data JSON can't hold" do
       reported = []
       nan = Class.new do
         include Squishling
@@ -188,7 +188,7 @@ RSpec.describe "Squishling apprentice mode" do
       expect(reports).to be_empty
     end
 
-    it "doesn't run the LLM when the Ruby implementation raises" do
+    it "doesn't run the LLM when the implementation raises" do
       klass.define_method(:call) { |text:| raise ArgumentError, "bad #{text}" }
       chats = stub_llm(high)
 
@@ -522,7 +522,7 @@ RSpec.describe "Squishling apprentice mode" do
       expect(sole(threads)).not_to equal(Thread.current)
     end
 
-    it "compares against a copy of the Ruby result, which the caller may change once the call returns" do
+    it "compares against a copy of the hardened result, which the caller may change once the call returns" do
       tagger = squishling_class do
         squishling model: "test-model", purpose: "Tag."
         output_schema { array :tags, of: :string }
@@ -631,7 +631,7 @@ RSpec.describe "Squishling apprentice mode" do
       expect { sole(jobs).call }.not_to raise_error
     end
 
-    it "drops the run, logged, when the runner refuses the job, and still returns the Ruby result" do
+    it "drops the run, logged, when the runner refuses the job, and still returns the hardened result" do
       io = StringIO.new
       Squishling.configure do |c|
         c.logger = Logger.new(io)
@@ -678,7 +678,7 @@ RSpec.describe "Squishling apprentice mode" do
 
     before { Squishling.configure { |c| c.outer_loop_agent = agent } }
 
-    it "is told the Ruby result and the verdict, never the model's output" do
+    it "is told the hardened result and the verdict, never the model's output" do
       stub_llm({ "priority" => "low" })
 
       klass.call(text: "site down")
@@ -838,7 +838,7 @@ RSpec.describe "Squishling apprentice mode" do
       end
     end
 
-    it "carries the Ruby result, unless a method's report_baseline_output: false keeps it in" do
+    it "carries the hardened result, unless a method's report_baseline_output: false keeps it in" do
       klass.class_eval do
         squish :quiet, apprentice_mode: { report_baseline_output: false }
         def quiet(text:) = { priority: text.include?("down") ? "high" : "low" }
@@ -866,7 +866,7 @@ RSpec.describe "Squishling apprentice mode" do
       [true, false, true] => true,
       [false, true, false] => false
     }.each do |(global, class_level, method_level), shared|
-      it "#{shared ? 'shares' : 'keeps'} the Ruby result with config #{global}, class #{class_level.inspect}, " \
+      it "#{shared ? 'shares' : 'keeps'} the hardened result with config #{global}, class #{class_level.inspect}, " \
          "method #{method_level.inspect}" do
         Squishling.configure { |c| c.apprentice_report_baseline_output = global }
         klass.squishling(apprentice_mode: { report_baseline_output: class_level })
@@ -1183,7 +1183,7 @@ RSpec.describe "Squishling apprentice mode" do
       )
     end
 
-    it "flags a method without a Ruby implementation, and when: or compare: that can't take the inputs" do
+    it "flags a method without an implementation, and when: or compare: that can't take the inputs" do
       broken = squishling_class do
         def self.to_s = "Broken"
         squishling model: "test-model", purpose: "Classify."

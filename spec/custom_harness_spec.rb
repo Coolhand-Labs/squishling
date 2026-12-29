@@ -398,7 +398,7 @@ RSpec.describe "Squishling custom harnesses" do
       expect(other.squishling_definition(:call).harness.type).to eq(:tiebreaker)
     end
 
-    it "runs from a squish! call in a method's Ruby implementation" do
+    it "runs from a squish! call in a method's implementation" do
       handed = Class.new do
         include Squishling
 

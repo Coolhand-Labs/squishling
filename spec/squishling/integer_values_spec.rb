@@ -199,7 +199,7 @@ RSpec.describe Squishling::IntegerValues do
     end
   end
 
-  describe "a Ruby return" do
+  describe "a hardened return" do
     let(:properties) do
       { "n" => integer, "m" => { "type" => %w[integer null] }, "ns" => { "type" => "array", "items" => integer } }
     end

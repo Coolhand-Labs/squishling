@@ -35,9 +35,9 @@ module Squishling
     # squawk_on: limits which attempts reach the hook: :all (the default), :rejections, :retries, :final, or a
     # list of them (any one holding runs the hook):
     #   squishling squawk: hook, squawk_on: %i[rejections final]
-    # apprentice_mode: returns the Ruby result and runs the LLM alongside it, to compare the two (see Apprentice); true,
-    # or a Hash of when:, compare:, key:, report:, report_baseline_output: and goal:, and false turns off an inherited
-    # one:
+    # apprentice_mode: returns the hardened result and runs the LLM alongside it, to compare the two (see Apprentice);
+    # true, or a Hash of when:, compare:, key:, report:, report_baseline_output: and goal:, and false turns off an
+    # inherited one:
     #   squishling apprentice_mode: { when: ->(**) { rand < 0.05 }, report: ->(match:, metadata:, **) { ... } }
     # call_id: names an input whose value is each call's id (see Squishling.with_call_id, which wins for the call it
     # names), or is a Proc that gets the inputs as keywords and returns it; false turns off an inherited one:
@@ -146,19 +146,28 @@ module Squishling
       @squishling_output_schema = block ? FieldValidation.create(&block) : schema
     end
 
-    # Routing predicate, called with the method's inputs as keywords and evaluated against the
-    # instance. Truthy sends the call to the LLM; falsy runs the Ruby implementation.
-    def squish_when(&block)
-      @squishling_predicate = block
+    # Routing guards: a block, or callables such as Guards.unrecognized_lines(:document, known: ...), called with the
+    # method's inputs as keywords (a block or Proc is evaluated against the instance). Truthy sends the call to the
+    # LLM; all falsy takes the hardened path. Declarations in one class stack, in order, and the first truthy guard
+    # routes the call. A subclass that declares any replaces its parent's whole set, and `squish_when false` clears it.
+    #   squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /])
+    #   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }
+    def squish_when(*guards, &block)
+      items = (block ? [*guards, block] : guards).compact
+      declared = Guards.normalize(items.size == 1 ? items.first : items, "#{self} squish_when")
+      # Only false gives an empty set (Guards.normalize refuses an empty list): it clears, anything else stacks.
+      @squishling_guards = declared.empty? ? [] : (@squishling_guards || []) + declared
+      self
     end
 
-    def squishling_predicate
-      squishling_lookup(:@squishling_predicate)
+    # The guards that apply to the class's methods: the nearest class's that declares any.
+    def squishling_guards
+      squishling_lookup(:@squishling_guards) || []
     end
 
     # Called with the error and the method's inputs (as keywords) when the LLM path fails with an
     # InvalidOutputError or LLMError, evaluated against the instance. Its return value is used as
-    # the result (validated against the schema and typed like a deterministic return); re-raise to propagate.
+    # the result (validated against the schema and typed like a hardened return); re-raise to propagate.
     #   squish_fallback { |error, **inputs| { priority: "medium", team: "support" } }
     def squish_fallback(&block)
       @squishling_fallback = block
@@ -187,7 +196,7 @@ module Squishling
     # gets instead. The block takes the keywords it needs: value (a Hash, Array, String, number, nil, or a
     # Squishling::Image or Document), path ("arguments.pages[1]"), and reject (call it with a message to refuse the
     # call, listing every problem at once). The return value always replaces the node, so return value to keep it. A
-    # rejected call raises InputRejectedError, and runs neither the model nor squish_fallback. The Ruby path,
+    # rejected call raises InputRejectedError, and runs neither the model nor squish_fallback. The hardened path,
     # squish_when, and squish_fallback still get the input as it was passed. The sanitizers of the configuration,
     # each class in the chain, and the method all run, in that order: none can switch another off.
     #   squish_sanitize do |value:, **|
@@ -245,8 +254,9 @@ module Squishling
       budget = Budget.build("#{self} squish", output: max_total_output_tokens, input: max_total_input_tokens)
       apprentice = Apprentice.normalize(apprentice_mode, "#{self} squish")
       call_id = CallId.normalize_source(call_id, "#{self} squish")
+      guards = Guards.normalize(binding.local_variable_get(:when), "#{self} squish when:")
       options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:, harness:,
-                  predicate: binding.local_variable_get(:when), fallback:, validator: validate,
+                  guards:, fallback:, validator: validate,
                   squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
 
       names.map(&:to_sym).each do |name|
@@ -258,7 +268,7 @@ module Squishling
       end
     end
 
-    # Hand a call to the LLM when a squished method's Ruby raises one of the errors, as if its body ended in
+    # Hand a call to the LLM when a squished method's implementation raises one of the errors, as if its body ended in
     #   rescue ParseError => e
     #     squish!(append_to_purpose: "...", context: { error: e })
     # The error is sent as context under the as: name. The other options are those of `squish!`. A class can declare

@@ -227,7 +227,7 @@ end
   before its error is raised; those that failed or were rejected, with attempts left or not, carry `final: true`,
   since the call is ending. An exception your own code raises for one of them (in `squish_validate`, a field's
   `validate:`, the hook, or an outer-loop agent) propagates in place of that error.
-- It isn't called for a `ConfigurationError`, for deterministic and fallback returns, or for an attempt where your own
+- It isn't called for a `ConfigurationError`, for hardened-path and fallback returns, or for an attempt where your own
   `squish_validate` raises (that exception propagates first).
 
 ### A call that is stopped
@@ -277,7 +277,7 @@ end
 - A [dry-validation](https://dry-rb.org/gems/dry-validation/) result works too, if your app already uses it:
   `squish_validate { |result, **| InvoiceContract.new.call(result.to_h) }`. Squishling doesn't depend on dry-rb.
 - Per method: `squish :triage, validate: ->(result, **inputs) { ... }`. Subclasses inherit the class-level check.
-- It doesn't run on deterministic or fallback returns: those are your own code.
+- It doesn't run on hardened-path or fallback returns: those are your own code.
 - Exceptions raised inside it propagate unwrapped, like any of your own code.
 
 ## Errors
@@ -287,7 +287,7 @@ end
 | `Squishling::Error` | Base class for everything below. Raised directly for misuse at call time, e.g. `result` or `squish!` called outside a squished method |
 | `Squishling::ConfigurationError` | Missing purpose or schema, a non-strict schema, an argument that isn't plain data and has no `to_squishling`, invalid or reserved params, an invalid `model:`/`escalation:` declaration, an invalid `append_to_purpose` item or unavailable source, bad credentials, an unknown model, a file type, server tool, or setting RubyLLM can't render (see [the RubyLLM adapter](adapters.md#ruby_llm)), a TLS certificate that doesn't verify, a request the provider rejects (a 400 or other rejected 4xx, as `RequestRejectedError`, with `provider_status` and `provider_code`) |
 | `Squishling::InputRejectedError` | An input was refused before any request: a sanitizer's `reject`, a file over `max_files`/`max_file_bytes`/`max_total_file_bytes`, empty, unreadable, or of a type no adapter sends. `rejections` lists each problem with the input's `path`, never its value. Not a `ConfigurationError`: never retried, escalated, or absorbed by `squish_fallback`. See [Inputs](inputs.md) |
-| `Squishling::InvalidOutputError` | LLM output still invalid (schema or `squish_validate`) after every attempt in the escalation, or a deterministic/fallback return that doesn't match the schema |
+| `Squishling::InvalidOutputError` | LLM output still invalid (schema or `squish_validate`) after every attempt in the escalation, or a hardened-path or fallback return that doesn't match the schema |
 | `Squishling::DisagreementError` | A subclass of `InvalidOutputError`: a [squishsum harness](harnesses.md#when-the-harness-fails)'s samples disagreed and no judge accepted either. `candidates`, `verdict`, and `reason` describe what happened |
 | `Squishling::BudgetExhaustedError` | A subclass of `InvalidOutputError`: the call used up its [token budget](#capping-a-calls-cost-token-budgets) before an attempt was accepted. `limit`, `max`, and `used` describe the budget |
 | `Squishling::LLMError` | The provider call failed on the last attempt in the escalation, after the adapter's own retries, including context-length errors (`cause` holds a [sanitized stand-in](#the-cause-of-a-provider-failure), when the adapter has one) |
@@ -329,12 +329,12 @@ class TicketTriager
   # ...
   squish_fallback do |error, ticket_text:, **|
     Rails.logger.warn("triage fell back: #{error.message}")
-    { priority: "medium", team: "support" }   # validated and typed, like a deterministic return
+    { priority: "medium", team: "support" }   # validated and typed, like a hardened-path return
   end
 end
 ```
 
-- The fallback's return value is validated against the schema, like any deterministic return, and its
+- The fallback's return value is validated against the schema, like a hardened-path return, and its
   `squished?` is `false`. You can also build it with `result(...)`.
 - To propagate the error instead, re-raise it with `raise error`.
 - Per method: `squish :triage, fallback: ->(error, **inputs) { ... }`.
@@ -343,6 +343,6 @@ end
   raises `Squishling::Error` rather than looping. See [Handing off to the LLM](routing.md#handing-off-to-the-llm-with-squish).
 - Without a fallback, the error propagates.
 
-Routing to Ruby code isn't automatic on failure. The predicate already chose the LLM for this input, so the
-fallback is where you decide whether Ruby code can handle it after all. Calling the method from its fallback
-(`call(**inputs)`) runs its Ruby implementation directly, without routing it back to the LLM.
+Routing to the hardened path isn't automatic on failure. The `squish_when` guard already chose the LLM for this input, so the
+fallback is where you decide whether the hardened path can handle it after all. Calling the method from its fallback
+(`call(**inputs)`) runs its implementation directly, without routing it back to the LLM.

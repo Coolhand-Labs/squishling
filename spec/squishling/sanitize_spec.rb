@@ -434,7 +434,7 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
   end
 
   describe "what keeps the raw input" do
-    it "is the Ruby path, squish_when, and squish_fallback" do
+    it "is the hardened path, squish_when, and squish_fallback" do
       seen = {}
       klass.squish_sanitize { |value:, **| value.is_a?(String) ? "[X]" : value }
       klass.squish_when { |note:, **| (seen[:when] = note) && false }
@@ -484,7 +484,7 @@ RSpec.describe "squish_sanitize" do # rubocop:disable RSpec/DescribeClass
   end
 
   describe "an apprentice's shadow run" do
-    it "reports a rejection as its error and still returns the Ruby result" do
+    it "reports a rejection as its error and still returns the hardened result" do
       reports = []
       shadowed = Class.new do
         include Squishling

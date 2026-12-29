@@ -1441,6 +1441,20 @@ RSpec.describe "Squishling experiments" do
       expect(exposure.facts.squished).to be(true)
     end
 
+    it "counts no difference when a built-in champion guard and the challenger's squish: true both route to the LLM" do
+      klass = triage_class do
+        hypothesis "x", holds: :feedback
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 50, squish: true
+      end
+      klass.squish_when Squishling::Guards.unrecognized_lines(:text, known: /\Ax/)
+      klass.define_method(:call) { |text:| { priority: text } }
+      stub_llm({ "priority" => "squished" })
+
+      expect(forced(klass) { klass.call(text: "y") }.priority).to eq("squished")
+      expect(agent.exposures).to be_empty
+    end
+
     it "routes every call with squish: true or false" do
       klass = triage_class do
         hypothesis "x", holds: :feedback

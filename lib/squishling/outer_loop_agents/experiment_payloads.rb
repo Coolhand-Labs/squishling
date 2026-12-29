@@ -5,7 +5,7 @@ module Squishling
     # What the Coolhand outer-loop agent sends Coolhand.experiment_service about an experiment (see Experiment and
     # docs/coolhand.md#experiments): its registration, each exposure, and the end of its window. Plain JSON data, times
     # in ISO 8601 UTC; never a call's inputs, the model's output, or a unit's value. An apprentice's shadow exposure
-    # carries the Ruby result, unless withheld (see shadow_exposure). A registration carries the declared goal, when
+    # carries the hardened result, unless withheld (see shadow_exposure). A registration carries the declared goal, when
     # there is one, at the top level; it isn't part of the fingerprint, so a later registration restates it.
     module ExperimentPayloads
       module_function
@@ -35,12 +35,12 @@ module Squishling
         }
       end
 
-      # The most of an apprentice's Ruby result an exposure carries, serialized; a larger one is left out (and the
+      # The most of an apprentice's hardened result an exposure carries, serialized; a larger one is left out (and the
       # exposure says so with baseline_output_truncated: true), since a partial result would mislead.
       MAX_BASELINE_OUTPUT_BYTES = OuterLoopAgent::MAX_REPORTED_OUTPUT_BYTES
 
       # A shadow test's registration (see Apprentice::Review): the apprentice on its own key, beside a code baseline
-      # (the method's Ruby implementation, which serves every call). It has no hypothesis, window end, or traffic share.
+      # (the method's hardened path, which serves every call). It has no hypothesis, window end, or traffic share.
       def shadow_registration(review)
         {
           type: "experiment.registered", traffic_mode: "shadow", experiment_key: review.experiment,
@@ -53,7 +53,7 @@ module Squishling
 
       # One shadow run as a paired exposure: both arms ran, the baseline served. outcome is left out without a key:,
       # and tokens when the run made no request. A run that ended before it had a call id (when: or building the
-      # request raised) gets a fresh one, since Coolhand dedupes on it. baseline_output is the Ruby result (unless
+      # request raised) gets a fresh one, since Coolhand dedupes on it. baseline_output is the hardened result (unless
       # report_baseline_output: false withheld it), top-level, as Coolhand caps facts.
       def shadow_exposure(review)
         {
@@ -74,7 +74,7 @@ module Squishling
         facts
       end
 
-      # A mismatch's feedback revised_output (the Ruby result as JSON) and whether it was left out for being over
+      # A mismatch's feedback revised_output (the hardened result as JSON) and whether it was left out for being over
       # MAX_BASELINE_OUTPUT_BYTES, as baseline_output is: [json, false], [nil, true], or [nil, false] for a match or
       # when report_baseline_output: false withheld it.
       def revision(review)

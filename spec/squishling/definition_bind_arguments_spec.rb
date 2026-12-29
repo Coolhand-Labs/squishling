@@ -3,13 +3,13 @@
 require "squishling/testing"
 
 RSpec.describe Squishling::Definition, "#bind_arguments" do
-  def klass_with(&body)
+  def klass_with(route: true, &body)
     Class.new do
       include Squishling
 
       purpose "Echo."
       output_schema { string :value }
-      squish_when { |**| true }
+      squish_when { |**| true } if route
       class_eval(&body) if body
     end
   end
@@ -60,7 +60,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
   end
 
   it "routes on the tail after an anonymous splat" do
-    klass = klass_with do
+    klass = klass_with(route: false) do
       squish_when { |tail:, **| tail == "T" }
       def call(*, tail) = { value: tail }
     end
@@ -69,8 +69,8 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(klass.new.call("R").value).to eq("R")
   end
 
-  it "hands off the same trailing value that the Ruby implementation received" do
-    klass = klass_with do
+  it "hands off the same trailing value that the implementation received" do
+    klass = klass_with(route: false) do
       squish_when { false }
       def call(*items, tail) = squish!(context: { ruby_values: [items, tail] })
     end
@@ -160,7 +160,7 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(sent_arguments(middle, "f", [1, 2], "t")).to eq("first" => "f", "arg0" => [1, 2], "third" => "t")
   end
 
-  it "routes an anonymous splat method to the LLM when its Ruby implementation is missing" do
+  it "routes an anonymous splat method to the LLM when its implementation is missing" do
     klass = Class.new do
       include Squishling
 

@@ -89,7 +89,7 @@ Coolhand.feedback_service.create_feedback(client_unique_id: request_id, sentimen
 
 Requests are numbered in the order they start, so the request whose output was accepted is `"<id>.1"` only when nothing
 was retried or escalated. Feedback belongs on the accepted one: read it from the handle `with_call_id` yields
-(`accepted_request_id`, `nil` when the call ran only Ruby or a fallback answered), or from a report's or review's
+(`accepted_request_id`, `nil` when the call ran only the hardened path or a fallback answered), or from a report's or review's
 `request_id` for an [apprentice](apprentice.md#identifying-the-request) shadow run.
 
 It needs coolhand 0.12.0 or later, and the id and reuse rules in [Outer-loop agents](outer-loop-agents.md#supplying-your-own-call-id).
@@ -137,8 +137,8 @@ accepted:
 
 | Shadow run | Feedback |
 |---|---|
-| The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, in which case the explanation says "too large to include") |
+| The LLM matched the hardened result | `sentiment: "like"` |
+| It differed | `sentiment: "dislike"`, with the hardened result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, in which case the explanation says "too large to include") |
 | The shadow run failed, or `compare:` or `key:` raised | none |
 
 "Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
@@ -179,7 +179,7 @@ it raises instead, which ends that shadow run (reported to the hook's `error:`, 
 Feedback gives an agreement rate, but not a comparison: it says nothing on a match about what both paths returned,
 nothing about latency, and nothing at all for a failed shadow run. With a coolhand gem that has
 `Coolhand.experiment_service`, the agent also reports each shadow run as a **paired exposure** of a shadow test: one
-call, both arms ran, the Ruby baseline served. It uses the same `register` and `expose` as an
+call, both arms ran, the hardened baseline served. It uses the same `register` and `expose` as an
 [experiment](#registration-exposures-and-endings), from the shadow run's job, and the feedback above is still sent, so
 an older server keeps working.
 
@@ -247,19 +247,19 @@ failed. A call `when:` skips sends nothing.
   raised).
 - `outcome` is the [classification](apprentice.md#classifying-disagreements) by `key:`, as a String, and is left out
   when the class declares no `key:`.
-- `latency_ms` is the shadow run (`null` when it ended before it started) and `baseline_latency_ms` the Ruby
-  implementation, in whole milliseconds.
+- `latency_ms` is the shadow run (`null` when it ended before it started) and `baseline_latency_ms` the hardened
+  path, in whole milliseconds.
 - `error` is the class of the error that ended the shadow run, or `null`; never its message.
 - `tokens` (by kind, as an experiment's exposure has them) and `attempts` (one per request) count the shadow run's
   requests; `tokens` is left out when it made none. `request_ids` are their logs' `client_unique_id`s, and
   `accepted_request_id` the one whose output was accepted (`null` when none was).
 - A shadow run that ended before it had a call id (`when:` or building the request raised) gets a fresh UUID as its
   `call_id`, since Coolhand dedupes on it.
-- **`baseline_output` is the Ruby result**, as plain JSON data, on a match too, so Coolhand can show what both paths
+- **`baseline_output` is the hardened result**, as plain JSON data, on a match too, so Coolhand can show what both paths
   returned. It is top-level, not in `facts`, which Coolhand caps at 8KB. A result over 64KB serialized is left out,
   and the exposure has `"baseline_output_truncated": true` instead.
 
-The Ruby result is your method's output, which can be your users' data. To keep it in the process, set
+The hardened result is your method's output, which can be your users' data. To keep it in the process, set
 `config.apprentice_report_baseline_output = false` for every apprentice, or declare
 `apprentice_mode: { report_baseline_output: false }` on a class or method (a method's setting wins over its class's,
 and either over the config's, so `true` there shares one method's result again; a subclass's own `apprentice_mode:`
@@ -273,9 +273,9 @@ own), sends no registration or exposure. A service that raises is logged, never 
 
 ### Reporting what a person did
 
-The feedback above gives an agreement rate. When the Ruby and the apprentice differ it can't say **which answer was right**:
+The feedback above gives an agreement rate. When the hardened path and the apprentice differ it can't say **which answer was right**:
 only what a person does afterwards can, so report it with [`Squishling.record_outcome`](apprentice.md#reporting-what-a-person-did).
-Coolhand's `apprentice_comparisons` endpoint reads a paired comparison of the apprentice and the Ruby from this feedback, and
+Coolhand's `apprentice_comparisons` endpoint reads a paired comparison of the apprentice and the hardened path from this feedback, and
 trusts a person's action only when the feedback carries the answer they chose in `revised_output`. Feedback that only has
 wording is counted separately and never decides the verdict.
 
@@ -300,7 +300,7 @@ sends feedback on a `client_unique_id`:
 `chosen:` is what your app passes in, so [`report_baseline_output: false`](#shadow-tests-paired-exposures) doesn't hold it back
 (see [Reporting what a person did](apprentice.md#reporting-what-a-person-did)): pass only what you mean to share.
 
-There is no `sentiment`: whether the choice matched the Ruby or the apprentice is for Coolhand to work out from the outputs. It
+There is no `sentiment`: whether the choice matched the hardened path or the apprentice is for Coolhand to work out from the outputs. It
 goes from the same background worker as [validation feedback](#validation-feedback), so the person's own request never waits
 on Coolhand, and a failure is logged by class and never raised (with `raise_errors: true` a failure on the calling thread
 is raised, as for other [feedback](#never-breaking-a-call)). It shares that worker's queue of 100 pending batches, so a burst
@@ -310,7 +310,7 @@ later and a server that matches by `client_unique_id`), and does nothing without
 
 **Report what the person chose, not which side it matched.** Wording such as "the user attached this, which is what the model
 picked" can only ever show the apprentice right, because the person is never shown the apprentice's answer and so can never
-confirm the Ruby's. A comparison built on it leans towards the apprentice whatever the truth. Send the answer the person
+confirm the hardened path's. A comparison built on it leans towards the apprentice whatever the truth. Send the answer the person
 actually chose; if they chose none of them, send `nil` fields.
 
 **Naming the call, or the request.** `client_unique_id` is the self-defined id Coolhand matches feedback to a log by, and
