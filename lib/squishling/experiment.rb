@@ -111,11 +111,12 @@ module Squishling
         Thread.current[FORCED]&.reverse_each&.find { |owner, forced, _| forced == name && klass <= owner }&.last
       end
 
-      # The fields a challenger's output_schema_override redeclares, as plain data: their JSON Schema, and their
-      # validate: rules (by where they are defined).
+      # The fields a challenger's output_schema_override redeclares, as plain data: their JSON Schema, their validate:
+      # rules (by where they are defined), and the shared definitions declared with them, if any.
       def schema_summary(override)
         rules = override.respond_to?(:squishling_field_validators) ? override.squishling_field_validators : {}
-        { fields: Schema.for(override).json_schema.fetch("properties", {}), validate: rules }
+        json = Schema.for(override).json_schema
+        { fields: json.fetch("properties", {}), validate: rules, definitions: json["$defs"] }.compact
       end
 
       # A value as plain JSON data, for a fingerprint or a description of the challenger: a Proc by where it is defined

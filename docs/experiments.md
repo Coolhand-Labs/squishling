@@ -130,9 +130,12 @@ end
   everywhere) [runs only on model output](schemas.md#rules-for-one-field-validate). The method's own implementation,
   when it answers a challenger's call, is still checked against the champion's rules, since it answers as the champion
   would. Fields you don't redeclare keep the champion's rules.
+- A definition that fields share (`define(:level)`, used with `of: :level`) can be declared again in the block too. It
+  applies to the fields you redeclare with it; the others keep the champion's definition.
 - A redeclared field takes the challenger's declaration whole, so a champion `validate:` rule on it doesn't carry
   over unless you declare it again.
-- To crown the challenger, copy each declaration over the field's in `output_schema`.
+- To crown the challenger, copy each declaration over the field's in `output_schema`. If fields you didn't redeclare
+  still use a definition you changed, give the changed one a new name there, or it changes them too.
 
 The block takes only `output_schema_override`. Every other change is a keyword on the `challenger` line.
 
