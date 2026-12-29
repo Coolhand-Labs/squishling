@@ -27,7 +27,10 @@ last one won, and now both apply.
 
   The debug log names the guard that sent a call to the LLM (`InvoiceParser#call -> LLM (guard: unrecognized_lines
   :document)`), never the input, and `Squishling.verify` checks each guard, including that the input it reads is an input
-  of the method, without running it. A guard of your own is any callable that takes the method's inputs as keywords. See
+  of the method, without running it. Each `known:` pattern is held as a copy with a one-second timeout
+  (`Guards::MATCH_TIMEOUT`, unless it has its own), so a hostile line can't hang a call through a backtracking pattern:
+  one that runs out of time sends the call to the LLM and logs a warning naming the guard, never the line. A guard of
+  your own is any callable that takes the method's inputs as keywords. See
   [Guarding a hardened path](docs/routing.md#guarding-a-hardened-path). (#268, thanks @qizwiz for #264)
 
 ### Changed
