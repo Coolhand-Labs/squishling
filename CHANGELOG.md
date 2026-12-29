@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
+An experiment's challenger can now redeclare the shared definitions its fields use, and the model is sent the
+challenger's rules instead of the champion's. No upgrade action is needed unless an override already uses `define`; read
+**Fixed** if it does.
+
+### Fixed
+
+- **An experiment override applies the shared definitions it redeclares.** A challenger's `output_schema_override` copied
+  only its fields into the method's schema, so a field that pointed at a shared definition (`define(:level)`, used with
+  `of: :level`) kept the champion's rules. The model was sent those rules, a valid challenger answer was rejected and cost
+  a second request, and a type change behind the reference went unnoticed. `Schema#with_overrides` now brings along the
+  definitions the redeclared fields use: a definition the challenger changes is added under a new name (`level_redeclared`)
+  and the redeclared fields point at it, fields you didn't redeclare keep the champion's definition, and an unchanged
+  definition is not added again. Types are compared through references, so `define(:level) { integer }` in place of a
+  string is refused like an inline type change, while a field that is inline on one side and shared on the other is
+  accepted when the type is the same. A changed definition that has an `$anchor` or `$id` is refused, since the schema
+  would then name two places the same. (#261, thanks @yorzi)
+
+  Upgrading: an override that uses `define` gets a new [fingerprint](docs/experiments.md) (fingerprints of other overrides
+  don't change), and the declaration sent to Coolhand includes the definitions declared in the override. An override whose
+  definition changes a type used to load and be ignored; it now raises `ConfigurationError` when the class loads. As with
+  inline fields, listing a definition's fields in another order counts as a type change. A `given` at the top level of an
+  override is still dropped without a message.
+
+### Internal
+
+- Dependency bumps (development only): `ruby_llm` 2.3 (#270) and `webmock` 6.0 (#271).
+
+### Thanks
+
+- Thank you to @yorzi for #261 (an experiment override applies the shared definitions it redeclares).
+
 ## [0.11.0] - 2026-12-29
 
 Routing to the LLM gets explicit and composable. `squish_when` now stacks, takes a block or built-in guards, and four
