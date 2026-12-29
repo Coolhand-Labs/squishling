@@ -89,6 +89,23 @@ RSpec.describe Squishling::Guards do
         expect(slow.timeout).to be_nil
       end
 
+      it "keeps each pattern's flags and encoding, and takes a Hash's values" do
+        originals = [/é/i, /x y/xm, /a/n, /\p{L}/]
+        guard = described_class.unrecognized_lines(:document, known: originals.to_h { |re| [re.source, re] })
+
+        expect(guard.known).to eq(originals)
+        expect(guard.known.map(&:options)).to eq(originals.map(&:options))
+        expect(guard.known.map(&:encoding)).to eq(originals.map(&:encoding))
+        expect(guard.known).to all(be_frozen)
+      end
+
+      it "uses the app's Regexp.timeout when it is shorter" do
+        stub_const("Squishling::Guards::MATCH_TIMEOUT", 5.0)
+        allow(Regexp).to receive(:timeout).and_return(0.2)
+
+        expect(described_class.unrecognized_lines(:document, known: /a/).known.first.timeout).to eq(0.2)
+      end
+
       it "keeps a timeout the pattern already has" do
         own = Regexp.new("a", timeout: 3.0)
 
@@ -172,7 +189,7 @@ RSpec.describe Squishling::Guards do
     it "names a guard of an anonymous subclass instead of raising" do
       anonymous = Class.new(described_class::UnrecognizedLines).new(:document, known: /a/)
 
-      expect(anonymous.label).to eq("base :document")
+      expect(anonymous.label).to eq("unrecognized_lines :document")
     end
   end
 

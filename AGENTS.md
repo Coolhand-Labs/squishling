@@ -117,7 +117,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (`Squishling::Guards.unrecognized_lines`, `.unknown_keys`, `.violates`, `.unexpected_type`) check their arguments
   when declared, with errors that name the position, never a value, and fail closed on a missing or unreadable
   input, or a `known:` pattern that runs out of time (`Guards::MATCH_TIMEOUT`, per pattern and line, on a copy of the
-  Regexp unless it has a timeout of its own; the warning names the guard, never the line); `Squishling.verify` checks each guard's
+  Regexp unless it has a timeout of its own; the warning names the guard, never the line);
+  `Squishling.verify` checks each guard's
   keywords or input name without running it. Apprentice mode treats a guarded call like any routed call: no shadow run.
 - **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
   schema and typed exactly like LLM results.

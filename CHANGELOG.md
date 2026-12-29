@@ -28,9 +28,9 @@ last one won, and now both apply.
   The debug log names the guard that sent a call to the LLM (`InvoiceParser#call -> LLM (guard: unrecognized_lines
   :document)`), never the input, and `Squishling.verify` checks each guard, including that the input it reads is an input
   of the method, without running it. Each `known:` pattern is held as a copy with a one-second timeout
-  (`Guards::MATCH_TIMEOUT`, unless it has its own), so a hostile line can't hang a call through a backtracking pattern:
-  one that runs out of time sends the call to the LLM and logs a warning naming the guard, never the line. A guard of
-  your own is any callable that takes the method's inputs as keywords. See
+  (`Guards::MATCH_TIMEOUT`, or a shorter `Regexp.timeout`, unless it has its own), so one hostile line can't hold a
+  backtracking pattern for longer than that: one that runs out of time sends the call to the LLM and logs a warning
+  naming the guard, never the line. A guard of your own is any callable that takes the method's inputs as keywords. See
   [Guarding a hardened path](docs/routing.md#guarding-a-hardened-path). (#268, thanks @qizwiz for #264)
 
 ### Changed
@@ -53,7 +53,6 @@ last one won, and now both apply.
   under `enum`/`const`/`default`/`examples`/extension keywords are accepted as before. **Migration:** a raw schema that
   only worked because a malformed keyword was never read now raises when the class loads; fix the keyword. See
   [Schemas](docs/schemas.md#keywords-must-hold-the-right-kind-of-value). (#252)
-
 - **More property names are reserved on a result.** `respond_to?`, `to_squishling`, `to_json`, `as_json`, `to_yaml`,
   `encode_with`, `init_with`, `marshal_dump`, `marshal_load` and `_dump` can no longer be an `output_schema` field name:
   a member of that name is called in place of the hook, so `JSON.generate(result)` raised or returned the field's value
