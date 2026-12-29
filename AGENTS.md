@@ -54,6 +54,11 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   sets `additionalProperties: false`, at the root, in nested properties, `items`, `$defs`/`definitions`, union branches,
   and every `$ref` target, as a `ConfigurationError` naming JSON paths, never values (`Squishling.verify` reports it too).
   An object with no `properties` (a free-form map) isn't covered.
+  Before any of that, `Schema::Structure` refuses a keyword that holds the wrong kind of value (`properties: "x"`,
+  `items: 5`, `anyOf` that isn't a list) as a `ConfigurationError` naming the JSON path, never the value, so a raw
+  schema doesn't reach json_schemer's own `NoMethodError`; a `$ref` target is checked the same way as it is resolved,
+  and a parse error json_schemer still raises for a keyword nothing walks to (`Structure.guarding`, around the build
+  and ref resolution only) becomes a `ConfigurationError` naming the error's class, never its message.
 - **Adapters are the only code that talks to a provider.** An adapter (`Adapter::Base`, `#complete(request)`) is
   stateless: Squishling owns the conversation, validation, retries, and escalation. It raises `ConfigurationError`
   (never retried) or `LLMError`; any other exception propagates unwrapped. A provider's own message, response body,
