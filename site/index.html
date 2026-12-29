@@ -256,7 +256,7 @@
 <nav class="langbar" aria-label="Site header">
   <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-logo.webp" width="121" height="34" alt="Squishling"></a>
   <div class="langbtns" role="group" aria-label="Language">
-    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.10.1</small></button>
+    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.11.0</small></button>
     <button type="button" data-lang="java" aria-pressed="false">Java <small>(proposed)</small></button>
     <button type="button" data-lang="csharp" aria-pressed="false">C# <small>(proposed)</small></button>
     <button type="button" data-lang="python" aria-pressed="false">Python <small>(proposed)</small></button>
@@ -284,17 +284,17 @@
 </header>
 
 <aside class="release rb-only" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.10.1 · <time datetime="2026-12-20">December 20, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.10.1 is a patch release
-  that makes results come back typed correctly in more edge cases, so both paths of a method keep returning the same thing.</p>
+  <p class="kicker">Latest release · v0.11.0 · <time datetime="2026-12-29">December 29, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.11.0 makes the line
+  between the two explicit: you say, in a few readable lines, which inputs your hardened code can be trusted with and which
+  go to the model.</p>
   <ul>
-    <li>🧱 <strong>Tuples keep their objects:</strong> an object in a <code>tuple</code>'s first positions is now typed by its own schema, where it used to lose its fields; code that called Hash methods on it needs <code>to_h</code> first (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🔢 <strong>Integers stay integers:</strong> an <code>integer</code> field is an Integer even when an adapter or a scripted test reply uses Symbol keys (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🌐 <strong>Outcome ids in any encoding:</strong> <code>record_outcome</code>'s <code>person:</code> is converted to UTF-8 before it is checked, so it never raises an encoding error (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>🧪 <strong>Experiments handle both param spellings:</strong> <code>"temperature"</code> and <code>:temperature</code> are the same param when deciding whether a call is part of an experiment (<a href="https://github.com/yorzi">@yorzi</a>)</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> <code>equal?</code>, <code>to_str</code>, <code>to_ary</code>, <code>to_hash</code>, <code>to_proc</code>, <code>instance_of?</code>, <code>!</code> and <code>!=</code> can no longer be a result field name; a schema that uses one is refused when it is built, so rename the field</li>
+    <li>🛡️ <strong>Built-in guards:</strong> <code>Guards.unrecognized_lines</code>, <code>unknown_keys</code>, <code>violates</code> and <code>unexpected_type</code> send input your code was never written for to the LLM instead of answering it wrongly, and a missing or unreadable input fails closed (welcome to <a href="https://github.com/qizwiz">@qizwiz</a>, whose first contribution, #264, started the design)</li>
+    <li>📚 <strong>Stackable <code>squish_when</code>:</strong> declare several guards in one class and the first one that fires routes the call; the debug log names it, and <code>Squishling.verify</code> checks it without running anything</li>
+    <li>🔎 <strong>Malformed raw schemas caught early:</strong> a keyword of the wrong shape, like <code>items: 5</code>, is a <code>ConfigurationError</code> naming the JSON path when the class loads, not a surprise after a paid request</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> two <code>squish_when</code> lines in one class used to mean the last one won, and now both apply; a bare <code>squish_when</code> raises (use <code>false</code> to clear)</li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.10.1">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 

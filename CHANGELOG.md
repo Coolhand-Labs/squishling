@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
+Routing to the LLM gets explicit and composable. `squish_when` now stacks, takes a block or built-in guards, and four
+guards cover the common ways a hardened path meets input it was never written for. Raw schemas are checked more
+thoroughly when they are built. Read **Changed** before upgrading: two `squish_when` lines in one class used to mean the
+last one won, and now both apply.
+
+### Added
+
+- **Guards for the hardened path.** `Squishling::Guards` has four built-in guards, each reading one named input and
+  failing closed when that input is missing or can't be read, so the call goes to the LLM rather than to code that never
+  saw anything like it:
+  - `Guards.unrecognized_lines(input, known:)`: a non-blank line of a String matches none of the `known` patterns
+    (`known:` is a Regexp, an Array of them, or a Hash of name to Regexp, so a parser's own table can be shared).
+  - `Guards.unknown_keys(input, known:)`: a Hash has a key that isn't in `known`.
+  - `Guards.violates(input, allowed:)`: the value isn't in an Array, Set, or Range of `allowed` ones.
+  - `Guards.unexpected_type(input, *types)`: the value isn't an instance of any of the types.
+
+  The debug log names the guard that sent a call to the LLM (`InvoiceParser#call -> LLM (guard: unrecognized_lines
+  :document)`), never the input, and `Squishling.verify` checks each guard, including that the input it reads is an input
+  of the method, without running it. A guard of your own is any callable that takes the method's inputs as keywords. See
+  [Guarding a hardened path](docs/routing.md#guarding-a-hardened-path). (#268, thanks @qizwiz for #264)
+
+### Changed
+
+- **`squish_when` stacks, and takes a block, guards, or `false`.** Two `squish_when` declarations in one class now both
+  apply, in declaration order, and the first truthy one routes the call to the LLM. Across classes the nearest class that
+  declares any guard replaces its parent's whole set, and `squish_when false` clears it for that class and its
+  subclasses. Per method, `squish ... when:` takes a callable, an Array of them, or `false`. **Migration:** a class with
+  two `squish_when` lines used to run only the last one; if you relied on that, delete the one you don't want, or write
+  `squish_when false` first to clear what a parent class declared. A bare `squish_when` or `squish_when []` (no block,
+  no guard) now raises `ConfigurationError`; use `false` to clear. A `when:` that isn't callable now raises
+  `ConfigurationError` where it is declared, where `Squishling.verify` used to report it. (#268)
+- **A raw schema keyword of the wrong shape is a `ConfigurationError` when the schema is built.** `prefixItems: "x"`,
+  `properties: "x"`, `$defs: "x"`, `anyOf: "x"`, `allOf: "x"` and `patternProperties: "x"` used to raise a bare
+  `NoMethodError` from json_schemer; `items: 5`, `not: 5`, `required: "x"`, `enum: "x"`, `minItems: "x"` and others
+  built, then failed on the first reply, after its request was paid for; and `properties: []` was reported only by
+  `Squishling.verify`. Now one `ConfigurationError` names every offending JSON path (`#/properties/tags/prefixItems must
+  be a list of schemas`), never a value, and `Squishling.verify` reports it too. Boolean schemas, the older drafts' list
+  form of `items`, draft 4's boolean `exclusiveMinimum`/`exclusiveMaximum`, properties named after keywords, and data
+  under `enum`/`const`/`default`/`examples`/extension keywords are accepted as before. **Migration:** a raw schema that
+  only worked because a malformed keyword was never read now raises when the class loads; fix the keyword. See
+  [Schemas](docs/schemas.md#keywords-must-hold-the-right-kind-of-value). (#252)
+
+### Internal
+
+- Docs and comments call the path that runs no model the "hardened path" (it was "Ruby path" and "deterministic path"
+  among five names); prose only, no behavior change. (#267)
+- The Ruby reference spec, the translation guide, and a language switcher on the explainer: design documents for bringing
+  Squishling's DSL to other languages (`docs/spec/`). No library code. The reference spec's routing rows now describe
+  stackable guards.
+- `herb` 0.12.0 (in #268), which clears bundler-audit advisory GHSA-6jg4-2m63-p9xr; it is a development-only dependency
+  of `exhale`.
+- Dependency bumps: `ruby/setup-ruby` 1.351.0 (#269) and `actions/upload-pages-artifact` 5.0.1 (#262).
+
+### Thanks
+
+- Welcome and thank you to @qizwiz, whose first contribution to Squishling, #264, proposed a test helper that finds the
+  text a hardened path skips. It wasn't merged, but it started the discussion that became #268's stackable `squish_when`
+  and built-in guards.
+
 ## [0.10.1] - 2026-12-20
 
 A patch release of fixes to how results are typed and how edge-case inputs are checked, plus two behavior changes to read
