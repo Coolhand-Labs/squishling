@@ -53,6 +53,73 @@ RSpec.describe Squishling::Guards do
       expect(guard.call(document: "Total: 1".encode("UTF-16LE"))).to be(true)
     end
 
+    context "when a known: pattern takes too long on a line" do
+      # A backreference defeats Ruby's linear-time matching, so this takes exponential time without a timeout.
+      let(:slow) { /\A((a+)+)\2\z/ }
+      let(:hostile) { "#{'a' * 40}b" }
+      let(:log) { StringIO.new }
+
+      before do
+        stub_const("Squishling::Guards::MATCH_TIMEOUT", 0.05)
+        Squishling.configure { |config| config.logger = Logger.new(log) }
+      end
+
+      it "fails closed, so the call goes to the LLM, instead of hanging or raising" do
+        guard = described_class.unrecognized_lines(:document, known: [slow])
+
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        fired = guard.call(document: hostile)
+
+        expect(fired).to be(true)
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
+      end
+
+      it "logs the guard that ran out of time, never the line" do
+        described_class.unrecognized_lines(:document, known: [slow]).call(document: hostile)
+
+        expect(log.string).to include("unrecognized_lines :document", "ran out of time")
+        expect(log.string).not_to include(hostile)
+      end
+
+      it "gives each pattern a timeout without changing the caller's own Regexp" do
+        guard = described_class.unrecognized_lines(:document, known: slow)
+
+        expect(guard.known.map(&:timeout)).to eq([0.05])
+        expect(guard.known).to eq([slow])
+        expect(slow.timeout).to be_nil
+      end
+
+      it "keeps each pattern's flags and encoding, and takes a Hash's values" do
+        originals = [/é/i, /x y/xm, /a/n, /\p{L}/]
+        guard = described_class.unrecognized_lines(:document, known: originals.to_h { |re| [re.source, re] })
+
+        expect(guard.known).to eq(originals)
+        expect(guard.known.map(&:options)).to eq(originals.map(&:options))
+        expect(guard.known.map(&:encoding)).to eq(originals.map(&:encoding))
+        expect(guard.known).to all(be_frozen)
+      end
+
+      it "uses the app's Regexp.timeout when it is shorter" do
+        stub_const("Squishling::Guards::MATCH_TIMEOUT", 5.0)
+        allow(Regexp).to receive(:timeout).and_return(0.2)
+
+        expect(described_class.unrecognized_lines(:document, known: /a/).known.first.timeout).to eq(0.2)
+      end
+
+      it "keeps a timeout the pattern already has" do
+        own = Regexp.new("a", timeout: 3.0)
+
+        expect(described_class.unrecognized_lines(:document, known: own).known.first.timeout).to eq(3.0)
+      end
+
+      it "doesn't change the answer for a pattern that matches in time" do
+        guard = described_class.unrecognized_lines(:document, known: [/\ATotal: /])
+
+        expect(guard.call(document: "Total: 1")).to be(false)
+        expect(guard.call(document: "Rebate: 1")).to be(true)
+      end
+    end
+
     it "labels itself, and accepts the input's name as a String" do
       expect(guard.label).to eq("unrecognized_lines :document")
       expect(described_class.unrecognized_lines("document", known: /a/).input).to eq(:document)
@@ -115,6 +182,14 @@ RSpec.describe Squishling::Guards do
       expect(built).to be_frozen
       expect(built.known).to eq([/a/])
       expect(built.known).to be_frozen
+    end
+  end
+
+  describe "#label" do
+    it "names a guard of an anonymous subclass instead of raising" do
+      anonymous = Class.new(described_class::UnrecognizedLines).new(:document, known: /a/)
+
+      expect(anonymous.label).to eq("unrecognized_lines :document")
     end
   end
 

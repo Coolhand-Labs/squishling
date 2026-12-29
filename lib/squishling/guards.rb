@@ -16,6 +16,11 @@ module Squishling
     BLANK = /\A[[:space:]]*\z/
     # What ends a line: \n, \r\n, and the other breaks a person could use (a lone \r, \v, \f, NEL, U+2028, U+2029).
     LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
+    # Seconds one `known:` pattern may spend on one line. Ruby matches most patterns in linear time, but a backreference
+    # can still take exponential time on a hostile line, so every pattern a guard holds is a copy with this timeout
+    # (unless it already has its own, or the app's `Regexp.timeout` is shorter when the guard is declared). A pattern
+    # that runs out of time fails closed: the call goes to the LLM. The limit is per pattern and per line, not per call.
+    MATCH_TIMEOUT = 1.0
 
     # A built-in guard: reads one named input and says whether the call should go to the LLM.
     class Base
@@ -31,10 +36,17 @@ module Squishling
         fires?(inputs[input])
       rescue Encoding::CompatibilityError
         true
+      rescue Regexp::TimeoutError
+        Squishling.config.logger&.warn("[Squishling] guard #{label} ran out of time matching a known: pattern; " \
+                                       "the call goes to the LLM")
+        true
       end
 
       # The name the debug log gives the guard that sent a call to the LLM.
-      def label = "#{self.class.name.split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase} #{input.inspect}"
+      def label
+        kind = self.class.ancestors.find(&:name).name.split("::").last.gsub(/([a-z])([A-Z])/, '\\1_\\2').downcase
+        "#{kind} #{input.inspect}"
+      end
 
       # Messages for how the guard can't work on the method's inputs. open: any keyword may be an input.
       def problems(names, open)
@@ -191,7 +203,7 @@ module Squishling
 
     # The Regexps a known: gives: one Regexp, an Array of them, or a Hash of name to Regexp (its values), so a parser's
     # own table of line patterns can be passed as it is. Frozen, and a copy: later changes to the caller's list don't
-    # reach the guard.
+    # reach the guard, and a pattern without a timeout of its own is copied with MATCH_TIMEOUT.
     def patterns(known, where)
       list = case known
              when Regexp then [known]
@@ -204,7 +216,16 @@ module Squishling
           "got #{list.respond_to?(:empty?) && list.empty? ? 'an empty one' : Appendices.describe(known)}"
       end
 
-      check_items(list, where, "Regexp") { |pattern| pattern.is_a?(Regexp) }
+      checked = check_items(list, where, "Regexp") { |pattern| pattern.is_a?(Regexp) }
+      checked.map { |pattern| with_timeout(pattern) }.freeze
+    end
+
+    # The pattern, or a frozen copy that stops matching after MATCH_TIMEOUT, or after the app's own `Regexp.timeout`
+    # when that is shorter (a Regexp's own timeout beats the global one, so the copy has to carry the shorter).
+    def with_timeout(pattern)
+      return pattern if pattern.timeout
+
+      Regexp.new(pattern, timeout: [Regexp.timeout, MATCH_TIMEOUT].compact.min).freeze
     end
 
     # The key names a known: gives (an Array, a Set, or a Hash, whose keys are used, so a parser's own table of fields

@@ -124,7 +124,13 @@ the call to the LLM.
 | `Guards.unexpected_type(input, *types)` | the value isn't an instance of any of the types |
 
 - **`known:` for `unrecognized_lines`** is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses
-  the values). Each line is matched on its own, with its line ending removed, so write the patterns with `\A`.
+  the values). Each line is matched on its own, with its line ending removed, so write the patterns with `\A`, and
+  with `\z` (or `$`) when a line that only starts that way shouldn't count. Each pattern is held as a copy with a
+  one-second timeout (`Guards::MATCH_TIMEOUT`, or the app's `Regexp.timeout` when that is shorter and set before the
+  guard is declared) unless it already has a timeout of its own, so one hostile line can't hold a pattern that
+  backtracks (a backreference is the usual cause) for longer than that. The limit is per pattern and per line, not per
+  call. A pattern that runs out of time makes the guard fire: the call goes to the LLM, and a warning names the guard,
+  never the line. Your own Regexp is not changed.
 - **`known:` for `unknown_keys`** is an Array or Set of names, or a Hash (the guard uses the keys). A key matches as a
   String, so `:total` and `"total"` are one name. A key that isn't a Symbol or String is unknown.
 - **`allowed:`** is a non-empty Array (matched with `==`), Set (matched with `eql?`), or Range (matched with `cover?`).

@@ -6,11 +6,14 @@ module Squishling
   module Result
     # Property names a generated class can't take: a Data member of the same name replaces the method, which the
     # result (or Squishling) needs. result_spec.rb probes every Object, Kernel, and Data method, so a method a newer
-    # Ruby adds can't slip through unreserved.
+    # Ruby adds can't slip through unreserved. The serialization hooks (JSON, YAML, Marshal) and Squishling's own
+    # `to_squishling` are listed by hand: a member of that name would be called in place of the hook, so the result
+    # would serialize as that field's value, or raise.
     RESERVED_NAMES = %i[
       squished? squishling_squished []
       class is_a? kind_of? instance_of? inspect to_s to_h hash == != ! eql? equal? members deconstruct_keys with dup
       to_ary to_str to_hash to_proc
+      respond_to? to_squishling to_json as_json to_yaml encode_with init_with marshal_dump marshal_load _dump
       send public_send
       __send__ object_id __id__
       initialize initialize_copy initialize_dup initialize_clone respond_to_missing?

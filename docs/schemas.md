@@ -172,7 +172,9 @@ A property can't share a name with a method the result depends on, because the `
 Squishling raises `ConfigurationError` when the schema is built (before any request), naming the clashing
 fields; rename them (`class` to `ticket_class`). The reserved names are `class`, `is_a?`, `kind_of?`, `instance_of?`, `hash`, `inspect`, `to_s`,
 `to_h`, `members`, `with`, `dup`, `send`, `public_send`, `eql?`, `equal?`, `==`, `!=`, `!`, `[]`, `squished?`, `object_id`,
-`deconstruct_keys`, the implicit conversions `to_ary`, `to_str`, `to_hash` and `to_proc`, and a few Ruby and Squishling internals (`initialize*`, `__send__`, `squishling_squished`).
+`deconstruct_keys`, `respond_to?`, the implicit conversions `to_ary`, `to_str`, `to_hash` and `to_proc`, the serialization hooks
+(`to_json`, `as_json`, `to_yaml`, `encode_with`, `init_with`, `marshal_dump`, `marshal_load`, `_dump`), Squishling's own
+`to_squishling`, and a few Ruby and Squishling internals (`initialize*`, `__send__`, `squishling_squished`).
 Other names, such as `method`, `format`, or `type`, work as usual. This applies to nested objects and array items too,
 including the first positions of a `tuple`, with or without `of:`.
 
