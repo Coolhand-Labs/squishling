@@ -71,7 +71,9 @@ request is made.
 
 Build an `Image` only from sources you trust, or check them first. Squishling doesn't filter hosts or paths:
 
-- **`Image.from_url` with the RubyLLM adapter is a known risk, smaller than it was.** RubyLLM, not Squishling, may still
+- **`Image.from_url` with the RubyLLM adapter is a known risk, smaller than it was.** It applies equally to a plain `http(s)`
+  `URI` argument whose path ends in an image extension, which is turned into the same URL image without your building
+  an `Image`, so check one a user chose the same way. RubyLLM, not Squishling, may still
   download the URL from your own process for a provider that can't fetch URLs (see [Adapters](#adapters); it no longer
   downloads one just to learn its type), following redirects, from any host it can reach, including `localhost`,
   private addresses, and cloud metadata endpoints, and what it fetches is then sent to the provider. If a user can

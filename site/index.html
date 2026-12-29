@@ -292,7 +292,7 @@
     <li>🛡️ <strong>Built-in guards:</strong> <code>Guards.unrecognized_lines</code>, <code>unknown_keys</code>, <code>violates</code> and <code>unexpected_type</code> send input your code was never written for to the LLM instead of answering it wrongly, and a missing or unreadable input fails closed (welcome to <a href="https://github.com/qizwiz">@qizwiz</a>, whose first contribution, #264, started the design)</li>
     <li>📚 <strong>Stackable <code>squish_when</code>:</strong> declare several guards in one class and the first one that fires routes the call; the debug log names it, and <code>Squishling.verify</code> checks it without running anything</li>
     <li>🔎 <strong>Malformed raw schemas caught early:</strong> a keyword of the wrong shape, like <code>items: 5</code>, is a <code>ConfigurationError</code> naming the JSON path when the class loads, not a surprise after a paid request</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> two <code>squish_when</code> lines in one class used to mean the last one won, and now both apply; a bare <code>squish_when</code> raises (use <code>false</code> to clear)</li>
+    <li>⚠️ <strong>Check when upgrading:</strong> two <code>squish_when</code> lines in one class used to mean the last one won, and now both apply; a bare <code>squish_when</code> raises (use <code>false</code> to clear); <code>respond_to?</code>, <code>to_json</code>, <code>as_json</code>, <code>to_yaml</code> and a few other serialization hook names can no longer be a result field, so rename one if you use it</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>

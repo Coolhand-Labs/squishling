@@ -51,8 +51,18 @@ last one won, and now both apply.
   only worked because a malformed keyword was never read now raises when the class loads; fix the keyword. See
   [Schemas](docs/schemas.md#keywords-must-hold-the-right-kind-of-value). (#252)
 
+- **More property names are reserved on a result.** `respond_to?`, `to_squishling`, `to_json`, `as_json`, `to_yaml`,
+  `encode_with`, `init_with`, `marshal_dump`, `marshal_load` and `_dump` can no longer be an `output_schema` field name:
+  a member of that name is called in place of the hook, so `JSON.generate(result)` raised or returned the field's value
+  alone, a result passed back in as an input was replaced by that field's value (`to_squishling`), and YAML and Marshal
+  dumps broke. A schema that uses one now raises `ConfigurationError` when it is built, naming the field; rename it
+  (`to_json` to `json`). See [Schemas](docs/schemas.md#typed-results).
+
 ### Internal
 
+- Docs: a plain `http(s)` `URI` argument with an image extension carries the same RubyLLM-adapter download risk as
+  `Image.from_url`, so [Inputs](docs/inputs.md), [Images](docs/images.md#untrusted-urls-and-paths) and
+  [Adapters](docs/adapters.md#known-risk-the-rubyllm-adapter-downloads-some-image-urls-itself) now say so (tracked in #134).
 - Docs and comments call the path that runs no model the "hardened path" (it was "Ruby path" and "deterministic path"
   among five names); prose only, no behavior change. (#267)
 - The Ruby reference spec, the translation guide, and a language switcher on the explainer: design documents for bringing

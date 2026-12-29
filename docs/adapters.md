@@ -36,7 +36,8 @@ raises `Squishling::ConfigurationError` saying what to add.
 
 ### Known risk: the RubyLLM adapter downloads some image URLs itself
 
-When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL and the image's media
+When a call carries an [image given by URL](images.md#adapters) (an `Image.from_url`, or a plain `http(s)` `URI` argument
+whose path ends in an image extension), the RubyLLM adapter hands the URL and the image's media
 type to RubyLLM. Because the type is given, RubyLLM doesn't download the URL to find it out: an image whose URL has no
 image extension and no `media_type:` is a `ConfigurationError` before any request (`Image.from_url(url,
 media_type: "image/png")`). RubyLLM can still download the URL from your process when the provider can't fetch URLs

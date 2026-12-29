@@ -39,7 +39,7 @@ Squishling recognizes these by what they respond to, so no ActiveStorage or Rack
 | `File`, `Tempfile`, `StringIO`, or any IO | everything in it (the position you left it at is restored) |
 | `Pathname` | the file (a `Pathname` that used to go out as text now reads the file, so pass a String for a path you mean as text) |
 | A binary String that starts with a known file signature (PDF, PNG, JPEG, GIF, WebP, TIFF, HEIC) | that file: what `download`, `File.binread`, or a webhook body returns |
-| An `http(s)` `URI` whose path ends in an image extension | an image URL the provider fetches |
+| An `http(s)` `URI` whose path ends in an image extension | an image URL the provider fetches (with the RubyLLM adapter, RubyLLM may download it itself: see [Untrusted URLs and paths](images.md#untrusted-urls-and-paths)) |
 
 What a file is comes from its bytes, then its declared type, then its name's extension.
 
