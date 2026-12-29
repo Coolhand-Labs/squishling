@@ -449,5 +449,25 @@ RSpec.describe Squishling::Schema::Redeclaration do
 
       expect(changed.validate({ "first" => { "$anchor" => "high" } })).to be_empty
     end
+
+    describe "reached by a $dynamicRef" do
+      def dynamic(level)
+        proc do
+          define(:item) do
+            dynamic_anchor "item"
+            string :level, enum: [level]
+          end
+          raw :first, { "$dynamicRef" => "#item" }
+        end
+      end
+
+      it "refuses a change to a definition with a $dynamicAnchor, and takes it unchanged" do
+        own = schema(&dynamic("low"))
+
+        expect { override(own, &dynamic("high")) }
+          .to raise_error(Squishling::ConfigurationError, /the definition item can't change, .* its .*\$dynamicAnchor/)
+        expect(override(own, &dynamic("low")).json_schema["$defs"].keys).to eq(["item"])
+      end
+    end
   end
 end

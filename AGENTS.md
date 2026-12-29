@@ -209,8 +209,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   with new rules (`Schema#with_overrides`: same names and types, checked with `Schema.shape` through references to
   shared definitions, and a definition it changes applies to those fields only, `Schema::Redeclaration`; the
   challenger's `Definition#call_schema` sends them and checks model output and its own `implementation:`'s result
-  against them, sharing the champion's result class, while the method's own implementation on the challenger arm is held to the
-  champion's schema, `Arms#result_schema`); it can't change a field's type,
+  against them, sharing the champion's result class, while the method's own implementation on the challenger arm is
+  held to the champion's schema, `Arms#result_schema`); it can't change a field's type,
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
   sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no

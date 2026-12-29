@@ -9,7 +9,9 @@ module Squishling
     # method's.
     class Redeclaration
       # Keywords that name a place in the whole document, which a second copy of a definition would name twice.
-      ANCHORS = %w[$anchor $dynamicAnchor $id].freeze
+      ANCHORS = %w[$anchor $dynamicAnchor $recursiveAnchor $id].freeze
+      # References that find such a place by name, not by path: they count as using each definition that has one.
+      DYNAMIC_REFERENCES = %w[$dynamicRef $recursiveRef].freeze
 
       # own and override are JSON Schemas, as Schema#json_schema holds them. label names the method.
       def initialize(own, override, label)
@@ -75,6 +77,7 @@ module Squishling
 
       def rename_under(keyword, value)
         if keyword == "$ref" then renamed_reference(value)
+        elsif DYNAMIC_REFERENCES.include?(keyword) then keep_anchored(value)
         elsif Patterns::SCHEMA_MAPS.include?(keyword) && value.is_a?(Hash) then rename_in_each(value)
         elsif Patterns::SCHEMA_KEYWORDS.include?(keyword) then rename_in(value)
         else value
@@ -106,18 +109,25 @@ module Squishling
       end
 
       # A reference by anchor doesn't say which definition it leads into, so it counts as using each that has one.
+      def keep_anchored(reference)
+        add_anchored
+        reference
+      end
+
       def add_anchored
         @definitions.each { |name, definition| add(name) if anchored?(definition) }
       end
 
-      # A field of such a name holds a schema, never a String.
       def anchored?(node)
         case node
         when Array then node.any? { |item| anchored?(item) }
-        when Hash then node.values_at(*ANCHORS).any?(String) || node.each_value.any? { |value| anchored?(value) }
+        when Hash then anchor?(node) || node.each_value.any? { |value| anchored?(value) }
         else false
         end
       end
+
+      # A field of such a name holds a schema, never a String (or `true`, which is what `$recursiveAnchor` is).
+      def anchor?(node) = node.values_at(*ANCHORS).any? { |name| name == true || name.is_a?(String) }
     end
   end
 end

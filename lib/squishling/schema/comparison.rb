@@ -3,8 +3,10 @@
 module Squishling
   class Schema
     # Whether nodes of two JSON Schemas say the same thing, with references to each side's own shared definitions
-    # ($defs) followed: one name can hold a different definition on each side. Any other `$ref` (such as "#", the whole
-    # schema) is compared as written. A block picks what counts in a node (see Schema.shape); without one, all of it.
+    # ($defs) followed: one name can hold a different definition on each side. Only `$defs` is followed, which is where
+    # Schematist's `define` puts them; any other `$ref` (such as "#", the whole schema, or one into the draft-07
+    # `definitions`) is compared as written. A block picks what counts in a node (see Schema.shape); without one, all of
+    # it.
     class Comparison
       # The name of the shared definition a reference leads into, or nil for any other reference.
       def self.definition_name(reference)
@@ -12,7 +14,9 @@ module Squishling
         name if root == "#" && keyword == "$defs"
       end
 
-      # The parts of a reference's JSON pointer, unescaped as json_schemer does.
+      # The parts of a reference's JSON pointer, unescaped as json_schemer does, form decoding and all (a "+" is a
+      # space), so a reference leads here into the definition the validator finds. One it can't decode never gets here:
+      # json_schemer refuses it when the schema is built.
       def self.path(reference)
         URI.decode_www_form_component(reference).split("/").map { |part| part.gsub("~1", "/").gsub("~0", "~") }
       end
