@@ -35,7 +35,7 @@ module Squishling
 
       # The name the debug log gives the guard that sent a call to the LLM.
       def label
-        kind = (self.class.name || Base.name).split('::').last.gsub(/([a-z])([A-Z])/, '\\1_\\2').downcase
+        kind = (self.class.name || Base.name).split("::").last.gsub(/([a-z])([A-Z])/, '\\1_\\2').downcase
         "#{kind} #{input.inspect}"
       end
 
