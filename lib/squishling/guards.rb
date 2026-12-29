@@ -34,7 +34,10 @@ module Squishling
       end
 
       # The name the debug log gives the guard that sent a call to the LLM.
-      def label = "#{self.class.name.split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase} #{input.inspect}"
+      def label
+        kind = (self.class.name || Base.name).split('::').last.gsub(/([a-z])([A-Z])/, '\\1_\\2').downcase
+        "#{kind} #{input.inspect}"
+      end
 
       # Messages for how the guard can't work on the method's inputs. open: any keyword may be an input.
       def problems(names, open)

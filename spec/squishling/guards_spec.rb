@@ -118,6 +118,14 @@ RSpec.describe Squishling::Guards do
     end
   end
 
+  describe "#label" do
+    it "names a guard of an anonymous subclass instead of raising" do
+      anonymous = Class.new(described_class::UnrecognizedLines).new(:document, known: /a/)
+
+      expect(anonymous.label).to eq("base :document")
+    end
+  end
+
   describe ".unknown_keys" do
     subject(:guard) { described_class.unknown_keys(:payload, known: %i[total currency]) }
 
