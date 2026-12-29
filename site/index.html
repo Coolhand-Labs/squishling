@@ -256,7 +256,7 @@
 <nav class="langbar" aria-label="Site header">
   <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-logo.webp" width="121" height="34" alt="Squishling"></a>
   <div class="langbtns" role="group" aria-label="Language">
-    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.11.0</small></button>
+    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.11.1</small></button>
     <button type="button" data-lang="java" aria-pressed="false">Java <small>(proposed)</small></button>
     <button type="button" data-lang="csharp" aria-pressed="false">C# <small>(proposed)</small></button>
     <button type="button" data-lang="python" aria-pressed="false">Python <small>(proposed)</small></button>
@@ -284,17 +284,15 @@
 </header>
 
 <aside class="release rb-only" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.11.0 · <time datetime="2026-12-29">December 29, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.11.0 makes the line
-  between the two explicit: you say, in a few readable lines, which inputs your hardened code can be trusted with and which
-  go to the model.</p>
+  <p class="kicker">Latest release · v0.11.1 · <time datetime="2026-12-29">December 29, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.11.1 is a fix for
+  experiments and raw schemas: a challenger is now tested with the rules it declares, not the champion's, and a raw
+  schema can no longer hide a non-strict object behind a <code>+</code> in a <code>$ref</code>.</p>
   <ul>
-    <li>🛡️ <strong>Built-in guards:</strong> <code>Guards.unrecognized_lines</code>, <code>unknown_keys</code>, <code>violates</code> and <code>unexpected_type</code> send input your code was never written for to the LLM instead of answering it wrongly, and a missing or unreadable input fails closed (welcome to <a href="https://github.com/qizwiz">@qizwiz</a>, whose first contribution, #264, started the design)</li>
-    <li>📚 <strong>Stackable <code>squish_when</code>:</strong> declare several guards in one class and the first one that fires routes the call; the debug log names it, and <code>Squishling.verify</code> checks it without running anything</li>
-    <li>🔎 <strong>Malformed raw schemas caught early:</strong> a keyword of the wrong shape, like <code>items: 5</code>, is a <code>ConfigurationError</code> naming the JSON path when the class loads, not a surprise after a paid request</li>
-    <li>⚠️ <strong>Check when upgrading:</strong> two <code>squish_when</code> lines in one class used to mean the last one won, and now both apply; a bare <code>squish_when</code> raises (use <code>false</code> to clear); <code>respond_to?</code>, <code>to_json</code>, <code>as_json</code>, <code>to_yaml</code> and a few other serialization hook names can no longer be a result field, so rename one if you use it</li>
+    <li>🧪 <strong>Experiment overrides honor shared definitions:</strong> a challenger that redeclares a <code>define</code>d type used by its fields now sends the model its own rules, so a valid answer is no longer rejected and re-asked, and a type change behind the reference is refused when the class loads; an override that uses <code>define</code> gets a new fingerprint</li>
+    <li>🛡️ <strong>Strictness check follows <code>$ref</code> like the validator:</strong> a hand-written raw schema that points a <code>$ref</code> with a <code>+</code> at a non-strict object is now refused with a <code>ConfigurationError</code> instead of being sent to the provider</li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.0">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.1">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 

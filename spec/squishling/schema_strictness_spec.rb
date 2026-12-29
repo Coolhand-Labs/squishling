@@ -147,6 +147,19 @@ RSpec.describe Squishling::SchemaStrictness do
       expect(message).to include("#/$defs/a~1b c doesn't list")
     end
 
+    it "follows a $ref the way json_schemer decodes it, so a + is a space" do
+      lax = strict_object.except("required")
+      raw = root_with({ "$ref" => "#/$defs/a+b" }).merge("$defs" => { "a b" => lax })
+
+      expect(refusal_of(raw)).to include("#/$defs/a b doesn't list a, n in `required`")
+    end
+
+    it "leaves a $ref with a malformed escape to the validator" do
+      raw = root_with({ "$ref" => "#/$defs/a%zz" }).merge("$defs" => {})
+
+      expect { build(raw) }.to raise_error(Squishling::ConfigurationError)
+    end
+
     it "ends on a schema that refers back to itself, reporting each object once" do
       raw = strict_object.except("additionalProperties").merge("$defs" => { "again" => { "$ref" => "#" } })
       raw["properties"] = { "a" => { "type" => "string" }, "n" => { "$ref" => "#/$defs/node" } }

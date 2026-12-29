@@ -84,9 +84,18 @@ module Squishling
     def follow(ref)
       return unless ref.is_a?(String) && ref.start_with?("#/")
 
-      tokens = URI::DEFAULT_PARSER.unescape(ref.delete_prefix("#/")).split("/", -1).map { |token| unescape(token) }
+      decoded = decode(ref.delete_prefix("#/")) or return
+      tokens = decoded.split("/", -1).map { |token| unescape(token) }
       target = tokens.reduce(@root) { |node, token| node && step(node, token) }
       visit(target, join("#", *tokens))
+    end
+
+    # Decoded as json_schemer does, form decoding included (a "+" is a space), so the target checked here is the one the
+    # validator finds. A malformed escape is the validator's to refuse when the schema is built.
+    def decode(text)
+      URI.decode_www_form_component(text)
+    rescue ArgumentError
+      nil
     end
 
     def step(node, token)
