@@ -619,6 +619,46 @@ end</code></pre>
   </table>
   <p class="small">Results from the talk's demo, using 100 synthetic records and Anthropic Claude models. They show the
   shape of the trade, not a benchmark of your data.</p>
+  <div class="rb-only">
+  <h3>Guard the hardened path</h3>
+  <p>Code written from recorded calls can match the model on every call you recorded and still ignore part of an input it
+  has never seen. A parser that reads the first <code>Total:</code> line answers an invoice that also has a
+  <code>Volume rebate: -25.00</code> line with the wrong total. The result is schema-valid, nothing raises, and the model
+  is never asked.</p>
+  <p>A <strong>guard</strong> is a check that runs before the hardened path. When it is truthy, the call goes to the model
+  instead. Hand the guard the same patterns your parser reads from, and a line the parser doesn't recognize is a line the
+  guard sends to the model:</p>
+<pre><code>LINE = {
+  number: /\AInvoice # *(?&lt;value&gt;\S+)/,
+  total:  /\ATotal: *(?&lt;value&gt;[\d,.]+)/,
+  net:    /\ANet Payable: *(?&lt;value&gt;[\d,.]+)/
+}.freeze
+
+class InvoiceParser
+  include Squishling
+
+  ...
+
+  squish_when Guards.unrecognized_lines(:document, known: LINE)
+
+  def call(document:) = parse(document, LINE)   # reads the same table
+end</code></pre>
+  <p>Squishling ships four guards. Each reads one input, and each sends the call to the model when the input is missing or
+  isn't something it can read:</p>
+  <div class="cols">
+    <div class="card"><h3>unrecognized_lines</h3><p>A line of text matches none of the patterns your code knows.</p></div>
+    <div class="card"><h3>unknown_keys</h3><p>A hash arrives with a field your code has never seen.</p></div>
+    <div class="card"><h3>violates</h3><p>A value is outside the cases your code handles: a list, a set, or a range.</p></div>
+    <div class="card"><h3>unexpected_type</h3><p>The value isn't the kind your code assumes, such as an <code>Integer</code> or a <code>Float</code>.</p></div>
+  </div>
+  <p>Guards stack, and a plain block is a guard too, so any check you can write as a condition works:</p>
+<pre><code>squish_when Guards.unknown_keys(:payload, known: FIELDS)
+squish_when Guards.violates(:country, allowed: HARDENED_COUNTRIES)
+squish_when { |amount:, **| amount &gt; 10_000 }</code></pre>
+  <p class="note">The first truthy guard routes the call, and the debug log names it, never the input. A guard checks what goes
+  in. The schema still checks what comes out. <a href="https://github.com/Coolhand-Labs/squishling/blob/main/docs/routing.md#guarding-a-hardened-path">Guarding a hardened path</a>
+  has the rules for stacking and for overriding them per method.</p>
+  </div>
   <h3>Words we use</h3>
   <div class="cols">
     <div class="card"><h3>Hardened path</h3><p>The code you wrote for a method, with no model call. &ldquo;Hardened&rdquo; means written as code, not proven robust.</p></div>

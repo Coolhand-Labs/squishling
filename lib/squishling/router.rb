@@ -26,7 +26,7 @@ module Squishling
         begin
           # An experiment picks the arm, and which definition and implementation answer the call (see Experiment).
           frame.trial = Experiment::Trial.start(frame, outer_trial(frame), [args, kwargs, block])
-          return route(frame, definition, impl, definition.squish?(receiver, frame.inputs)) unless frame.trial
+          return route(frame, definition, impl, definition.firing_guard(receiver, frame.inputs)) unless frame.trial
 
           frame.trial.run(impl) { |arm, arm_impl, squish| route(frame, arm, arm_impl, squish) }
         ensure
@@ -63,13 +63,14 @@ module Squishling
 
       private
 
-      # Sends the call down one path: to the LLM when squish is true, else through the implementation, on definition.
+      # Sends the call down one path: to the LLM when squish is truthy (the guard that routed it, see Guards), else
+      # through the hardened path, on definition.
       # Called again on the champion when an experiment's challenger failed, so the frame starts over.
       def route(frame, definition, impl, squish)
         frame.definition = definition
         frame.phase = :routing
         frame.handed_off = false
-        return route_to_llm(frame, definition, "predicate") if squish
+        return route_to_llm(frame, definition, Guards.reason(squish)) if squish
 
         run_ruby(frame, definition, frame.receiver, impl)
       end

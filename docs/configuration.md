@@ -130,7 +130,7 @@ squishling escalation: [
 
 ### Excluding a model per call
 
-`include_when:` takes a Proc, called like a `squish_when` predicate: against the instance, with the method's inputs as
+`include_when:` takes a Proc, called like a `squish_when` guard: against the instance, with the method's inputs as
 keywords. A step whose Proc returns falsy is left out of that call's escalation, for example a model without a BAA:
 
 ```ruby
@@ -351,7 +351,7 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
 ## Inheritance
 
 Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, token budgets (limit by limit), purpose, output schema,
-`squish_when` predicate, `squish_context` names, `squish_validate`, `squish_fallback`, every `squish_rescue` declaration,
+`squish_when` guards, `squish_context` names, `squish_validate`, `squish_fallback`, every `squish_rescue` declaration,
 [`apprentice_mode:`](apprentice.md), [`call_id:`](outer-loop-agents.md#declaring-the-call-id), and every `squish` declaration.
 Overrides in a subclass, including
 overridden methods, are routed the same way.

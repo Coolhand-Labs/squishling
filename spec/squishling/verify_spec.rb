@@ -234,10 +234,9 @@ RSpec.describe Squishling, ".verify" do
   end
 
   describe "when:" do
-    it "reports a predicate that isn't a Proc instead of failing" do
-      klass = valid_class { squish :go, when: :foo, purpose: "p" }
-
-      expect(messages(klass).join).to include("squish_when must be a Proc")
+    it "refuses a guard that isn't callable when it is declared" do
+      expect { valid_class { squish :go, when: :foo, purpose: "p" } }
+        .to raise_error(Squishling::ConfigurationError, /when: must be callable/)
     end
   end
 

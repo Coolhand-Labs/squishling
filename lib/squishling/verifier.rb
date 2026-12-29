@@ -112,12 +112,24 @@ module Squishling
         false # no usable adapter: reported once, as the adapter's own problem
       end
 
-      # The method's own callables that get its inputs as keywords: squish_when and the apprentice's when:.
+      # The method's own callables that get its inputs as keywords: its guards (squish_when) and the apprentice's when:.
       def method_callables
         gates = []
-        gates << [@definition.predicate, "squish_when"] if @definition.predicate
         gates << [shadowed_apprentice[:when], "apprentice_mode when:"] if shadowed_apprentice&.dig(:when)
-        callable_messages(gates)
+        guard_messages + callable_messages(gates)
+      end
+
+      # The guards: a Proc or other callable must accept the inputs as keywords; a built-in must read an input the
+      # method has. Nothing is called.
+      def guard_messages
+        guards = @definition.guards
+        guards.each_with_index.flat_map { |guard, index| one_guard_messages(guard, guards.one? ? nil : index + 1) }
+      end
+
+      def one_guard_messages(guard, position)
+        return guard.problems(*@definition.input_names) if guard.is_a?(Guards::Base)
+
+        callable_messages([[Guards.keyword_proc(guard), ["squish_when", *("guard #{position}" if position)].join(" ")]])
       end
 
       # The include_when: of each escalation step, which a squish_rescue may replace along with the escalation.
