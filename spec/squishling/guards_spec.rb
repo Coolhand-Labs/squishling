@@ -118,6 +118,180 @@ RSpec.describe Squishling::Guards do
     end
   end
 
+  describe ".unknown_keys" do
+    subject(:guard) { described_class.unknown_keys(:payload, known: %i[total currency]) }
+
+    it "is falsy when every key is known, whether it is a Symbol or a String, and for an empty Hash" do
+      expect(guard.call(payload: { total: 1, "currency" => "USD" })).to be(false)
+      expect(guard.call(payload: {})).to be(false)
+    end
+
+    it "is truthy when a key is not known" do
+      expect(guard.call(payload: { total: 1, discount: 5 })).to be(true)
+    end
+
+    it "fails closed on an input that isn't a Hash, and on a key that isn't a Symbol or String" do
+      expect([nil, "total", [:total], 5].map { |value| guard.call(payload: value) }).to all(be(true))
+      expect(guard.call(other: {})).to be(true)
+      expect(guard.call(payload: { 1 => "x" })).to be(true)
+    end
+
+    it "takes known: as a Set, or a Hash whose keys are the names, so a parser's own table can be shared" do
+      fields = { total: /\d+/, currency: /[A-Z]{3}/ }.freeze
+
+      expect(described_class.unknown_keys(:payload, known: Set[:total]).call(payload: { total: 1 })).to be(false)
+      shared = described_class.unknown_keys(:payload, known: fields)
+      expect(shared.known).to eq(%w[total currency])
+      expect(shared.call(payload: { total: 1, tax: 2 })).to be(true)
+    end
+
+    it "copies the names too, so changing one in place later changes nothing" do
+      name = +"total"
+      built = described_class.unknown_keys(:payload, known: [name])
+      name << "s"
+
+      expect(built.known).to eq(["total"])
+      expect(built.call(payload: { total: 1 })).to be(false)
+    end
+
+    it "is truthy for an input that is a BasicObject, rather than raising" do
+      expect(described_class.unknown_keys(:payload, known: [:a]).call(payload: BasicObject.new)).to be(true)
+    end
+
+    it "is frozen, with a known list the caller can't change, and labels itself" do
+      names = [:a]
+      built = described_class.unknown_keys(:payload, known: names)
+      names << :b
+
+      expect(built).to be_frozen
+      expect(built.known).to eq(["a"])
+      expect(built.known).to be_frozen
+      expect(built.label).to eq("unknown_keys :payload")
+    end
+
+    it "refuses known: that isn't a non-empty Array, Set, or Hash of names, without echoing it" do
+      [nil, [], {}, Set.new, "total", 42].each do |known|
+        expect { described_class.unknown_keys(:payload, known:) }
+          .to raise_error(Squishling::ConfigurationError, /known:.*names/) do |error|
+            expect(error.message).not_to include("total")
+          end
+      end
+      expect { described_class.unknown_keys(:payload, known: [:a, 2]) }
+        .to raise_error(Squishling::ConfigurationError, /Symbols or Strings, but position 2/)
+    end
+  end
+
+  describe ".violates" do
+    subject(:guard) { described_class.violates(:country, allowed: %w[US CA]) }
+
+    it "is falsy for an allowed value and truthy for any other" do
+      expect(guard.call(country: "US")).to be(false)
+      expect(guard.call(country: "FR")).to be(true)
+    end
+
+    it "is truthy for a missing input and for nil, unless nil is allowed" do
+      expect(guard.call(other: "US")).to be(true)
+      expect(guard.call(country: nil)).to be(true)
+      expect(described_class.violates(:country, allowed: ["US", nil]).call(country: nil)).to be(false)
+    end
+
+    it "takes a Set or a Range, and is truthy for a value a Range can't compare" do
+      expect(described_class.violates(:level, allowed: Set[1, 2]).call(level: 2)).to be(false)
+      range = described_class.violates(:amount, allowed: 0..100)
+
+      expect(range.call(amount: 50)).to be(false)
+      expect(range.call(amount: 101)).to be(true)
+      expect([nil, "50", :fifty].map { |value| range.call(amount: value) }).to all(be(true))
+    end
+
+    it "copies the allowed values too, so changing one in place later changes nothing" do
+      value = +"US"
+      built = described_class.violates(:country, allowed: [value])
+      value << "X"
+
+      expect(built.allowed).to eq(["US"])
+      expect(built.call(country: "US")).to be(false)
+    end
+
+    it "is truthy, rather than raising, for an endless Range of Strings" do
+      range = described_class.violates(:code, allowed: ("a"..))
+
+      expect(range.call(code: "b")).to be(false)
+      expect(range.call(code: 5)).to be(true)
+    end
+
+    it "is frozen, with an allowed list the caller can't change, and labels itself" do
+      list = %w[US]
+      built = described_class.violates(:country, allowed: list)
+      list << "CA"
+
+      expect(built).to be_frozen
+      expect(built.allowed).to eq(%w[US])
+      expect(built.allowed).to be_frozen
+      expect(built.label).to eq("violates :country")
+    end
+
+    it "refuses allowed: that isn't a non-empty Array or Set, or a Range, without echoing it" do
+      [nil, [], Set.new, "US", { us: 1 }].each do |allowed|
+        expect { described_class.violates(:country, allowed:) }
+          .to raise_error(Squishling::ConfigurationError, /allowed:.*Range/) do |error|
+            expect(error.message).not_to include("US")
+          end
+      end
+    end
+  end
+
+  describe ".violates, for values it can't compare" do
+    it "is truthy, rather than raising, for a BasicObject against an Array, a Set, and a Range" do
+      [%w[US], Set["US"], 0..10, ("a".."z"), ("a"..)].each do |allowed|
+        guard = described_class.violates(:x, allowed:)
+
+        expect(guard.call(x: BasicObject.new)).to be(true)
+      end
+    end
+
+    it "is truthy for a Range value, which is not a member of the allowed Range" do
+      expect(described_class.violates(:x, allowed: 0..10).call(x: 2..3)).to be(true)
+    end
+  end
+
+  describe ".unexpected_type" do
+    subject(:guard) { described_class.unexpected_type(:amount, Integer, Float) }
+
+    it "is truthy, rather than raising, for a BasicObject" do
+      expect(described_class.unexpected_type(:amount, Integer).call(amount: BasicObject.new)).to be(true)
+    end
+
+    it "is falsy for an instance of any of the types, subclasses included" do
+      expect([1, 2.5].map { |value| guard.call(amount: value) }).to all(be(false))
+      expect(described_class.unexpected_type(:amount, Numeric).call(amount: 3r)).to be(false)
+    end
+
+    it "is truthy for anything else, a missing input and nil included" do
+      expect(["1", :one, [1], nil].map { |value| guard.call(amount: value) }).to all(be(true))
+      expect(guard.call(other: 1)).to be(true)
+    end
+
+    it "is falsy for nil when NilClass is one of the types, and takes a Module" do
+      expect(described_class.unexpected_type(:amount, Integer, NilClass).call(amount: nil)).to be(false)
+      expect(described_class.unexpected_type(:items, Enumerable).call(items: [1])).to be(false)
+    end
+
+    it "is frozen, and labels itself" do
+      expect(guard).to be_frozen
+      expect(guard.types).to eq([Integer, Float])
+      expect(guard.types).to be_frozen
+      expect(guard.label).to eq("unexpected_type :amount")
+    end
+
+    it "needs at least one Class or Module, and refuses anything else, by position" do
+      expect { described_class.unexpected_type(:amount) }
+        .to raise_error(Squishling::ConfigurationError, /at least one Class or Module/)
+      expect { described_class.unexpected_type(:amount, Integer, "Float") }
+        .to raise_error(Squishling::ConfigurationError, /Classes or Modules, but position 2/)
+    end
+  end
+
   describe ".normalize" do
     it "leaves nil to inherit, makes false an empty set, and wraps one callable" do
       guard = ->(**) { true }
@@ -346,6 +520,19 @@ RSpec.describe Squishling::Guards do
       end
 
       expect(Squishling.verify(klass)).to be_ok
+    end
+
+    it "reports each kind of built-in guard that reads an input the method doesn't have" do
+      klass = klass_with do
+        squish_when Squishling::Guards.unknown_keys(:payload, known: [:a])
+        squish_when Squishling::Guards.violates(:country, allowed: [1])
+        squish_when Squishling::Guards.unexpected_type(:amount, Integer)
+        def triage(document:); end
+      end
+
+      expect(messages(klass).size).to eq(3)
+      expect(messages(klass).join("\n")).to include("unknown_keys :payload", "violates :country",
+        "unexpected_type :amount")
     end
 
     it "reports a built-in guard that reads an input the method doesn't have" do

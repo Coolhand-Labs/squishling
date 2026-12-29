@@ -9,7 +9,8 @@ module Squishling
   #   squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /])
   #   squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }
   #
-  # The built-ins read one named input. They never put the input's value in an error or a log line.
+  # The built-ins (unrecognized_lines, unknown_keys, violates, unexpected_type) read one named input. They never put
+  # the input's value in an error or a log line.
   module Guards
     # Whitespace only (or nothing), by Unicode rather than ASCII space.
     BLANK = /\A[[:space:]]*\z/
@@ -65,9 +66,79 @@ module Squishling
       def blank?(line) = line.match?(BLANK)
     end
 
+    # Truthy when a Hash input has a key that isn't in known. Keys compare as Strings, so :total and "total" are one
+    # name. An input that isn't a Hash, or a key that isn't a Symbol or String, is truthy too: the guard fails closed.
+    class UnknownKeys < Base
+      attr_reader :known
+
+      def initialize(input, known:)
+        super(input, "Guards.unknown_keys")
+        @known = Guards.key_names(known, "Guards.unknown_keys known:")
+        freeze
+      end
+
+      private
+
+      def fires?(value)
+        return true unless Hash === value # rubocop:disable Style/CaseEquality -- is_a? raises on a BasicObject
+
+        value.keys.any? { |key| !(key.is_a?(Symbol) || key.is_a?(String)) || !known.include?(key.to_s) }
+      end
+    end
+
+    # Truthy when the input's value isn't one of the allowed ones, a missing input and nil included unless nil is
+    # allowed. allowed is an Array (compared with ==), a Set (eql?), or a Range (cover?).
+    class Violates < Base
+      attr_reader :allowed
+
+      def initialize(input, allowed:)
+        super(input, "Guards.violates")
+        @allowed = Guards.allowed_values(allowed, "Guards.violates allowed:")
+        freeze
+      end
+
+      private
+
+      # A value that can't be looked up or compared (a BasicObject in a Set, a String Range) isn't an allowed one.
+      def fires?(value)
+        !allows?(value)
+      rescue NoMethodError, TypeError, ArgumentError
+        true
+      end
+
+      # A Range is checked with cover?, which doesn't raise on an endless Range. A Range value isn't a member of it.
+      def allows?(value)
+        return allowed.include?(value) unless allowed.is_a?(Range)
+
+        !(Range === value) && allowed.cover?(value) # rubocop:disable Style/CaseEquality -- is_a? raises on a BasicObject
+      end
+    end
+
+    # Truthy when the input isn't an instance of any of the types (nil included, unless NilClass is one of them).
+    class UnexpectedType < Base
+      attr_reader :types
+
+      def initialize(input, types)
+        super(input, "Guards.unexpected_type")
+        @types = Guards.type_list(types, "Guards.unexpected_type")
+        freeze
+      end
+
+      private
+
+      # === rather than is_a?, which a BasicObject input doesn't have.
+      def fires?(value) = types.none? { |type| type === value } # rubocop:disable Style/CaseEquality
+    end
+
     module_function
 
     def unrecognized_lines(input, known:) = UnrecognizedLines.new(input, known:)
+
+    def unknown_keys(input, known:) = UnknownKeys.new(input, known:)
+
+    def violates(input, allowed:) = Violates.new(input, allowed:)
+
+    def unexpected_type(input, *types) = UnexpectedType.new(input, types)
 
     # The guards a declaration gives, as an Array, or nil to inherit and [] for false (none, whatever the class
     # declares). A callable, or an Array of them. where names the declaration in errors.
@@ -133,8 +204,50 @@ module Squishling
           "got #{list.respond_to?(:empty?) && list.empty? ? 'an empty one' : Appendices.describe(known)}"
       end
 
-      bad = list.index { |pattern| !pattern.is_a?(Regexp) }
-      raise ConfigurationError, "#{where} must hold only Regexp, but position #{bad + 1} is not one" if bad
+      check_items(list, where, "Regexp") { |pattern| pattern.is_a?(Regexp) }
+    end
+
+    # The key names a known: gives (an Array, a Set, or a Hash, whose keys are used, so a parser's own table of fields
+    # can be passed as it is), as frozen Strings.
+    def key_names(known, where)
+      list = known.is_a?(Hash) ? known.keys : known
+      list = list.to_a if list.is_a?(Set)
+      unless list.is_a?(Array) && !list.empty?
+        raise ConfigurationError,
+          "#{where} must be a non-empty Array, Set, or Hash of names, got #{Appendices.describe(known)}"
+      end
+
+      check_items(list, where, "Symbols or Strings") { |name| name.is_a?(Symbol) || name.is_a?(String) }
+        .map { |name| -name.to_s }.freeze
+    end
+
+    # The values an allowed: gives: a non-empty Array or Set (a frozen copy), or a Range.
+    def allowed_values(allowed, where)
+      return allowed if allowed.is_a?(Range)
+
+      unless (allowed.is_a?(Array) || allowed.is_a?(Set)) && !allowed.empty?
+        raise ConfigurationError,
+          "#{where} must be a non-empty Array or Set, or a Range, got #{Appendices.describe(allowed)}"
+      end
+
+      copy = allowed.map { |value| frozen_copy(value) }
+      allowed.is_a?(Set) ? Set.new(copy).freeze : copy.freeze
+    end
+
+    # The value, or a frozen copy of a String that someone could still change in place.
+    def frozen_copy(value) = value.is_a?(String) && !value.frozen? ? value.dup.freeze : value
+
+    # The Classes or Modules an unexpected_type gives, as a frozen list.
+    def type_list(types, where)
+      raise ConfigurationError, "#{where} needs at least one Class or Module" if types.empty?
+
+      check_items(types, where, "Classes or Modules") { |type| type.is_a?(Module) }
+    end
+
+    # A frozen copy of the list, once every item passes the block; else a ConfigurationError naming the position.
+    def check_items(list, where, kind)
+      bad = list.index { |item| !yield(item) }
+      raise ConfigurationError, "#{where} must hold only #{kind}, but position #{bad + 1} is not one" if bad
 
       list.dup.freeze
     end

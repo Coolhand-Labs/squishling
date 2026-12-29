@@ -108,9 +108,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   (`Definition#firing_guard`), the nearest class that declares any replaces its parent's whole set
   (`squishling_guards`), a method's `when:` replaces the class's (`false` is `[]`), and a bare `squish_when` is a
   `ConfigurationError`. Squishling never wraps a guard's exceptions. The debug log names the guard that fired
-  (`Guards.reason`: a built-in's label, a block's source location), never the input's value. The built-in
-  (`Squishling::Guards.unrecognized_lines`) checks its arguments when declared, with errors that name the
-  position, never a value, and fails closed on a non-String; `Squishling.verify` checks each guard's
+  (`Guards.reason`: a built-in's label, a block's source location), never the input's value. The built-ins
+  (`Squishling::Guards.unrecognized_lines`, `.unknown_keys`, `.violates`, `.unexpected_type`) check their arguments
+  when declared, with errors that name the position, never a value, and fail closed on a missing or unreadable
+  input; `Squishling.verify` checks each guard's
   keywords or input name without running it. Apprentice mode treats a guarded call like any routed call: no shadow run.
 - **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
   schema and typed exactly like LLM results.
@@ -451,7 +452,7 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when` (stackable; takes a block, guards, or `false`; `squish`'s `when:` takes one, an Array, or `false`),
-`Squishling::Guards` (`unrecognized_lines`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
+`Squishling::Guards` (`unrecognized_lines`, `unknown_keys`, `violates`, `unexpected_type`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
 `squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
 `path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the

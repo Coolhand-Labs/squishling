@@ -111,21 +111,41 @@ class InvoiceParser
 end
 ```
 
-### The built-in guard
+### Built-in guards
 
-`Guards.unrecognized_lines(input, known:)` is truthy when any non-blank line matches none of the `known` Regexps.
-`known:` is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses the values). Each line is
-matched on its own, with its line ending removed, so write the patterns with `\A`. An input that isn't a String is
-truthy too, so the guard fails closed. For any other check (an empty input, a size limit, an allow-list), write a
-block or callable: it is a guard too.
+Each reads one named input, and each fails closed: an input that is missing, or isn't what the guard can read, sends
+the call to the LLM.
 
-It is checked when you declare it (the input's name, and `known:` as a Regexp or a non-empty Array or Hash of
-Regexp), and `Squishling.verify` checks that the input is one the method takes. A guard of your own is any object that
-responds to `call`, and a Proc or block runs against the instance, as `squish_when` always has.
+| Guard | Truthy when |
+|---|---|
+| `Guards.unrecognized_lines(input, known:)` | any non-blank line of a String matches none of the `known` patterns |
+| `Guards.unknown_keys(input, known:)` | a Hash has a key that isn't in `known` |
+| `Guards.violates(input, allowed:)` | the value isn't one of the `allowed` ones |
+| `Guards.unexpected_type(input, *types)` | the value isn't an instance of any of the types |
 
-Pass the patterns your hardened path reads from, so the guard and the parser can't drift apart: a line the parser
-doesn't recognize is a line the guard sends to the LLM. The guard reads the patterns when it is declared, so
-patterns added to the table later aren't seen.
+- **`known:` for `unrecognized_lines`** is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses
+  the values). Each line is matched on its own, with its line ending removed, so write the patterns with `\A`.
+- **`known:` for `unknown_keys`** is an Array or Set of names, or a Hash (the guard uses the keys). A key matches as a
+  String, so `:total` and `"total"` are one name. A key that isn't a Symbol or String is unknown.
+- **`allowed:`** is a non-empty Array (matched with `==`), Set (matched with `eql?`), or Range (matched with `cover?`).
+  A missing input and `nil` violate it unless `nil` is allowed.
+- **`unexpected_type`** takes one or more Classes or Modules. `nil` is unexpected unless `NilClass` is listed.
+
+```ruby
+squish_when Guards.unknown_keys(:payload, known: FIELDS)           # a field the code has never seen
+squish_when Guards.violates(:country, allowed: HARDENED_COUNTRIES) # outside the cases the code handles
+squish_when Guards.violates(:amount, allowed: 0..10_000)           # outside a range it was tested on
+squish_when Guards.unexpected_type(:amount, Integer, Float)        # not the kind of value the code assumes
+```
+
+Each is checked when you declare it (the input's name, and its patterns, names, values or types), and
+`Squishling.verify` checks that the input is one the method takes. For any other check (a size limit, a comparison
+between two inputs), write a block or callable: it is a guard too. A guard of your own is any object that responds to
+`call`, and a Proc or block runs against the instance, as `squish_when` always has.
+
+Pass the patterns, names or values your hardened path reads from, so the guard and the parser can't drift apart: a line
+the parser doesn't recognize is a line the guard sends to the LLM. A guard reads them when it is declared, so entries
+added to the table later aren't seen.
 
 ```ruby
 LINE = { number: /\AInvoice # *(?<value>\S+)/, total: /\ATotal: *(?<value>[\d,.]+)/ }.freeze
@@ -133,7 +153,7 @@ LINE = { number: /\AInvoice # *(?<value>\S+)/, total: /\ATotal: *(?<value>[\d,.]
 squish_when Guards.unrecognized_lines(:document, known: LINE)   # the same constant the parser reads from
 ```
 
-The guard matches each line on its own, so it can't mirror a parser pattern that spans several lines.
+`unrecognized_lines` matches each line on its own, so it can't mirror a parser pattern that spans several lines.
 
 ### Which guards apply
 
