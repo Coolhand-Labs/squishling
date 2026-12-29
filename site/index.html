@@ -286,9 +286,11 @@
 <aside class="release rb-only" id="latest-release" aria-label="Latest release">
   <p class="kicker">Latest release · v0.11.1 · <time datetime="2026-12-29">December 29, 2026</time></p>
   <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.11.1 is a fix for
-  experiments: a challenger is now tested with the rules it declares, not the champion's.</p>
+  experiments and raw schemas: a challenger is now tested with the rules it declares, not the champion's, and a raw
+  schema can no longer hide a non-strict object behind a <code>+</code> in a <code>$ref</code>.</p>
   <ul>
     <li>🧪 <strong>Experiment overrides honor shared definitions:</strong> a challenger that redeclares a <code>define</code>d type used by its fields now sends the model its own rules, so a valid answer is no longer rejected and re-asked, and a type change behind the reference is refused when the class loads; an override that uses <code>define</code> gets a new fingerprint</li>
+    <li>🛡️ <strong>Strictness check follows <code>$ref</code> like the validator:</strong> a hand-written raw schema that points a <code>$ref</code> with a <code>+</code> at a non-strict object is now refused with a <code>ConfigurationError</code> instead of being sent to the provider</li>
   </ul>
   <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.1">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>

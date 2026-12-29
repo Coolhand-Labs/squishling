@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.11.1] - 2026-12-29
 
-An experiment's challenger can now redeclare the shared definitions its fields use, and the model is sent the
-challenger's rules instead of the champion's. No upgrade action is needed unless an override already uses `define`; read
-**Fixed** if it does.
+Two fixes. An experiment's challenger is now sent the shared definitions it redeclares instead of the champion's, and a
+raw schema can no longer slip a non-strict object past the strictness check with a `+` in a `$ref`. No upgrade action is
+needed unless an override already uses `define` or a raw schema is refused at load; read **Fixed** if so.
 
 ### Fixed
 
@@ -31,6 +31,13 @@ challenger's rules instead of the champion's. No upgrade action is needed unless
   definition changes a type used to load and be ignored; it now raises `ConfigurationError` when the class loads. As with
   inline fields, listing a definition's fields in another order counts as a type change. A `given` at the top level of an
   override is still dropped without a message.
+
+- **A raw schema's `$ref` is checked where json_schemer reads it.** The strictness check decoded a `$ref` pointer
+  differently from the validator, which reads a `+` as a space, so a raw Hash schema could point a `$ref` such as
+  `#/x-ext/a+b` at a non-strict object (no `additionalProperties: false`, keys not all required) the check never
+  reached. That object was sent to the provider as it was and its extra keys passed local validation. The check now
+  decodes a pointer the way the validator does, so such a schema is refused with a `ConfigurationError` naming the JSON
+  path. Only a hand-written raw schema that spells a `$ref` with `+` was affected; the schema DSL never does.
 
 ### Internal
 
