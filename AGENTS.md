@@ -244,16 +244,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared
   once per method, frozen) tests one challenger against the method as declared (the champion). The challenger is a
   `squish!` declared in advance (`Definition#for_challenger`, layered by the same `Layering#overlay` as `for_call`),
-  plus `failure_context:` (true or false, a `ConfigurationError` otherwise: overrides `squish_failure_context` and
-  `config.failure_context` for the challenger arm only, resolved by `Definition#failure_context?` for every arm, so a
-  rejected hardened return from the challenger's own `implementation:` or a built-in guard on it honors the
-  challenger's setting and the champion the class's and config's; part of the fingerprint and `challenger_summary`
-  like any setting; never covered by a `squish!` hand-off, which has no failure to tell, so it counts for a call only
-  when the setting sends or withholds a failure the champion wouldn't, `Trial#failure_context_differs!`; only the
-  on/off is the setting, the caps stay config-level), `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
-  one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a call assigned to the
-  challenger's share and only when the caller actually passed that argument, via `Experiment::Arms#resolved_inputs`
-  just before the request is built, on its own `PlainCopy` of the inputs (Hashes, Arrays, Sets, and Strings copied
+  plus `failure_context:`, `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a
+  Proc that replaces that one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a
+  call assigned to the challenger's share and only when the caller actually passed that argument, via
+  `Experiment::Arms#resolved_inputs` just before the request is built, on its own `PlainCopy` of the inputs (Hashes, Arrays, Sets, and Strings copied
   all the way down, as an apprentice's snapshot is; other objects stay shared), so a transform changing its value in
   place can't change the caller's argument or the reverted challenger's champion retry; when the input pipeline
   refuses the transformed inputs but accepts the champion's own, `Invoker#blame_transform` tells the trial
@@ -266,7 +260,14 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   against them, sharing the champion's result class, while the method's own implementation on the challenger arm is
   held to the champion's schema, `Arms#result_schema`); it can't change a field's type,
   add or remove a field, or change `squish_validate`, `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the
-  sanitizers, so both arms return the same type. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
+  sanitizers, so both arms return the same type. `failure_context:` (true or false, a `ConfigurationError` at
+  declaration otherwise, `nil` included) overrides `squish_failure_context` and `config.failure_context` for the
+  challenger arm only, and `Definition#failure_context?` resolves it for every arm, so a rejected hardened return from
+  the challenger's own `implementation:`, or a built-in guard on its arm, honors the challenger's setting and the
+  champion the class's and config's. It is part of the fingerprint and `challenger_summary` like any setting. A
+  `squish!` hand-off never covers it (it has no failure to tell), so a call counts as an exposure for it only when the
+  setting sends or withholds a failure the champion wouldn't (`Trial#failure_context_differs!`); only the on/off is the
+  setting, and the caps stay config-level. The arm is chosen in `Router.dispatch` (`Experiment::Trial.start`) by hashing the
   experiment's key and the unit (`split_by`, else the call id) into 10,000 buckets (`Experiment::Assignment`): no
   randomness and no stored state, so every process agrees and a ramp only moves units onto the challenger (and the hash
   is unsalted, so a caller who controls the `split_by` input, or the call id when there is no `split_by`, picks its

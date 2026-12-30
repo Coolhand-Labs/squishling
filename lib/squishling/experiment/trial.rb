@@ -174,10 +174,10 @@ module Squishling
       # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
       # override, another squish! key) always does, once declared; failure_context: only on a call with a hardened
       # failure to tell (see #failure_context_differs!), since any other call sends the same on both arms. An arguments:
-      # transform only does for a call that
-      # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
-      # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
-      # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
+      # transform only does for a call that actually passes the argument it names — Arms#resolved_inputs skips any it
+      # doesn't, so that call sends the champion's own request and must not count as an exposure (settings_changed?
+      # can't be reused here: it answers "did the challenger declare anything at all", a question about the
+      # declaration, not this call's inputs).
       def default_differently?
         challenger = @experiment.challenger
         changes = challenger.request_settings.any? || !challenger.schema_override.nil? || arguments_apply?

@@ -82,6 +82,7 @@ RSpec.describe "Squishling experiments with a challenger failure_context" do
       expect(told(challenger)).to be_a(Array)
       expect(challenger.hardened_failure_result).to eq("nope" => "Ada")
       expect(told(champion)).to be_nil
+      expect(sole(agent.exposures).arm).to eq(:challenger) # the champion's call is no exposure
     end
 
     it "wins over config.failure_context, which still decides for the champion" do
@@ -95,6 +96,7 @@ RSpec.describe "Squishling experiments with a challenger failure_context" do
       challenger, champion = llm.requests
       expect(told(challenger)).to be_a(Array)
       expect(told(champion)).to be_nil
+      expect(sole(agent.exposures).arm).to eq(:challenger)
     end
 
     it "wins over a class that turns it on, and a subclass inherits both" do
@@ -145,6 +147,70 @@ RSpec.describe "Squishling experiments with a challenger failure_context" do
       challenger, champion = llm.requests
       expect(told(challenger).join).to include("record")
       expect(told(champion)).to be_nil
+      expect(sole(agent.exposures).arm).to eq(:challenger)
+    end
+
+    it "is no exposure when the challenger sends the guard's line the champion sends anyway" do
+      klass = parser_with(failure_context: true, &guard)
+      llm = fake_squishling { |script| script.step.reply(name: "Ada") }
+
+      with_challenger(klass, :draft_test) { klass.call(record: "secret line") }
+
+      expect(told(sole(llm.requests)).join).to include("record")
+      expect(agent.exposures).to be_empty
+    end
+  end
+
+  describe "when the challenger fails" do
+    it "lets the champion answer, with the failure context the class and config give it, and reports the revert" do
+      klass = parser_with(failure_context: false)
+      llm = fake_squishling do |script|
+        script.step(arm: :challenger).fail(:server_error)
+        script.step(arm: :champion).reply(name: "Ada")
+      end
+
+      result = with_challenger(klass, :draft_test) { klass.call(record: "Ada") }
+
+      expect(result.name).to eq("Ada")
+      challenger, champion = llm.requests
+      expect(told(challenger)).to be_nil
+      expect(told(champion)).to be_a(Array)
+      expect(champion.hardened_failure_result).to eq("nope" => "Ada")
+      exposure = sole(agent.exposures)
+      expect(exposure.facts.reverted).to be(true)
+      expect(exposure.arm).to eq(:challenger)
+    end
+  end
+
+  describe "a method that calls itself" do
+    # A class that sends the failure context, whose method calls itself once before its rejected return.
+    let(:recursing) do
+      proc do
+        squish_failure_context true
+        def call(record:, depth: 0) = depth.zero? ? call(record:, depth: 1) : { nope: record }
+      end
+    end
+
+    it "follows the challenger's arm on every request, and is one exposure" do
+      klass = parser_with(failure_context: false, &recursing)
+      llm = fake_squishling { |script| script.step.reply(name: "Ada") }
+
+      with_challenger(klass, :draft_test) { klass.call(record: "Ada") }
+
+      expect(llm.requests).not_to be_empty
+      expect(llm.requests.map { |request| told(request) }).to all(be_nil)
+      expect(sole(agent.exposures).arm).to eq(:challenger)
+    end
+
+    it "follows the champion's on every request, and reports nothing" do
+      klass = parser_with(failure_context: false, &recursing)
+      llm = fake_squishling { |script| script.step.reply(name: "Ada") }
+
+      with_champion(klass, :draft_test) { klass.call(record: "Ada") }
+
+      expect(llm.requests).not_to be_empty
+      expect(llm.requests.map { |request| told(request) }).to all(be_a(Array))
+      expect(agent.exposures).to be_empty
     end
   end
 
@@ -222,6 +288,16 @@ RSpec.describe "Squishling experiments with a challenger failure_context" do
       with_challenger(klass, :draft_test) { klass.call(record: "Ada") }
 
       expect(llm.requests.size).to eq(1)
+      expect(agent.exposures).to be_empty
+    end
+
+    it "is no exposure when it is off for the class too" do
+      klass = parser_with(failure_context: false) { squish_failure_context false }
+      llm = fake_squishling { |script| script.step.reply(name: "Ada") }
+
+      with_challenger(klass, :draft_test) { klass.call(record: "Ada") }
+
+      expect(told(sole(llm.requests))).to be_nil
       expect(agent.exposures).to be_empty
     end
 

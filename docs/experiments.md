@@ -133,8 +133,9 @@ end
 `failure_context:` is `true` or `false`, and anything else raises `ConfigurationError` naming the key. It beats the
 class's `squish_failure_context` and `config.failure_context` for the challenger's calls only; the champion keeps doing
 what they say. It covers every call the challenger's arm sends to the LLM because its hardened path failed, including
-what the challenger's own `implementation:` returns. Only whether it is sent is the treatment: how much (`config.failure_context_max_result_chars`,
-`config.failure_context_max_messages`) stays the configuration's, for both arms.
+what the challenger's own `implementation:` returns. Only whether it is sent is the treatment: how much
+(`config.failure_context_max_result_chars`, `config.failure_context_max_messages`) stays the configuration's, for both
+arms.
 
 The setting is part of the challenger's fingerprint and its `changed`/`settings` summary like any other. A call is an
 exposure only when it had a failure to tell and the setting changed what was sent: a call the hardened path answers, one
@@ -607,8 +608,7 @@ The hypothesis, the goal, the experiment's name, and the arm never go to the pro
 - an `implementation:` method exists and can be called with what the method is called with
 - each `output_schema_override` field exists and keeps its type
 - each `arguments:` key names an input the method has, and each transform's shape can be called with the value and the inputs, like a field's `validate:` rule
-- the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them (and its
-  `failure_context:` is `true` or `false`)
+- the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them
 
 An experiment whose window has closed is a **warning**, in `report.warnings`. It doesn't make `verify!` fail.
 

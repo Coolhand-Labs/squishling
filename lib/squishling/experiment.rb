@@ -439,12 +439,9 @@ module Squishling
           raise ConfigurationError,
             "#{@where} challenger adapter: needs model:"
         end
-        if settings[:adapter] && settings[:escalation]
-          raise ConfigurationError, "#{@where} challenger adapter: goes on each escalation: step instead"
-        end
-        return unless settings.key?(:failure_context)
+        return unless settings[:adapter] && settings[:escalation]
 
-        Configuration.boolean!("#{@where} challenger failure_context:", settings[:failure_context])
+        raise ConfigurationError, "#{@where} challenger adapter: goes on each escalation: step instead"
       end
 
       def percent(value)

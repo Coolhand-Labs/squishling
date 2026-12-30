@@ -32,14 +32,17 @@ module Squishling
           params: overrides[:params] && Params.normalize(overrides[:params], "#{where} params"),
           cache: Cache.normalize(overrides[:cache], "#{where} cache"),
           harness: overrides[:harness].nil? ? nil : Harness.normalize(overrides[:harness], where),
-          failure_context: checked_failure_context(overrides[:failure_context], where),
+          failure_context: checked_failure_context(overrides, where),
           budget: Budget.build(where, output: overrides[:max_total_output_tokens],
             input: overrides[:max_total_input_tokens]) }
       end
 
-      # failure_context: as true or false (a challenger's, see Experiment), or nil when it isn't given.
-      def checked_failure_context(value, where)
-        Configuration.boolean!("#{where} failure_context:", value) unless value.nil?
+      # failure_context: as true or false (a challenger's, see Experiment; a nil it is given is refused), or nil when
+      # it isn't given.
+      def checked_failure_context(overrides, where)
+        return unless overrides.key?(:failure_context)
+
+        Configuration.boolean!("#{where} failure_context:", overrides[:failure_context])
       end
 
       # This definition's settings with the normalized overrides on top.
