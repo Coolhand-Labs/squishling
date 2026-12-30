@@ -74,9 +74,9 @@ module Squishling
     attr_reader :outer_loop_agent
 
     # Whether squish_validate (and the schema) hold the hardened path's return too, so both paths meet the same rules,
-    # and a hardened return they reject is handed to the LLM with the draft and the problems. false by default: Ruby's
-    # return is checked against the schema only, and a rejection raises. A class decides for itself with
-    # `squish_validate both_paths: true` (or false).
+    # and a hardened return they reject is handed to the LLM with the draft and the problems. false by default: the
+    # hardened path's return is checked against the schema only, and a rejection raises. A class decides for itself
+    # with `squish_validate both_paths: true` (or false).
     def validate_both_paths = @validate_both_paths || false
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords

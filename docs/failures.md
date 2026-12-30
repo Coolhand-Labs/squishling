@@ -255,8 +255,8 @@ report, whatever `squawk_on:` is set to:
 ## Output checks (`squish_validate`)
 
 The schema covers shape and types. For rules it can't express, such as cross-field arithmetic or a lookup against
-your data, add a Ruby check. It runs only on LLM output that already matches the schema, receives the typed result
-plus the method's inputs as keywords, and runs against the instance:
+your data, add a Ruby check. It judges LLM output that already matches the schema (and, with `both_paths`, the hardened
+path's return), receives the typed result plus the method's inputs as keywords, and runs against the instance:
 
 ```ruby
 class InvoiceParser

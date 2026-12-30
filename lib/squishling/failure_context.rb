@@ -12,6 +12,9 @@ module Squishling
   module FailureContext
     DEFAULT_MAX_RESULT_CHARS = 4_000
     DEFAULT_MAX_MESSAGES = 20
+    # How many containers deep a result may nest to be sent: JSON's limit of 100 less the one the body wraps it in (see
+    # Payload::Normalizer). A cyclic result exceeds it.
+    MAX_DEPTH = 99
 
     # The start of every note, so a message that carries one can be told apart (see .strip).
     NOTE_START = "This operation's hardened implementation (the code written for it)"
@@ -29,6 +32,9 @@ module Squishling
     # Added to NOTE when the class's own source was appended to the system prompt.
     SOURCE_NOTE = "Its source, or the code around it, is included in the system prompt."
     SOURCE_TYPES = [Module, Method, UnboundMethod].freeze
+
+    # The keys of the JSON body that carry it (see Failure#to_h).
+    KEYS = %w[hardened_failure_messages hardened_failure_result].freeze
 
     # What one call is told. result is the hardened path's return as JSON data (nil when it isn't plain data, or when
     # the path never ran); ran is whether the hardened path ran.
@@ -50,11 +56,7 @@ module Squishling
       # otherwise; `false` sends none of it from this class, and `true` sends it whatever the config says:
       #   squish_failure_context false
       def squish_failure_context(enabled)
-        unless [true, false].include?(enabled)
-          raise ConfigurationError, "#{self} squish_failure_context must be true or false, got #{enabled.inspect}"
-        end
-
-        @squishling_failure_context = enabled
+        @squishling_failure_context = Configuration.boolean!("#{self} squish_failure_context", enabled)
       end
 
       # true, false, or nil (defer to config.failure_context), from the class or its nearest ancestor.
@@ -87,7 +89,7 @@ module Squishling
       # with `squish_failure_context`.
       def failure_context = @failure_context.nil? || @failure_context
 
-      # The most of the hardened path's result sent, as JSON text; a longer one is cut.
+      # The most of the hardened path's result sent, as JSON text; a longer one is cut. nil resets the default.
       def failure_context_max_result_chars = @failure_context_max_result_chars || DEFAULT_MAX_RESULT_CHARS
 
       # The most messages sent; the rest are summarized in one line.
@@ -98,29 +100,23 @@ module Squishling
       end
 
       def failure_context_max_result_chars=(limit)
-        @failure_context_max_result_chars = FailureContext.limit!(:failure_context_max_result_chars, limit)
+        @failure_context_max_result_chars = positive_or_nil(limit, "failure_context_max_result_chars")
       end
 
       def failure_context_max_messages=(limit)
-        @failure_context_max_messages = FailureContext.limit!(:failure_context_max_messages, limit)
+        @failure_context_max_messages = positive_or_nil(limit, "failure_context_max_messages")
       end
     end
 
     class << self
-      # A positive Integer, or a ConfigurationError naming the setting.
-      def limit!(name, value)
-        message = "Squishling.configure #{name} must be a positive Integer, got #{value.inspect}"
-        value.is_a?(Integer) && value.positive? ? value : raise(ConfigurationError, message)
-      end
-
       # Whether this class sends it: its own setting (or its nearest ancestor's), else the configuration's.
-      def shared?(klass)
+      def sends?(klass)
         [klass.squishling_failure_context, Squishling.config.failure_context].find { |on| !on.nil? }
       end
 
       # The failure of a hardened return an InvalidOutputError rejected, or nil when the class sends none.
       def rejected(klass, error)
-        return unless shared?(klass)
+        return unless sends?(klass)
 
         Failure.new(messages: messages(error.error_details.map(&:message)), result: result(error.raw), ran: true)
       end
@@ -128,7 +124,7 @@ module Squishling
       # The failure of a guard that sent the call to the LLM, or nil when the class sends none or the guard has nothing
       # to say (a block does not: only the built-in guards describe themselves, see Guards.message).
       def guarded(klass, guard)
-        message = shared?(klass) && Guards.message(guard)
+        message = sends?(klass) && Guards.message(guard)
         message && Failure.new(messages: [message], result: nil, ran: false)
       end
 
@@ -140,7 +136,8 @@ module Squishling
         message.start_with?(NOTE_START) ? message.sub(/\A.*?\n\n(?=\{)/m, "") : message
       end
 
-      # Whether the class appended its own source to the purpose, which the note then says is there.
+      # Whether the class appended its own source to the purpose, which the note then says is there. Only a Module,
+      # Method or UnboundMethod counts: a Proc is not run to find out.
       def source?(definition)
         Appendices.resolve(definition.append_to_purpose).any? do |item|
           SOURCE_TYPES.any? { |type| item.is_a?(type) }
@@ -161,7 +158,7 @@ module Squishling
       # when it can't be represented.
       def result(raw)
         data = raw.is_a?(Result::Instance) ? raw.to_h : raw
-        return unless (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data)
+        return unless (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data, 0)
 
         json = JSON.generate(data)
         limit = Squishling.config.failure_context_max_result_chars
@@ -170,10 +167,18 @@ module Squishling
         nil
       end
 
-      def plain?(value)
+      # Whether value is JSON data all the way down, within MAX_DEPTH containers.
+      def plain?(value, depth)
+        return scalar?(value) unless value.is_a?(Hash) || value.is_a?(Array)
+
+        depth < MAX_DEPTH && members(value).all? { |member| plain?(member, depth + 1) }
+      end
+
+      # A Hash's keys and values, or an Array's items.
+      def members(container) = container.is_a?(Hash) ? container.flatten : container
+
+      def scalar?(value)
         case value
-        when Hash then value.all? { |key, item| plain?(key) && plain?(item) }
-        when Array then value.all? { |item| plain?(item) }
         when String, Symbol, Numeric, true, false, nil then true
         else false
         end

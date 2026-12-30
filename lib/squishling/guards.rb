@@ -44,8 +44,14 @@ module Squishling
 
       # What the LLM is told when this guard sent the call to it: the input's name, never its value.
       def failure_message
-        "#{input}: #{problem}"
+        "#{input}: #{objection}"
       end
+
+      # What this guard objects to, in general terms (never a value). Each built-in says its own.
+      def objection
+        raise NotImplementedError, "#{self.class} must say what it objects to"
+      end
+      private :objection
 
       # The name the debug log gives the guard that sent a call to the LLM.
       def label
@@ -74,7 +80,7 @@ module Squishling
 
       private
 
-      def problem = "a line matches none of the known patterns, or the input is not readable text"
+      def objection = "a line matches none of the known patterns, or the input is not readable text"
 
       def fires?(value)
         return true unless value.is_a?(String) && value.valid_encoding?
@@ -98,7 +104,7 @@ module Squishling
 
       private
 
-      def problem = "a key is not one of the known keys, or the input is not a Hash"
+      def objection = "a key is not one of the known keys, or the input is not a Hash"
 
       def fires?(value)
         return true unless Hash === value # rubocop:disable Style/CaseEquality -- is_a? raises on a BasicObject
@@ -120,7 +126,7 @@ module Squishling
 
       private
 
-      def problem = "the value is not one of the allowed values"
+      def objection = "the value is not one of the allowed values"
 
       # A value that can't be looked up or compared (a BasicObject in a Set, a String Range) isn't an allowed one.
       def fires?(value)
@@ -149,7 +155,7 @@ module Squishling
 
       private
 
-      def problem = "the value is not one of the expected types (#{types.join(', ')})"
+      def objection = "the value is not one of the expected types (#{types.join(', ')})"
 
       # === rather than is_a?, which a BasicObject input doesn't have.
       def fires?(value) = types.none? { |type| type === value } # rubocop:disable Style/CaseEquality

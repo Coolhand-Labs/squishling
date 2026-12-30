@@ -259,7 +259,7 @@ sees it right where the value goes, and the purpose stays short and about the go
 - [Experiments](docs/experiments.md): A/B test one change to a squished method (a model, a prompt, a harness, or which
   code runs) on live traffic, champion against challenger, judged by your outer-loop agent
 - [Output schemas](docs/schemas.md): schema forms, strict mode, typed results, optional vs. empty, contracts
-- [Failure handling](docs/failures.md): escalation, `squish_validate`, Ruby failures (`squish_rescue`), error classes, fallbacks
+- [Failure handling](docs/failures.md): escalation, `squish_validate`, a failed hardened path (`both_paths`), error classes, fallbacks
 - [Harnesses](docs/harnesses.md): escalation, squishsum, judges (chat or Jev), and custom harnesses
 - [Verifying squished classes](docs/verifying.md): `Squishling.verify!`, a rake task, and an RSpec matcher that check
   every class ahead of runtime, without a request

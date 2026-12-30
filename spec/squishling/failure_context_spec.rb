@@ -219,4 +219,86 @@ RSpec.describe Squishling::FailureContext do
       expect(llm.requests.first.hardened_failure_messages).to be_nil
     end
   end
+
+  describe "the message it rides in" do
+    it "survives an escalation to a new step, and a test reads it back through the forwarded text" do
+      llm = fake_squishling do |script|
+        script.step("a").reply(name: nil) # rejected: not a string
+        script.step("b").reply(name: "Ada")
+      end
+      klass = rejecting { squishling escalation: [{ model: "a" }, { model: "b" }] }
+
+      expect(klass.call(record: "Ada").name).to eq("Ada")
+
+      second = llm.requests.last
+      expect(second.forwarded_rejected).not_to be_nil
+      expect(second.messages.first[:content]).to start_with(described_class::NOTE)
+      expect(second.hardened_failure_result).to eq("nope" => "Ada")
+    end
+
+    it "goes to every sample of a squishsum, and not to the judge" do
+      chats = stub_llm({ "name" => "Ada" }, { "name" => "Ada" })
+      klass = rejecting { squishling harness: :squishsum }
+
+      expect(klass.call(record: "Ada").name).to eq("Ada")
+
+      expect(chats.map { |chat| chat.messages.first }).to all(start_with(described_class::NOTE))
+    end
+
+    it "is part of what Testing.preview would send only for a call that has a failure to tell" do
+      preview = Squishling::Testing.preview(rejecting, record: "Ada")
+
+      expect(preview[:user_message]).to start_with('{"arguments"')
+    end
+
+    it "is in the squawk input, without the note, and not in what a judge is shown" do
+      reports = []
+      Squishling.config.squawk = ->(metadata:, **) { reports << metadata }
+      stub_llm({ "name" => "Ada" })
+
+      rejecting.call(record: "Ada")
+
+      input = JSON.parse(reports.first[:input])
+      expect(input.keys).to eq(%w[hardened_failure_messages hardened_failure_result arguments])
+      expect(described_class::KEYS).to all(satisfy { |key| input.key?(key) })
+    end
+  end
+
+  describe "a hardened return that can't be sent" do
+    it "leaves out a cyclic result instead of overflowing the stack" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = rejecting do
+        define_method(:call) do |**|
+          cyclic = { name: 1 }
+          cyclic[:self] = cyclic
+          cyclic
+        end
+      end
+
+      expect(klass.call(record: "Ada").name).to eq("Ada")
+      expect(body(chats.first)).not_to have_key("hardened_failure_result")
+      expect(body(chats.first)).to have_key("hardened_failure_messages")
+    end
+
+    it "sends a result at the deepest level the input pipeline takes, and leaves out one level more" do
+      chats = stub_llm({ "name" => "Ada" }, { "name" => "Ada" })
+      nested = ->(levels) { (2..levels).reduce({ name: 1 }) { |inner, _| { name: inner } } }
+
+      rejecting { define_method(:call) { |**| nested.call(99) } }.call(record: "Ada")
+      rejecting { define_method(:call) { |**| nested.call(100) } }.call(record: "Ada")
+
+      expect(body(chats.first)).to have_key("hardened_failure_result")
+      expect(body(chats.last)).not_to have_key("hardened_failure_result")
+    end
+
+    it "leaves out a result nested past JSON's limit" do
+      chats = stub_llm({ "name" => "Ada" })
+      deep = (1..150).reduce(1) { |inner, _| { name: inner } }
+      klass = rejecting { define_method(:call) { |**| deep } }
+
+      klass.call(record: "Ada")
+
+      expect(body(chats.first)).not_to have_key("hardened_failure_result")
+    end
+  end
 end
