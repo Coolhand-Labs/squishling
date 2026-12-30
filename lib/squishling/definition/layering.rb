@@ -39,7 +39,7 @@ module Squishling
 
       # failure_context: as true or false (a challenger's, see Experiment), or nil when it isn't given.
       def checked_failure_context(value, where)
-        FailureContext.check!(value, "#{where} failure_context:") unless value.nil?
+        Configuration.boolean!("#{where} failure_context:", value) unless value.nil?
       end
 
       # This definition's settings with the normalized overrides on top.

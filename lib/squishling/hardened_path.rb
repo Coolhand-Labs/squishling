@@ -4,7 +4,7 @@ module Squishling
   # Holds the hardened path of a squished call to the same contract as the LLM when both paths are validated
   # (see ClassMethods#squish_validate): its return is typed and checked by the rules the LLM's output meets (the
   # fields' validate: rules, then squish_validate), and a rejected return is handed to the LLM with the draft and what
-  # was wrong with it. Errors the Ruby raises are squish_rescue's.
+  # was wrong with it. Errors the hardened path raises are squish_rescue's.
   class HardenedPath
     def initialize(frame, definition)
       @frame = frame
@@ -42,7 +42,7 @@ module Squishling
       [nil, e]
     end
 
-    # The field rules and squish_validate on the typed result, against the schema the Ruby result was typed by.
+    # The field rules and squish_validate on the typed result, against the schema the hardened result was typed by.
     def check(typed, &)
       checker = OutputCheck.new(@definition, @frame.receiver, @frame.inputs)
       problems = checker.rule_errors(typed, @definition.result_schema)

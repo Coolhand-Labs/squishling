@@ -444,7 +444,7 @@ module Squishling
         end
         return unless settings.key?(:failure_context)
 
-        FailureContext.check!(settings[:failure_context], "#{@where} challenger failure_context:")
+        Configuration.boolean!("#{@where} challenger failure_context:", settings[:failure_context])
       end
 
       def percent(value)

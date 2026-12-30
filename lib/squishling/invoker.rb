@@ -84,7 +84,7 @@ module Squishling
       instructions = "#{purpose}\n\n#{INPUT_NOTE}#{self.class.file_notes(files)}"
       preamble = FailureContext.note(@definition) if @definition.hardened_failure
       prompt = Prompt.new(instructions:, schema:, input: JSON.generate(body), role: nil, files: files.freeze, preamble:)
-      Built.new(prompt:, payload: body, purpose:)
+      Built.new(prompt:, payload: body.except(*FailureContext::KEYS), purpose:)
     end
 
     # The id of the call #call made (see OuterLoopAgent::Call#call_id), or nil before it started.

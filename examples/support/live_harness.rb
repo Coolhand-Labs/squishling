@@ -234,14 +234,14 @@ module LiveHarness
     end
   end
 
-  # Nothing to rescue by hand: Ruby's draft is capitalized wrongly for squish_validate (held to it by
-  # config.validate_both_paths), so the LLM gets the draft and the problems and corrects it. squish_rescue names an
+  # Nothing to rescue by hand: the hardened path's draft is capitalized wrongly for squish_validate (held to it by
+  # config.validate_both_paths), so the LLM is told the draft and the problems and corrects it. squish_rescue names an
   # error that hands off too (the error is in the context as `error`).
   class CapitalizedName
     include Squishling
 
     purpose "Return the person's name, properly capitalized."
-    append_to_purpose "The Ruby that drafted the name:", self
+    append_to_purpose "The code that drafted the name:", self
     squish_rescue ArgumentError, append_to_purpose: "An empty text has no name; reply with the name \"Unknown\"."
     output_schema { string :name }
     squish_validate do |result, **|
@@ -477,7 +477,7 @@ module LiveHarness
       check(!result.squished?, "expected the deterministic path")
       check(result.name == "Ada Lovelace", "name was #{result.name.inspect}")
     }),
-    Scenario.new("a Ruby error is handed to the LLM without a rescue in the class", lambda {
+    Scenario.new("an error the hardened path raises is handed to the LLM without a rescue in the class", lambda {
       result = CapitalizedName.call(text: "   ")
       check(result.squished?, "expected an LLM result")
       check(result.name.is_a?(String), "name was #{result.name.inspect}")

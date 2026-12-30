@@ -236,7 +236,7 @@ end
 
 Call `squish!` inside a squished method to hand *this call* to the LLM yourself: for example, when the Ruby
 parser fails on an input it wasn't written for. (Often you don't need to: an error named with [`squish_rescue`](#rescuing-declared-errors-with-squish_rescue), or a
-return rejected under [`both_paths`](failures.md#when-the-ruby-path-fails), is handed off for you. Reach for `squish!`
+return rejected under [`both_paths`](failures.md#when-the-hardened-path-fails), is handed off for you. Reach for `squish!`
 to choose the context, or the model, for one specific failure. A `squish!` in your own `rescue` runs first, and the
 call isn't handed off twice.) It sends the call's arguments, as any LLM call would, and returns the
 typed result (`squished?` is `true`, or `false` if the declared `squish_fallback` supplied it). Return that result
