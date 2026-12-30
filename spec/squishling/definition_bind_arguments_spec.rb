@@ -140,6 +140,50 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(sent_arguments(klass, 1, tone: "formal")).to eq("args" => [1], "tone" => "formal")
   end
 
+  it "binds bare keywords to the last positional when the method declares no keywords" do
+    required = klass_with { def call(opts) = opts }
+    optional = klass_with { def call(first, opts = {}) = [first, opts] }
+
+    expect(sent_arguments(required, a: 1, b: 2)).to eq("opts" => { "a" => 1, "b" => 2 })
+    expect(sent_arguments(required, { a: 1, b: 2 })).to eq("opts" => { "a" => 1, "b" => 2 })
+    expect(sent_arguments(optional, "x", first: 1)).to eq("first" => "x", "opts" => { "first" => 1 })
+  end
+
+  it "binds bare keywords to a splat, or to the required tail after it" do
+    splat = klass_with { def call(*items) = items }
+    tail = klass_with { def call(*items, tail) = [items, tail] }
+
+    expect(sent_arguments(splat, 1, a: 2)).to eq("items" => [1, { "a" => 2 }])
+    expect(sent_arguments(tail, 1, a: 2)).to eq("items" => [1], "tail" => { "a" => 2 })
+  end
+
+  it "routes and hands off bare keywords as the Hash the implementation received" do
+    klass = klass_with(route: false) do
+      squish_when { |opts:| opts.key?(:squish) }
+      def call(opts) = { value: opts.inspect }
+    end
+    handoff = klass_with(route: false) do
+      squish_when { false }
+      def call(opts) = squish!(context: { ruby_value: opts })
+    end
+    chats = stub_llm({ "value" => "ok" }, { "value" => "ok" })
+
+    expect(klass.new.call(a: 1).value).to eq({ a: 1 }.inspect)
+    expect(klass.new.call(squish: 1).value).to eq("ok")
+    handoff.new.call(a: 1)
+    expect(JSON.parse(chats.last.messages.first))
+      .to eq("arguments" => { "opts" => { "a" => 1 } }, "context" => { "ruby_value" => { "a" => 1 } })
+  end
+
+  it "keeps keywords on their own names when no positional can take them" do
+    bare = klass_with { def call = nil }
+    refusing = klass_with { def call(opts = {}, **nil) = opts }
+
+    expect(sent_arguments(bare, tone: "formal")).to eq("tone" => "formal")
+    expect(sent_arguments(refusing, tone: "formal")).to eq("tone" => "formal")
+    expect(sent_arguments(klass_with, tone: "formal")).to eq("tone" => "formal")
+  end
+
   it "binds a plain required positional by its parameter name" do
     klass = klass_with { def call(first) = first }
 
