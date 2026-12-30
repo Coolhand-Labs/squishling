@@ -393,6 +393,9 @@ class ClaimsParser
 end
 ```
 
+To find out whether the draft helps, test it: an [experiment](experiments.md#testing-the-failure-context-failure_context)'s
+challenger takes `failure_context: false` (or `true`), which beats both settings above for its own calls.
+
 ## Rate limits
 
 A 429 raises `Squishling::RateLimitError`, an `LLMError` that carries `retry_after`: the provider's `Retry-After`

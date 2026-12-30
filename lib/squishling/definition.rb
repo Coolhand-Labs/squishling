@@ -22,8 +22,8 @@ module Squishling
 
     def initialize(klass:, name:, purpose: nil, append_to_purpose: nil, output_schema: nil, model: nil,
       provider: nil, params: nil, cache: nil, harness: nil, guards: nil, fallback: nil, validator: nil,
-      sanitizer: nil, squawk: nil, squawk_on: nil, budget: nil, apprentice: nil, call_id: nil, call_context: {},
-      handed_off: false)
+      sanitizer: nil, squawk: nil, squawk_on: nil, budget: nil, apprentice: nil, call_id: nil, failure_context: nil,
+      call_context: {}, handed_off: false)
       @klass = klass
       @name = name
       @purpose = purpose
@@ -43,6 +43,7 @@ module Squishling
       @budget = budget || {}
       @apprentice = apprentice
       @call_id = call_id
+      @failure_context = failure_context
       @call_context = call_context
       @handed_off = handed_off
       @apprentice_run = false

@@ -244,7 +244,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **An experiment never changes the contract, and never fails a call.** `squish_experiment` (`Experiment`, declared
   once per method, frozen) tests one challenger against the method as declared (the champion). The challenger is a
   `squish!` declared in advance (`Definition#for_challenger`, layered by the same `Layering#overlay` as `for_call`),
-  plus `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
+  plus `failure_context:` (true or false, a `ConfigurationError` otherwise: overrides `squish_failure_context` and
+  `config.failure_context` for the challenger arm only, resolved by `Definition#failure_context?` for every arm, so a
+  rejected hardened return from the challenger's own `implementation:` or a built-in guard on it honors the
+  challenger's setting and the champion the class's and config's; part of the fingerprint and `challenger_summary`
+  like any setting; never covered by a `squish!` hand-off, which has no failure to tell, so it counts for a call only
+  when the setting sends or withholds a failure the champion wouldn't, `Trial#failure_context_differs!`; only the
+  on/off is the setting, the caps stay config-level), `squish:`, `implementation:`, `revert_on:`, `arguments:` (a Hash of argument name to a Proc that replaces that
   one argument's value, instance_exec'd like a field's `validate:` rule, applied only to a call assigned to the
   challenger's share and only when the caller actually passed that argument, via `Experiment::Arms#resolved_inputs`
   just before the request is built, on its own `PlainCopy` of the inputs (Hashes, Arrays, Sets, and Strings copied
@@ -352,7 +358,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
   `forward_rejected: false`. The LLM is also told why the hardened path failed it (`FailureContext`, on by default;
-  `squish_failure_context false` or `config.failure_context = false` sends none, and the class's setting wins): a
+  `squish_failure_context false` or `config.failure_context = false` sends none, and the class's setting wins; an
+  experiment challenger's `failure_context:` wins over both for its arm): a
   hardened return rejected under `both_paths` is sent with the hardened result (cut at `failure_context_max_result_chars`,
   and only when it is a Hash, an Array, or a result made of plain data all the way down) and its schema, field `validate:`
   and `squish_validate` messages (at most `failure_context_max_messages`), and a built-in guard that routed the call sends
@@ -527,7 +534,7 @@ report hook's keywords (`ruby:`, `llm:`, `match:`, `outcome:` with `Apprentice::
 `call_id:`/`apprentice:`. Call ids are public too: `Squishling.with_call_id` (with the `CallId::Handle` it yields: `call_id`, `accepted_request_id`) and the `call_id:` option of `squishling`
 and `squish`. The experiment surface is public too: `squish_experiment` (`on:`, `goal:`) and its block (`hypothesis` with
 `lowers:`/`raises:`/`holds:`, `window` with `starts_at:`/`ends_at:`/`squawk_on_end:`, `split_by`, `challenger` with
-`traffic_percent:`, the `squish!` keys, `adapter:`, `squish:`, `implementation:`, `revert_on:`, `arguments:`, and
+`traffic_percent:`, the `squish!` keys, `adapter:`, `failure_context:`, `squish:`, `implementation:`, `revert_on:`, `arguments:`, and
 `output_schema_override` with the schema DSL), `Experiment::Hypothesis`, an outer-loop agent's optional
 `experiment(exposure)`, `experiment_ended(ending)`, and `experiment_running?(key, fingerprint)` with
 `OuterLoopAgent::Exposure`/`ExposureFacts`/`ExperimentEnd`,

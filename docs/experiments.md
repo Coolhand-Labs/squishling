@@ -99,6 +99,7 @@ The challenger is a `squish!` you declare in advance, plus the keys that change 
 | `purpose:` / `append_to_purpose:` | The prompt |
 | `cache:` | Prompt-caching scope |
 | `max_total_output_tokens:` / `max_total_input_tokens:` | The token budget |
+| `failure_context:` | Whether the LLM is told why the hardened path failed it (see [below](#testing-the-failure-context-failure_context)) |
 | `squish:` | Whether a call is squished (see [Changing which code runs](#changing-which-code-runs)) |
 | `implementation:` | Which method runs when a call isn't squished |
 | `revert_on:` | Which of your own errors send the challenger's call to the champion (see [When the challenger fails](#when-the-challenger-fails)) |
@@ -108,6 +109,38 @@ The challenger is a `squish!` you declare in advance, plus the keys that change 
 The challenger **cannot** change a field's type, add or remove a field, or change `squish_validate`,
 `squish_fallback`, `squish_when`, `squawk`, `call_id:`, or the sanitizers. These are the method's contract, and both
 arms must meet the same one.
+
+### Testing the failure context: `failure_context:`
+
+When the hardened path fails a call (a return `both_paths` rejects, or a built-in guard that routes it), the LLM is
+[told why](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context): the draft and what was wrong
+with it. Whether that helps is a question about your data, so the challenger can turn it off, or on:
+
+```ruby
+class ClaimsParser
+  include Squishling
+
+  squish_validate(both_paths: true) { |result, **| ClaimRules.problems(result) }
+
+  squish_experiment :without_draft do
+    hypothesis "The draft misleads more than it helps", raises: :feedback
+    window ends_at: "2999-01-01"
+    challenger traffic_percent: 10, failure_context: false
+  end
+end
+```
+
+`failure_context:` is `true` or `false`, and anything else raises `ConfigurationError` naming the key. It beats the
+class's `squish_failure_context` and `config.failure_context` for the challenger's calls only; the champion keeps doing
+what they say. It covers every call the challenger's arm sends to the LLM because its hardened path failed, including
+what the challenger's own `implementation:` returns. Only whether it is sent is the treatment: how much (`config.failure_context_max_result_chars`,
+`config.failure_context_max_messages`) stays the configuration's, for both arms.
+
+The setting is part of the challenger's fingerprint and its `changed`/`settings` summary like any other. A call is an
+exposure only when it had a failure to tell and the setting changed what was sent: a call the hardened path answers, one
+`squish!` sends, and one a `squish_when` block routes carry no failure context on either arm, so they are the same on
+both and aren't reported. A `squish!` that replaces the challenger's other settings still makes the arms the same, for
+the same reason, but a challenger that changes only `failure_context:` is never made the same by one.
 
 ### Redeclaring fields: `output_schema_override`
 
@@ -488,7 +521,8 @@ exactly the buckets below `traffic_percent × 100`.
   served as usual and isn't reported, so it doesn't dilute the result:
   - Settings (a model, a prompt, a harness, …) differ only when the call reaches the model. With a `squish_when` that
     keeps most calls on the implementation, only the ones that reach the model count. A `squish!` argument that
-    replaces everything the challenger changes makes the arms the same.
+    replaces everything the challenger changes makes the arms the same. `failure_context:` differs only on a call
+    that has a failure to tell, and the arm's setting sends or withholds it differently from the champion's.
   - With `squish:`, Squishling evaluates both the champion's rule and the challenger's, and the call counts when they
     disagree. That costs one extra Proc call per call.
   - With `implementation:`, every call that runs an implementation counts.
@@ -573,7 +607,8 @@ The hypothesis, the goal, the experiment's name, and the arm never go to the pro
 - an `implementation:` method exists and can be called with what the method is called with
 - each `output_schema_override` field exists and keeps its type
 - each `arguments:` key names an input the method has, and each transform's shape can be called with the value and the inputs, like a field's `validate:` rule
-- the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them
+- the challenger's escalation, params, adapters, and harness resolve, as a call would resolve them (and its
+  `failure_context:` is `true` or `false`)
 
 An experiment whose window has closed is a **warning**, in `report.warnings`. It doesn't make `verify!` fail.
 

@@ -194,3 +194,4 @@ RSpec/DescribeClass:
     - 'spec/squishling/testing/apprentice_spec.rb'
     - 'spec/experiment_spec.rb'
     - 'spec/squishling/testing/experiment_spec.rb'
+    - 'spec/squishling/experiment_failure_context_spec.rb'

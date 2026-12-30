@@ -8,7 +8,8 @@ module Squishling
   # short note. The system prompt stays the same as on any other call of the class, so prompt caching holds.
   #
   # On by default. `squish_failure_context false` in a class (or `config.failure_context = false`) sends none of it, and
-  # a class's setting wins over the configuration's.
+  # a class's setting wins over the configuration's. An experiment's challenger may set it for its own arm
+  # (`challenger failure_context: false`), which wins over both.
   module FailureContext
     DEFAULT_MAX_RESULT_CHARS = 4_000
     DEFAULT_MAX_MESSAGES = 20
@@ -50,11 +51,7 @@ module Squishling
       # otherwise; `false` sends none of it from this class, and `true` sends it whatever the config says:
       #   squish_failure_context false
       def squish_failure_context(enabled)
-        unless [true, false].include?(enabled)
-          raise ConfigurationError, "#{self} squish_failure_context must be true or false, got #{enabled.inspect}"
-        end
-
-        @squishling_failure_context = enabled
+        @squishling_failure_context = FailureContext.check!(enabled, "#{self} squish_failure_context")
       end
 
       # true, false, or nil (defer to config.failure_context), from the class or its nearest ancestor.
@@ -75,9 +72,30 @@ module Squishling
         dup.tap { |copy| copy.instance_variable_set(:@hardened_failure, failure) }
       end
 
-      # This definition for a call the guard routed to the LLM (see Guards), telling it so when the class sends it.
+      # This definition for a call the guard routed to the LLM (see Guards), telling it so when it sends a failure
+      # context.
       def guarded(guard)
-        with_hardened_failure(FailureContext.guarded(klass, guard))
+        with_hardened_failure(FailureContext.guarded(self, guard))
+      end
+
+      # Whether a call on this definition tells the LLM why the hardened path failed it: the definition's own setting
+      # (an experiment's challenger sets one, see Experiment), else the class's (or its nearest ancestor's), else the
+      # configuration's. The one place that is decided.
+      def failure_context?
+        @failure_context.nil? ? failure_context_inherited : @failure_context
+      end
+
+      # Whether the challenger's own setting makes this definition tell the LLM something the champion would not (or
+      # the other way around): the arm's calls then differ from the champion's wherever a failure has something to say.
+      def failure_context_differs?
+        arm == :challenger && !@failure_context.nil? && @failure_context != failure_context_inherited
+      end
+
+      private
+
+      # What the champion does: the class's setting, else the configuration's.
+      def failure_context_inherited
+        [klass.squishling_failure_context, Squishling.config.failure_context].find { |on| !on.nil? }
       end
     end
 
@@ -107,29 +125,31 @@ module Squishling
     end
 
     class << self
+      # enabled when it is true or false, else a ConfigurationError naming the setting (what).
+      def check!(enabled, what)
+        return enabled if [true, false].include?(enabled)
+
+        raise ConfigurationError, "#{what} must be true or false, got #{enabled.inspect}"
+      end
+
       # A positive Integer, or a ConfigurationError naming the setting.
       def limit!(name, value)
         message = "Squishling.configure #{name} must be a positive Integer, got #{value.inspect}"
         value.is_a?(Integer) && value.positive? ? value : raise(ConfigurationError, message)
       end
 
-      # Whether this class sends it: its own setting (or its nearest ancestor's), else the configuration's.
-      def shared?(klass)
-        [klass.squishling_failure_context, Squishling.config.failure_context].find { |on| !on.nil? }
+      # The failure of a hardened return an InvalidOutputError rejected, or nil when the definition sends none.
+      def rejected(definition, error)
+        decide(definition) do
+          Failure.new(messages: messages(error.error_details.map(&:message)), result: result(error.raw), ran: true)
+        end
       end
 
-      # The failure of a hardened return an InvalidOutputError rejected, or nil when the class sends none.
-      def rejected(klass, error)
-        return unless shared?(klass)
-
-        Failure.new(messages: messages(error.error_details.map(&:message)), result: result(error.raw), ran: true)
-      end
-
-      # The failure of a guard that sent the call to the LLM, or nil when the class sends none or the guard has nothing
-      # to say (a block does not: only the built-in guards describe themselves, see Guards.message).
-      def guarded(klass, guard)
-        message = shared?(klass) && Guards.message(guard)
-        message && Failure.new(messages: [message], result: nil, ran: false)
+      # The failure of a guard that sent the call to the LLM, or nil when the definition sends none or the guard has
+      # nothing to say (a block does not: only the built-in guards describe themselves, see Guards.message).
+      def guarded(definition, guard)
+        message = Guards.message(guard)
+        message && decide(definition) { Failure.new(messages: [message], result: nil, ran: false) }
       end
 
       # The note that opens the first user message.
@@ -148,6 +168,13 @@ module Squishling
       end
 
       private
+
+      # The block's failure (one with something to tell), or nil when the definition sends none. A challenger whose own
+      # setting decides that differently from the champion's makes the call differ from it: its trial is told.
+      def decide(definition)
+        definition.trial&.failure_context_differs! if definition.failure_context_differs?
+        yield if definition.failure_context?
+      end
 
       def messages(all)
         max = Squishling.config.failure_context_max_messages

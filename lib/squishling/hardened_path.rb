@@ -71,7 +71,7 @@ module Squishling
     def hand_off(error)
       reason = "hardened output rejected"
       Squishling.config.logger&.warn("[Squishling] #{@definition.label} #{reason}, handing off to the LLM")
-      yield reason, FailureContext.rejected(@definition.klass, error)
+      yield reason, FailureContext.rejected(@definition, error)
     end
   end
 end

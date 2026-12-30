@@ -163,16 +163,25 @@ module Squishling
         @reached_differently = true if differently
       end
 
+      # The challenger's failure_context: setting decided what the LLM is told of a hardened failure differently from
+      # the champion's (see FailureContext): this call differs, once it reaches the LLM.
+      def failure_context_differs!
+        @failure_differs = true
+      end
+
       private
 
       # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
-      # override, another squish! key) always does, once declared. An arguments: transform only does for a call that
+      # override, another squish! key) always does, once declared; failure_context: only on a call with a hardened
+      # failure to tell (see #failure_context_differs!), since any other call sends the same on both arms. An arguments:
+      # transform only does for a call that
       # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
       # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
       # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
       def default_differently?
         challenger = @experiment.challenger
-        (challenger.settings.any? || !challenger.schema_override.nil? || arguments_apply?) && !@covered
+        changes = challenger.request_settings.any? || !challenger.schema_override.nil? || arguments_apply?
+        (changes || @failure_differs) && !@covered
       end
 
       # Whether this call's own inputs have any of the challenger's arguments: transforms to apply — the same check
@@ -257,9 +266,10 @@ module Squishling
 
       def covers?(overrides)
         challenger = @experiment.challenger
-        return false if challenger.schema_override || arguments_apply? || challenger.settings.empty?
+        settings = challenger.request_settings # failure_context: isn't one squish! sets: it has no failure to tell
+        return false if challenger.schema_override || arguments_apply? || settings.empty?
 
-        challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
+        settings.each_key.all? { |setting| replaced?(setting, settings, overrides) }
       end
 
       def replaced?(setting, settings, overrides)

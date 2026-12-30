@@ -11,9 +11,10 @@ module Squishling
   # Squishling assigns each call to an arm, tags what it reports with the arm, and runs the test until its end date;
   # the outer-loop agent judges it (see OuterLoopAgent.exposure). Frozen once declared.
   class Experiment
-    # What a challenger may change that squish! could (see Definition#for_call), plus adapter: (with model:).
+    # What a challenger may change that squish! could (see Definition#for_call), plus adapter: (with model:) and
+    # failure_context: (see FailureContext), which the hardened path's hand-offs use and squish! has no word for.
     SETTINGS = %i[model escalation provider adapter params harness purpose append_to_purpose cache
-                  max_total_output_tokens max_total_input_tokens].freeze
+                  max_total_output_tokens max_total_input_tokens failure_context].freeze
     # The method's contract, which both arms share: a challenger can't change it.
     CONTRACT = %i[output_schema schema validate fallback sanitize when squish_when squawk squawk_on apprentice_mode
                   call_id].freeze
@@ -39,6 +40,10 @@ module Squishling
       # Whether it changes what the model is sent or held to (a setting, a field's rules, or an argument's value), as
       # opposed to only which code runs.
       def settings_changed? = settings.any? || !schema_override.nil? || arguments.any?
+
+      # The settings squish! could set too: all but failure_context:, which a squish! hand-off never carries (it has no
+      # hardened failure to tell).
+      def request_settings = settings.except(:failure_context)
 
       # The settings as Definition#for_call takes them: model: with adapter: becomes a one-step escalation.
       def definition_settings
@@ -434,9 +439,12 @@ module Squishling
           raise ConfigurationError,
             "#{@where} challenger adapter: needs model:"
         end
-        return unless settings[:adapter] && settings[:escalation]
+        if settings[:adapter] && settings[:escalation]
+          raise ConfigurationError, "#{@where} challenger adapter: goes on each escalation: step instead"
+        end
+        return unless settings.key?(:failure_context)
 
-        raise ConfigurationError, "#{@where} challenger adapter: goes on each escalation: step instead"
+        FailureContext.check!(settings[:failure_context], "#{@where} challenger failure_context:")
       end
 
       def percent(value)
