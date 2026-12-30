@@ -32,8 +32,17 @@ module Squishling
           params: overrides[:params] && Params.normalize(overrides[:params], "#{where} params"),
           cache: Cache.normalize(overrides[:cache], "#{where} cache"),
           harness: overrides[:harness].nil? ? nil : Harness.normalize(overrides[:harness], where),
+          failure_context: checked_failure_context(overrides, where),
           budget: Budget.build(where, output: overrides[:max_total_output_tokens],
             input: overrides[:max_total_input_tokens]) }
+      end
+
+      # failure_context: as true or false (a challenger's, see Experiment; a nil it is given is refused), or nil when
+      # it isn't given.
+      def checked_failure_context(overrides, where)
+        return unless overrides.key?(:failure_context)
+
+        Configuration.boolean!("#{where} failure_context:", overrides[:failure_context])
       end
 
       # This definition's settings with the normalized overrides on top.
@@ -45,7 +54,8 @@ module Squishling
           # merge, not Params.resolve: a nil at the method level must still unset the class's key.
           params: overrides[:params] ? (@params || {}).merge(overrides[:params]) : @params,
           cache: overrides[:cache].nil? ? @cache : overrides[:cache],
-          harness: overrides[:harness] || @harness, budget: @budget.merge(overrides[:budget])
+          harness: overrides[:harness] || @harness, budget: @budget.merge(overrides[:budget]),
+          failure_context: overrides[:failure_context].nil? ? @failure_context : overrides[:failure_context]
         }
       end
     end
