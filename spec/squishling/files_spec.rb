@@ -95,6 +95,13 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
       end
     end
 
+    it "ignores an upload's declared type that isn't valid text, instead of raising" do
+      upload = upload_class.new(StringIO.new("not a known signature"), "image/png\xFF".dup.force_encoding("UTF-8"),
+        "scan.png")
+
+      expect(sent_request(upload:).images.map(&:media_type)).to eq(["image/png"])
+    end
+
     it "leaves a stream where the caller had it" do
       io = StringIO.new(png)
       io.read(3)
@@ -160,7 +167,7 @@ RSpec.describe "Files passed to a squished call" do # rubocop:disable RSpec/Desc
     end
   end
 
-  describe "the Ruby path" do
+  describe "the hardened path" do
     it "gets the file as passed and never reads it" do
       seen = nil
       klass.squish_when { |**| false }

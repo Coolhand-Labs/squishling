@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-RSpec.describe Squishling::RubyPath do
-  # A parser whose Ruby returns the record's first field, or a hash the schema rejects. The body can add
+RSpec.describe Squishling::HardenedPath do
+  # A parser whose hardened returns the record's first field, or a hash the schema rejects. The body can add
   # declarations and redefine #call.
   def parser(&)
     Class.new do
@@ -18,10 +18,13 @@ RSpec.describe Squishling::RubyPath do
     end
   end
 
-  def context_of(chat) = JSON.parse(chat.messages.first)["context"]
+  def context_of(chat) = payload_of(chat)["context"]
+
+  # The first user message's JSON body, without the note that opens it on a hand-off.
+  def payload_of(chat) = JSON.parse(Squishling::FailureContext.strip(chat.messages.first))
 
   describe "by default" do
-    it "keeps a valid Ruby return in Ruby, without a call" do
+    it "keeps a valid hardened return in Ruby, without a call" do
       chats = stub_llm
 
       result = parser.call(record: "Ada,1815")
@@ -31,7 +34,7 @@ RSpec.describe Squishling::RubyPath do
       expect(chats).to be_empty
     end
 
-    it "raises when the schema rejects the Ruby return, as it always has" do
+    it "raises when the schema rejects the hardened return, as it always has" do
       chats = stub_llm
 
       expect { parser.call(record: "Ada") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
@@ -46,7 +49,7 @@ RSpec.describe Squishling::RubyPath do
       expect(chats).to be_empty
     end
 
-    it "does not judge the Ruby return with squish_validate" do
+    it "does not judge the hardened return with squish_validate" do
       chats = stub_llm
       klass = parser do
         squish_validate { |_result, **| "never fine" }
@@ -60,7 +63,7 @@ RSpec.describe Squishling::RubyPath do
   end
 
   describe "squish_validate both_paths:" do
-    # Ruby returns the record as the name; the check wants it capitalized.
+    # hardened returns the record as the name; the check wants it capitalized.
     def checked(both_paths: nil, &)
       checker = ->(result, **) { "name must be capitalized" unless result.name.match?(/\A[A-Z]/) }
       Class.new do
@@ -75,7 +78,7 @@ RSpec.describe Squishling::RubyPath do
       end
     end
 
-    it "hands a Ruby return the check rejects to the LLM, with the draft and the problems" do
+    it "hands a hardened return the check rejects to the LLM, with the draft and the problems" do
       chats = stub_llm({ "name" => "Ada" })
 
       klass = checked(both_paths: true)
@@ -84,28 +87,29 @@ RSpec.describe Squishling::RubyPath do
       expect(result.squished?).to be(true)
       expect(result.name).to eq("Ada")
       expect(result.class).to eq(klass.call(record: "Grace").class)
-      context = context_of(chats.first)
-      expect(context["ruby_draft"]).to eq("name" => "ada")
-      expect(context["ruby_problems"]).to eq(["name must be capitalized"])
-      expect(context).not_to have_key("ruby_error")
+      payload = payload_of(chats.first)
+      expect(payload["hardened_failure_result"]).to eq("name" => "ada")
+      expect(payload["hardened_failure_messages"]).to eq(["name must be capitalized"])
+      expect(payload.keys.first(2)).to eq(%w[hardened_failure_messages hardened_failure_result])
+      expect(payload).not_to have_key("context")
     end
 
-    it "keeps a Ruby return the check accepts in Ruby" do
+    it "keeps a hardened return the check accepts in Ruby" do
       chats = stub_llm
 
       expect(checked(both_paths: true).call(record: "Ada").squished?).to be(false)
       expect(chats).to be_empty
     end
 
-    it "hands off a Ruby return the schema rejects, with or without a check declared" do
+    it "hands off a hardened return the schema rejects, with or without a check declared" do
       chats = stub_llm({ "name" => "Ada" })
       klass = parser { squish_validate(both_paths: true) }
 
       result = klass.call(record: "Ada")
 
       expect(result.squished?).to be(true)
-      expect(context_of(chats.first)["ruby_draft"]).to eq("nope" => "Ada")
-      expect(context_of(chats.first)["ruby_problems"]).to all(be_a(String))
+      expect(payload_of(chats.first)["hardened_failure_result"]).to eq("nope" => "Ada")
+      expect(payload_of(chats.first)["hardened_failure_messages"]).to all(be_a(String))
     end
 
     it "is switched on for every class by config.validate_both_paths" do
@@ -200,15 +204,36 @@ RSpec.describe Squishling::RubyPath do
         .to raise_error(Squishling::ConfigurationError, /validate_both_paths/)
     end
 
-    it "explains the hand-off in the purpose, after the declared sections" do
-      chats = stub_llm({ "name" => "Ada" })
-
-      parser do
+    it "explains the hand-off in the user message, ahead of the input, and leaves the system prompt as it is" do
+      chats = stub_llm({ "name" => "Ada" }, { "name" => "Ada" })
+      klass = parser do
         append_to_purpose "Names come first."
+        squish_validate(both_paths: true)
+        squish_when { |record:| record == "route" }
+      end
+
+      klass.call(record: "Ada")     # handed off: the hardened return was rejected
+      klass.call(record: "route")   # routed by a block: nothing to explain
+
+      message = chats.first.messages.first
+      expect(message).to start_with(Squishling::FailureContext::NOTE)
+      expect(message).to match(/\n\n\{"hardened_failure_messages"/)
+      expect(chats.first.instructions).not_to include("hardened")
+      expect(chats.last.messages.first).to start_with('{"arguments"')
+      expect(chats.first.instructions).to eq(chats.last.instructions)
+    end
+
+    it "says the class's source is in the system prompt only when it is" do
+      chats = stub_llm({ "name" => "Ada" }, { "name" => "Ada" })
+
+      parser { squish_validate(both_paths: true) }.call(record: "Ada")
+      parser do
+        append_to_purpose "The code:", self
         squish_validate(both_paths: true)
       end.call(record: "Ada")
 
-      expect(chats.first.instructions).to include("Parse the record.\n\nNames come first.\n\nThe Ruby implementation")
+      expect(chats.first.messages.first).not_to include(Squishling::FailureContext::SOURCE_NOTE)
+      expect(chats.last.messages.first).to include(Squishling::FailureContext::SOURCE_NOTE)
     end
 
     it "sends only the first part of a large draft" do
@@ -219,7 +244,7 @@ RSpec.describe Squishling::RubyPath do
         define_method(:call) { |record:| { name: record, extra: record } }
       end.call(record: "x" * 5_000)
 
-      draft = context_of(chats.first)["ruby_draft"]
+      draft = payload_of(chats.first)["hardened_failure_result"]
       expect(draft).to be_a(String)
       expect(draft.size).to be <= Squishling::Invoker::MAX_FORWARDED_CHARS + 3
     end
@@ -232,9 +257,9 @@ RSpec.describe Squishling::RubyPath do
         def call(*) = { name: "x", **(1..60).to_h { |index| [:"extra#{index}", index] } }
       end.call(record: "Ada")
 
-      problems = context_of(chats.first)["ruby_problems"]
-      expect(problems.size).to eq(Squishling::OutputCheck::MAX_ERRORS + 1)
-      expect(problems.last).to include("more errors")
+      problems = payload_of(chats.first)["hardened_failure_messages"]
+      expect(problems.size).to eq(Squishling::FailureContext::DEFAULT_MAX_MESSAGES + 1)
+      expect(problems.last).to match(/\.\.\. and \d+ more messages/)
     end
 
     it "leaves out a draft JSON can't represent" do
@@ -245,8 +270,8 @@ RSpec.describe Squishling::RubyPath do
         def call(*) = { name: Float::NAN }
       end.call(record: "Ada")
 
-      expect(context_of(chats.first)).to have_key("ruby_problems")
-      expect(context_of(chats.first)).not_to have_key("ruby_draft")
+      expect(payload_of(chats.first)).to have_key("hardened_failure_messages")
+      expect(payload_of(chats.first)).not_to have_key("hardened_failure_result")
     end
 
     it "leaves out a draft that isn't plain data, rather than serializing it with its own to_json" do
@@ -258,7 +283,7 @@ RSpec.describe Squishling::RubyPath do
         define_method(:call) { |*| account.new }
       end.call(record: "Ada")
 
-      expect(context_of(chats.first)).not_to have_key("ruby_draft")
+      expect(payload_of(chats.first)).not_to have_key("hardened_failure_result")
       expect(chats.first.messages.first).not_to include("sk-123")
     end
 
@@ -271,7 +296,7 @@ RSpec.describe Squishling::RubyPath do
         define_method(:call) { |*| { name: 5, extra: account.new } }
       end.call(record: "Ada")
 
-      expect(context_of(chats.first)).not_to have_key("ruby_draft")
+      expect(payload_of(chats.first)).not_to have_key("hardened_failure_result")
       expect(chats.first.messages.first).not_to include("sk-123")
     end
 
@@ -306,8 +331,8 @@ RSpec.describe Squishling::RubyPath do
 
       klass.call(record: "Ada")
 
-      context = context_of(chats.first)
-      expect(context).to include("tier" => "gold", "ruby_draft" => { "nope" => "[NAME]" })
+      expect(context_of(chats.first)).to include("tier" => "gold")
+      expect(payload_of(chats.first)["hardened_failure_result"]).to eq("nope" => "[NAME]")
       expect(chats.first.messages.first).not_to include('"Ada"')
     end
 
@@ -334,7 +359,7 @@ RSpec.describe Squishling::RubyPath do
 
       rejecting.call(record: "Ada")
 
-      expect(logger).to have_received(:warn).with(/ruby output rejected, handing off/)
+      expect(logger).to have_received(:warn).with(/hardened output rejected, handing off/)
     end
 
     it "does not run squish_validate on a class with no schema" do
@@ -388,7 +413,7 @@ RSpec.describe Squishling::RubyPath do
       expect(klass.call(record: "Ada").squished?).to be(true)
       expect(klass.call(record: "bad,1").squished?).to be(true)
       expect(context_of(chats.first)).to eq("error" => { "class" => "ArgumentError", "message" => "no comma" })
-      expect(context_of(chats.last).keys).to eq(%w[ruby_draft ruby_problems])
+      expect(payload_of(chats.last).keys).to eq(%w[hardened_failure_messages hardened_failure_result arguments])
     end
 
     it "keeps a valid return in Ruby" do
@@ -425,7 +450,7 @@ RSpec.describe Squishling::RubyPath do
       result = child.call(record: "Ada")
 
       expect(result.squished?).to be(true)
-      expect(context_of(chats.first)["ruby_draft"]).to eq("nope" => 1)
+      expect(payload_of(chats.first)["hardened_failure_result"]).to eq("nope" => 1)
     end
 
     it "raises it when both_paths is off" do
@@ -464,7 +489,7 @@ RSpec.describe Squishling::RubyPath do
       end
     end
 
-    it "is held against the Ruby return under both_paths, like the LLM's" do
+    it "is held against the hardened return under both_paths, like the LLM's" do
       chats = stub_llm({ "name" => "Ada" })
       klass = capitalized
       klass.squish_validate(both_paths: true)
@@ -473,10 +498,10 @@ RSpec.describe Squishling::RubyPath do
 
       expect(result.name).to eq("Ada")
       expect(result.squished?).to be(true)
-      expect(context_of(chats.first)["ruby_problems"]).to eq(["name: must be capitalized"])
+      expect(payload_of(chats.first)["hardened_failure_messages"]).to eq(["name: must be capitalized"])
     end
 
-    it "does not run on the Ruby return by default" do
+    it "does not run on the hardened return by default" do
       chats = stub_llm
 
       expect(capitalized.call(record: "ada").name).to eq("ada")
@@ -513,7 +538,7 @@ RSpec.describe Squishling::RubyPath do
       expect(result.name).to eq("Ada")
       expect(result.squished?).to be(true)
       expect(chats.size).to eq(1)
-      expect(context_of(chats.first)["ruby_draft"]).to eq("nope" => "Ada")
+      expect(payload_of(chats.first)["hardened_failure_result"]).to eq("nope" => "Ada")
     end
 
     it "lets the champion's own Ruby answer when the challenger's return is fine" do
@@ -544,7 +569,7 @@ RSpec.describe Squishling::RubyPath do
       end
     end
 
-    it "shadows a Ruby return that was accepted" do
+    it "shadows a hardened return that was accepted" do
       stub_llm({ "name" => "Ada" })
 
       result = klass.call(record: "Ada,1815")

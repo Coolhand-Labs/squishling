@@ -22,7 +22,7 @@ module Squishling
       }.freeze
 
       class << self
-        # A result of the method's schema, with these attributes (squished: false for one the Ruby path returned).
+        # A result of the method's schema, with these attributes (squished: false for one the hardened path returned).
         def result(klass, attrs, method: :call, squished: true, &)
           definition = klass.squishling_definition(method)
           built = typed(definition, attrs, squished:)
@@ -82,7 +82,7 @@ module Squishling
           hook
         end
 
-        # The attributes as the method's own typed result, validated by the same path as a Ruby-path return.
+        # The attributes as the method's own typed result, validated by the same path as a hardened-path return.
         def typed(definition, attrs, squished:)
           definition.build_result(attrs, squished:)
         rescue InvalidOutputError => e

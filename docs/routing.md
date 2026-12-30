@@ -1,7 +1,13 @@
-# Routing: Ruby or LLM
+# Routing: hardened path or LLM
 
-Every squished method call is routed to one of two paths: the method's own Ruby implementation (the
-*deterministic* path) or an LLM call (the *elastic* path). Both return the same validated, typed result.
+Every squished method call is routed to one of two paths: the method's own implementation (the *hardened* path)
+or an LLM call (the *LLM* path). Both return the same validated, typed result.
+
+The **hardened path** is the code you wrote for a method, with no model call. A call takes it when no `squish_when`
+guard routes the call to the LLM, and the method has an implementation that doesn't hand off. "Hardened" means
+*written as code*, not *proven robust*: that code can still call a clock, a database or an API, and its return value
+is validated against the schema like LLM output. `squish_fallback` is not part of it: that is the last resort after
+the LLM fails.
 
 ## Which methods are squished
 
@@ -12,20 +18,20 @@ Every squished method call is routed to one of two paths: the method's own Ruby 
 
 ## When a call goes to the LLM
 
-A squished call runs its Ruby implementation unless one of these sends it to the LLM:
+A squished call takes the hardened path unless one of these sends it to the LLM:
 
 | Trigger | Declared where | Decided |
 |---|---|---|
-| `squish_when` (or `when:`) predicate is truthy | class, or per method | before Ruby runs |
-| The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when Ruby gives up |
-| `squish!` | inside the method, e.g. in a `rescue` | after Ruby has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
-| `squish_rescue` | class | when Ruby raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
-| `squish_validate both_paths: true` | class | when the Ruby return is rejected by the schema or `squish_validate`, see [When the Ruby path fails](failures.md#when-the-ruby-path-fails) |
+| A `squish_when` (or `when:`) guard is truthy | class, or per method | before the hardened path runs, see [Guarding a hardened path](#guarding-a-hardened-path) |
+| The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when the implementation gives up |
+| `squish!` | inside the method, e.g. in a `rescue` | after the implementation has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
+| `squish_rescue` | class | when the implementation raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
+| `squish_validate both_paths: true` | class | when the hardened return is rejected by the schema or `squish_validate`, see [When the hardened path fails](failures.md#when-the-hardened-path-fails) |
 
-With no predicate and a working implementation, every call runs Ruby. To run the LLM *alongside* the Ruby path and
+With no guard and a working implementation, every call takes the hardened path. To run the LLM *alongside* it and
 compare the two without changing what the caller gets, see [Apprentice mode](apprentice.md).
 
-The predicate receives the method's inputs as keywords and is evaluated against the instance, so it can read
+A guard receives the method's inputs as keywords and is evaluated against the instance, so it can read
 instance state too. Accept `**` to ignore inputs you don't need.
 
 ```ruby
@@ -38,11 +44,11 @@ end
 def summarize(text) = raise NotImplementedError   # elastic until someone writes it
 ```
 
-When the Ruby implementation runs, whatever it returns (a `Hash`, `nil`, a string, another schema's result, …)
+When the hardened path runs, whatever it returns (a `Hash`, `nil`, a string, another schema's result, …)
 is validated against the schema and turned into the same typed result the LLM path produces.
 `squishling_result(...)` does the same explicitly; `result(...)` is a convenience alias, skipped when the class
-already has a `result` (see [Naming and collisions](naming.md)). Invalid deterministic output raises
-`Squishling::InvalidOutputError` (source "Deterministic"), so a hardened path can't silently drift from the contract;
+already has a `result` (see [Naming and collisions](naming.md)). Invalid hardened-path output raises
+`Squishling::InvalidOutputError` too (source "Deterministic"), so a hardened path can't silently drift from the contract;
 with `squish_validate both_paths: true` the LLM is given the draft and the problems instead.
 
 Only the method's own stub routes: a `NotImplementedError` raised directly in the method body (`raise
@@ -57,8 +63,8 @@ send those calls to the LLM).
 Each call is routed on its own, including a squished method that calls itself on smaller inputs (those
 recursive calls must return schema-valid values too). A subclass
 override that calls `super` is one call: it's routed once, at the subclass. A call to the method from its own
-`squish_when` or `squish_fallback` (or a purpose proc) isn't routed again: it runs the Ruby
-implementation, so a fallback can hand the input back to Ruby with `call(**inputs)`. These inner calls
+`squish_when` or `squish_fallback` (or a purpose proc) isn't routed again: it runs the
+implementation, so a fallback can hand the input back to the hardened path with `call(**inputs)`. These inner calls
 return a `Hash` as the typed result and any other value unchanged; only the outermost return is validated in full.
 
 ## Hardening a path
@@ -67,12 +73,124 @@ This is the workflow from [Elastic Software](https://everythingengineer.substack
 
 1. Ship the class with purpose and a schema but no implementation. Every call goes to the LLM.
 2. Watch which inputs carry the volume. `squished?` on each result tells you which path served it.
-3. Write Ruby for the high-volume cases and narrow `squish_when` so only the rest go to the LLM.
+3. Write code for the high-volume cases and narrow `squish_when` so only the rest go to the LLM.
 
 Callers never change, because both paths return the same result class.
 
 To keep a particular model off certain inputs (a client that needs a BAA, say), give its escalation step an
 `include_when:` Proc; see [Excluding a model per call](configuration.md#excluding-a-model-per-call).
+
+## Guarding a hardened path
+
+Ruby written from recorded calls can agree with the LLM on every recorded call and still silently ignore part of an
+input it has never seen. A parser that picks out the first `Total:` line answers this invoice with 15,379.05, and the
+schema is satisfied, nothing raises, so the LLM is never asked:
+
+```
+Total: 15,379.05 USD
+Volume rebate: -25.00
+Net Payable: 15,354.05 USD
+```
+
+A **guard** is a callable that gets the method's inputs as keywords (like a `squish_when` block) and is truthy when the
+call should go to the LLM instead of the [hardened path](#hardening-a-path). `squish_when` takes a block, guards, or both, and
+declarations stack:
+
+```ruby
+class InvoiceParser
+  include Squishling
+
+  purpose "Extract the invoice fields from the vendor's document."
+  output_schema do
+    string :invoice_number
+    number :total, description: "The amount the customer has to pay."
+  end
+
+  squish_when Guards.unrecognized_lines(:document, known: [/\AInvoice #/, /\ATotal: /, /\ANet Payable: /])
+  squish_when { |vendor:, **| !HARDENED_VENDORS.include?(vendor) }   # a block is a guard too
+
+  def call(vendor:, document:) = ...
+end
+```
+
+### What the LLM is told
+
+When a built-in guard sends a call away, the LLM gets a short note and `hardened_failure_messages` ahead of the input: the
+input's name and, in general terms, what the guard objected to, never the input's value. A block or a callable of your
+own has nothing to say, so its calls carry the plain input. There is no `hardened_failure_result`, since the hardened
+path never ran. This is on by default, and `squish_failure_context false` (or `config.failure_context = false`) turns it
+off: see [What the LLM is told about the failure](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context).
+
+### Built-in guards
+
+Each reads one named input, and each fails closed: an input that is missing, or isn't what the guard can read, sends
+the call to the LLM.
+
+| Guard | Truthy when |
+|---|---|
+| `Guards.unrecognized_lines(input, known:)` | any non-blank line of a String matches none of the `known` patterns |
+| `Guards.unknown_keys(input, known:)` | a Hash has a key that isn't in `known` |
+| `Guards.violates(input, allowed:)` | the value isn't one of the `allowed` ones |
+| `Guards.unexpected_type(input, *types)` | the value isn't an instance of any of the types |
+
+- **`known:` for `unrecognized_lines`** is an Array of Regexp, one Regexp, or a Hash of name to Regexp (the guard uses
+  the values). Each line is matched on its own, with its line ending removed, so write the patterns with `\A`, and
+  with `\z` (or `$`) when a line that only starts that way shouldn't count. Each pattern is held as a copy with a
+  one-second timeout (`Guards::MATCH_TIMEOUT`, or the app's `Regexp.timeout` when that is shorter and set before the
+  guard is declared) unless it already has a timeout of its own, so one hostile line can't hold a pattern that
+  backtracks (a backreference is the usual cause) for longer than that. The limit is per pattern and per line, not per
+  call. A pattern that runs out of time makes the guard fire: the call goes to the LLM, and a warning names the guard,
+  never the line. Your own Regexp is not changed.
+- **`known:` for `unknown_keys`** is an Array or Set of names, or a Hash (the guard uses the keys). A key matches as a
+  String, so `:total` and `"total"` are one name. A key that isn't a Symbol or String is unknown.
+- **`allowed:`** is a non-empty Array (matched with `==`), Set (matched with `eql?`), or Range (matched with `cover?`).
+  A missing input and `nil` violate it unless `nil` is allowed.
+- **`unexpected_type`** takes one or more Classes or Modules. `nil` is unexpected unless `NilClass` is listed.
+
+```ruby
+squish_when Guards.unknown_keys(:payload, known: FIELDS)           # a field the code has never seen
+squish_when Guards.violates(:country, allowed: HARDENED_COUNTRIES) # outside the cases the code handles
+squish_when Guards.violates(:amount, allowed: 0..10_000)           # outside a range it was tested on
+squish_when Guards.unexpected_type(:amount, Integer, Float)        # not the kind of value the code assumes
+```
+
+Each is checked when you declare it (the input's name, and its patterns, names, values or types), and
+`Squishling.verify` checks that the input is one the method takes. For any other check (a size limit, a comparison
+between two inputs), write a block or callable: it is a guard too. A guard of your own is any object that responds to
+`call`, and a Proc or block runs against the instance, as `squish_when` always has.
+
+Pass the patterns, names or values your hardened path reads from, so the guard and the parser can't drift apart: a line
+the parser doesn't recognize is a line the guard sends to the LLM. A guard reads them when it is declared, so entries
+added to the table later aren't seen.
+
+```ruby
+LINE = { number: /\AInvoice # *(?<value>\S+)/, total: /\ATotal: *(?<value>[\d,.]+)/ }.freeze
+
+squish_when Guards.unrecognized_lines(:document, known: LINE)   # the same constant the parser reads from
+```
+
+`unrecognized_lines` matches each line on its own, so it can't mirror a parser pattern that spans several lines.
+
+### Which guards apply
+
+- Guards in a class run in declaration order, and the first truthy one routes the call to the LLM. One that raises
+  propagates unwrapped, like any of your own code.
+- Within one class declarations stack: two `squish_when` lines both apply.
+- Across classes, the nearest class that declares any guard replaces its parent's whole set. `squish_when false`
+  clears it, in that class and for its subclasses.
+- Per method, `when:` takes one guard, an Array of them, or `false`, and replaces the class's guards for that method:
+
+  ```ruby
+  squish :call, when: [Guards.unrecognized_lines(:document, known: KNOWN), ->(vendor:, **) { vendor != "acme" }]
+  squish :call, when: false    # no guards for this method, whatever the class declares
+  ```
+
+The debug log says which guard sent a call to the LLM, and never the input:
+`InvoiceParser#call -> LLM (guard: unrecognized_lines :document)`. A block is named by where it was written.
+
+A guarded call is routed like any `squish_when` call, so [apprentice mode](apprentice.md) starts no shadow run for it.
+Guards check the *input* before the hardened path runs; the schema (and `squish_validate`) check what it returns
+afterwards.
 
 ## Entry points
 
@@ -105,7 +223,7 @@ end
 - `model:` or `escalation:`, `provider:`, `params:` (generation params), and `cache:` (prompt caching); see [Configuration](configuration.md)
 - `harness:` (see [Harnesses](harnesses.md), including your own)
 - `max_total_output_tokens:` and `max_total_input_tokens:` (see [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets))
-- `when:`, a predicate proc
+- `when:`, a guard, an Array of guards, or `false` (see [Guarding a hardened path](#guarding-a-hardened-path))
 - `validate:` and `fallback:` (see [Failure handling](failures.md))
 - `sanitize:` (see [Sanitizing inputs](inputs.md#sanitizing-inputs)), `apprentice_mode:` (see
   [Apprentice mode](apprentice.md)), `call_id:` (see
@@ -153,7 +271,7 @@ end
 | `context:` | A Hash sent under `"context"` with any `squish_context` values (a same-named key wins). Exceptions are sent as `{ "class", "message" }`, never their backtrace. |
 | `append_to_purpose:` | Added to the declared sections; `false` (alone or first in an Array) drops them for this call |
 | `purpose:` | Replaces the purpose |
-| `model:` or `escalation:`, `provider:`, `params:` | E.g. send this call to a stronger model, or a whole [escalation](configuration.md#models-and-escalation), when Ruby fails. A `provider:` needs a `model:` or `escalation:`; `params:` merge key by key over the declared ones. |
+| `model:` or `escalation:`, `provider:`, `params:` | E.g. send this call to a stronger model, or a whole [escalation](configuration.md#models-and-escalation), when the hardened path fails. A `provider:` needs a `model:` or `escalation:`; `params:` merge key by key over the declared ones. |
 | `cache:` | Replaces the declared [prompt caching](configuration.md#prompt-caching) setting (`:system`, `true`, a Hash); `false` turns it off for this call |
 | `harness:` | Replaces the declared [harness](harnesses.md), e.g. `harness: :judged_squishsum` to double-check a hand-off |
 | `max_total_output_tokens:`, `max_total_input_tokens:` | Cap what this call may spend, e.g. a tighter budget for a hand-off; `false` lifts a declared cap. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
@@ -168,7 +286,7 @@ end
     begin
       squish!(context: { parse_error: e })
     rescue Squishling::InvalidOutputError, Squishling::LLMError
-      raise InvoiceUnreadable, "neither Ruby nor the LLM could parse invoice #{client_name}"
+      raise InvoiceUnreadable, "neither the hardened path nor the LLM could parse invoice #{client_name}"
     end
   ```
 
@@ -178,7 +296,7 @@ end
 
 ## Rescuing declared errors with `squish_rescue`
 
-To hand a call to the LLM whenever the Ruby raises a known error, declare the error once on the class. You do not
+To hand a call to the LLM whenever the implementation raises a known error, declare the error once on the class. You do not
 write a `rescue` in each method:
 
 ```ruby
@@ -205,7 +323,7 @@ A declared error acts as `rescue ParseError => e; squish!(..., context: { error:
 the class, `call` and the methods you declare with `squish`. The error reaches the LLM as context, as its class and
 message, whatever raised it, so a broad declaration such as `StandardError` can send the text of a library's error
 (a database key value, a URL with a token). Declare the narrow error classes of your own code. A call that raises
-no declared error stays in Ruby, and any other error propagates.
+no declared error stays on the hardened path, and any other error propagates.
 
 `squish_rescue` accepts:
 
@@ -217,9 +335,9 @@ no declared error stays in Ruby, and any other error propagates.
 
 Rules:
 
-- **Only the Ruby path is rescued.** An error from `squish_when`, from the LLM path, or from `squish_fallback` of the
+- **Only the hardened path is rescued.** An error from `squish_when`, from the LLM path, or from `squish_fallback` of the
   same call is never rescued, so a fallback cannot loop. (A call to another squished object is its own call: if its
-  `squish_fallback` raises a declared error, the enclosing call's Ruby raised it, and the enclosing call rescues
+  `squish_fallback` raises a declared error, the enclosing call's implementation raised it, and the enclosing call rescues
   it.) If the LLM also fails, the error it raises has the declared error as its
   `cause`, and `squish_fallback` decides what to return, as for `squish!`. Once the body has called `squish!`, the
   declared rescues are off for the rest of that call: a declared error the body raises afterward propagates.

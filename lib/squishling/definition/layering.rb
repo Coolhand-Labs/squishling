@@ -11,7 +11,7 @@ module Squishling
       # in errors ("squish!", "challenger"). It stays in the call's experiment, on the same arm.
       def overlay(what, overrides, handed_off:, context: nil)
         self.class.new(
-          klass:, name:, output_schema: @output_schema, predicate: @predicate, fallback: @fallback,
+          klass:, name:, output_schema: @output_schema, guards: @guards, fallback: @fallback,
           validator: @validator, sanitizer: @sanitizer, squawk: @squawk, squawk_on: @squawk_on, call_id: @call_id,
           call_context: @call_context.merge((context || {}).transform_keys(&:to_sym)), handed_off:,
           **layered(normalized(what, overrides))

@@ -2,7 +2,7 @@
 
 Most mistakes in a squished class fail when the class loads (a bad `escalation:`, `params:`, `harness:` or `squawk:`
 raises `ConfigurationError` as the declaration runs). The output schema and its typed result are built on the first
-call, and the keywords your `include_when:` and `squish_when` procs take are only used when a call is routed. So
+call, and the keywords your `include_when:` procs and `squish_when` guards take are only used when a call is routed. So
 Squishling keeps a list of the classes that include it and can check them all without making a request, for example
 in CI.
 
@@ -27,26 +27,29 @@ the problems but don't make `ok?` false, so `verify!` doesn't raise for them. `v
 
 For each squished method (inherited ones too, with the subclass's settings) it checks:
 
-- **The output schema:** that it builds (and is strict), is valid JSON Schema, and produces a typed result, so a
-  property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, or a
-  `$ref` that doesn't resolve within the schema (a remote URI is never fetched; a missing `$defs` entry) or leads back
-  to itself without reaching a property or an item is reported. A method with no output schema or no purpose is
-  reported, because its LLM path would raise. The default `call` method is skipped when you don't implement or
-  configure it.
+- **The output schema:** that it builds (and is strict, with every keyword holding the kind of value JSON Schema gives
+  it), is valid JSON Schema, and produces a typed result, so a
+  property name that can't be a result member (`total=`), an object with `properties` but no `type: "object"`, an
+  object with `properties` that doesn't list them all in `required` and set `additionalProperties: false` (see
+  [what a raw schema must say](schemas.md#what-squishling-checks-in-a-raw-schema)), or a `$ref` that doesn't resolve
+  within the schema (a remote URI is never fetched; a missing `$defs` entry) or leads back to itself without reaching a
+  property or an item is reported. A method with no output schema or no purpose is reported, because its LLM path would
+  raise. The default `call` method is skipped when you don't implement or configure it.
 - **What the layers resolve to:** the escalation, generation params and `squawk` that the method, its class and
   `Squishling.config` add up to.
 - **Each `squish_rescue`:** the escalation (including each step's `include_when:` keywords), params, adapters and
   harness a rescue's options resolve to, reported under `Class#method squish_rescue`.
 - **The harness:** that it is still registered (not removed or replaced since the class declared it), and that a
   `type: :judgment` judge has an adapter that supports judgments.
-- **Keywords:** that each `include_when:` and the `squish_when` block can be called with the method's inputs as keywords
+- **Keywords:** that each `include_when:` and each `squish_when` guard can be called with the method's inputs as keywords
   (`instance_exec(**inputs, &proc)`): no required keyword that isn't an input, and no input a lambda (or a proc that names
   keywords) can't take. Add `**` to accept any. A method that takes `**` or has no implementation can receive any
   keyword, so nothing is reported for it. `squish_fallback` and `squish_validate` are called with the inputs too, but
   aren't checked.
-- **`apprentice_mode:`:** that the method has a Ruby implementation to run alongside the LLM, and that its `when:` and
+- **`apprentice_mode:`:** that the method has an implementation to run alongside the LLM, and that its `when:` and
   `compare:` callables can be called with the method's inputs (a `compare:` takes the two results, then the inputs as
-  keywords or one Hash).
+  keywords or one Hash), that a `key:` lambda can take the result as its one required positional argument, and that
+  no `key:` requires a keyword.
 - **`call_id:`:** that an input named there is an input of the method, and that a Proc can take them.
 - **`squish_experiment`:** that `on:` names a squished method (and is given when the class has more than one), that
   the method has no other experiment and no `apprentice_mode:`, that `split_by`, a `squish:` rule, and an
@@ -66,7 +69,7 @@ For each squished method (inherited ones too, with the subclass's settings) it c
 
 A problem in an inherited method is reported once for each subclass, since each is checked with its own settings.
 
-Nothing is sent to a provider, and your own code (the Ruby implementation, `squish_when`, the procs) is not run.
+Nothing is sent to a provider, and your own code (the implementation, `squish_when`, the procs) is not run.
 
 ## Only loaded classes are checked
 

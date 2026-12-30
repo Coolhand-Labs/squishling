@@ -176,14 +176,14 @@ elaboration of those priorities.
   explicitly below — those are the ones worth spelling out because
   they're easy to miss, not the full list.
 - **The elastic contract**: both paths of a squished method must return
-  the same type. Flag any change where the LLM path, the deterministic
+  the same type. Flag any change where the LLM path, the hardened
   path, or a `squish_fallback` return can produce a value that skips
   schema validation or result typing (`Definition#coerce`,
   `Definition#build_result`, `Schema#build`), or where `squished?`
   could report the wrong path.
 - **Correctness & error handling**: the routing core
   (`lib/squishling/router.rb`, `wrapper.rb`, `definition.rb`) and the
-  elastic path (`lib/squishling/invoker.rb`). Check the error taxonomy in
+  LLM path (`lib/squishling/invoker.rb`). Check the error taxonomy in
   `AGENTS.md`: provider/transport failures become `LLMError` (original
   kept as `cause`), setup mistakes become `ConfigurationError` and are
   never retried, escalated, or sent to a fallback, invalid output
@@ -191,7 +191,7 @@ elaboration of those priorities.
   escalation is exhausted. Flag both missing handling
   (a provider exception escaping raw) AND overly broad rescues — in
   particular anything that would catch or wrap exceptions raised by the
-  user's own Ruby implementation, or that rescues `NotImplementedError`
+  user's own implementation, or that rescues `NotImplementedError`
   more widely than the routing fallback intends.
 - **Strict schemas**: changes to `lib/squishling/schema.rb` must keep
   every payload handed to an adapter strict and keep rejecting `strict: false`.

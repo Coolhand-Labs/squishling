@@ -533,6 +533,14 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
       end.to raise_error(Squishling::LLMError, /wasn't valid JSON \(HTTP 204\)/)
     end
 
+    it "keeps the start of a body that isn't JSON out of the cause chain" do
+      stub_post.to_return(status: 200, body: "<html>secret input")
+
+      expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError, /wasn't valid JSON/) do |e|
+        expect(e.cause).to be_nil
+      end
+    end
+
     it "keeps an overlong-context 400 as an LLMError, since it depends on the input" do
       stub_post.to_return(reply(error_body(code: "context_length_exceeded"), status: 400))
 
@@ -611,6 +619,7 @@ RSpec.describe Squishling::Adapters::OpenAICompatible do # rubocop:disable RSpec
 
       expect { adapter.complete(adapter_request) }.to raise_error(Squishling::LLMError, /Net::HTTPBadResponse/) do |e|
         expect(e.message).not_to include("secret input")
+        expect(e.cause.message).not_to include("secret input")
       end
     end
 

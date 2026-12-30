@@ -33,7 +33,7 @@ RSpec.describe Squishling do
   end
 
   describe "routing" do
-    it "runs the deterministic path when the predicate is falsy" do
+    it "runs the hardened path when the predicate is falsy" do
       chats = stub_llm
 
       result = invoice_parser.call(client_name: "acme", data: "7")
@@ -332,8 +332,11 @@ RSpec.describe Squishling do
 
     it "keeps strict on even for schemas RubyLLM 2.0 would otherwise send non-strict" do
       # RubyLLM 2.0 sends a schema with optional properties non-strict unless strict is explicit.
-      raw = { type: "object", properties: { label: { type: "string" }, note: { type: "string" } }, required: ["label"] }
-      payload = Squishling::Schema.new(raw).llm_schema
+      schema = Schematist::Schema.create do
+        string :label
+        optional(:note) { string }
+      end
+      payload = Squishling::Schema.new(schema).llm_schema
 
       expect(RubyLLM::Chat.allocate.send(:normalize_schema_payload, payload)).to include(strict: true)
     end
@@ -359,7 +362,8 @@ RSpec.describe Squishling do
     end
 
     it "accepts explicitly strict schemas, top-level and nested" do
-      raw = { type: "object", properties: { label: { type: "string" } }, required: ["label"] }
+      raw = { type: "object", properties: { label: { type: "string" } }, required: ["label"],
+              additionalProperties: false }
 
       [raw.merge(strict: true), { name: "x", schema: raw.merge(strict: true) }].each do |schema|
         payload = Squishling::Schema.new(schema).llm_schema
@@ -369,7 +373,7 @@ RSpec.describe Squishling do
     end
 
     it "lets a top-level strict flag win over one inside the schema, as RubyLLM does" do
-      raw = { type: "object", properties: {}, strict: false }
+      raw = { type: "object", properties: {}, required: [], additionalProperties: false, strict: false }
 
       expect { Squishling::Schema.new({ name: "x", schema: raw, strict: true }) }.not_to raise_error
     end
@@ -406,7 +410,8 @@ RSpec.describe Squishling do
     end
 
     it "omits name and description for a bare hash so RubyLLM supplies its defaults" do
-      payload = Squishling::Schema.new({ type: "object", properties: {} }).llm_schema
+      bare = { type: "object", properties: {}, required: [], additionalProperties: false }
+      payload = Squishling::Schema.new(bare).llm_schema
 
       expect(payload.keys).to contain_exactly("schema", "strict")
       expect(RubyLLM::Chat.allocate.send(:normalize_schema_payload, payload)).to include(name: "response")
@@ -502,14 +507,14 @@ RSpec.describe Squishling do
     it "returns the same result class from both paths" do
       stub_llm(llm_invoice)
 
-      deterministic = invoice_parser.call(client_name: "acme", data: "1")
-      elastic = invoice_parser.call(client_name: "globex", data: "")
+      hardened = invoice_parser.call(client_name: "acme", data: "1")
+      llm = invoice_parser.call(client_name: "globex", data: "")
 
-      expect(deterministic.class).to equal(elastic.class)
-      expect(deterministic.line_items.first.class).to equal(elastic.line_items.first.class)
+      expect(hardened.class).to equal(llm.class)
+      expect(hardened.line_items.first.class).to equal(llm.line_items.first.class)
     end
 
-    it "coerces and validates plain hashes returned by the deterministic path" do
+    it "coerces and validates plain hashes returned by the hardened path" do
       klass = Class.new do
         include Squishling
 
@@ -523,7 +528,7 @@ RSpec.describe Squishling do
       expect { klass.call(valid: false) }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
     end
 
-    it "rejects deterministic returns that aren't the schema's object" do
+    it "rejects hardened returns that aren't the schema's object" do
       [nil, "three", [3], Object.new, :three, { count: Float::NAN }].each do |value|
         klass = Class.new do
           include Squishling
@@ -603,7 +608,7 @@ RSpec.describe Squishling do
       expect { target.call(source: mismatched.new) }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
     end
 
-    it "validates deterministic returns against a non-object root schema" do
+    it "validates hardened returns against a non-object root schema" do
       klass = Class.new do
         include Squishling
 
@@ -892,7 +897,7 @@ RSpec.describe Squishling do
         end
       end
 
-      it "routes a squished method called from another's Ruby implementation on its own" do
+      it "routes a squished method called from another's implementation on its own" do
         chats = stub_llm({ "value" => "llm" })
 
         expect(pair.new.outer("x").value).to eq("outer>llm")
@@ -930,7 +935,7 @@ RSpec.describe Squishling do
   end
 
   describe "configuration errors" do
-    it "requires purpose for the elastic path" do
+    it "requires purpose for the LLM path" do
       klass = Class.new do
         include Squishling
 

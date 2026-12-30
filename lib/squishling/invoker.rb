@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Squishling
-  # The elastic path: sends a squished method's inputs through the configured adapter with structured output.
+  # The LLM path: sends a squished method's inputs through the configured adapter with structured output.
   class Invoker
     INPUT_NOTE = <<~NOTE
       The input is a JSON object. "arguments" holds the values passed to this operation; "context", when
@@ -21,11 +21,15 @@ module Squishling
 
     # One escalation's request: the system prompt, the output Schema, the first user message, and the files (Images
     # and Documents) that go with it. The judge's role (:judge) skips squish_validate and names the judge in errors
-    # and logs.
-    Prompt = Data.define(:instructions, :schema, :input, :role, :files) do
-      def initialize(instructions:, schema:, input:, role:, files: [])
+    # and logs. input is the JSON body; preamble is the note that goes ahead of it when the call is told why the
+    # hardened path failed (see FailureContext), nil otherwise.
+    Prompt = Data.define(:instructions, :schema, :input, :role, :files, :preamble) do
+      def initialize(instructions:, schema:, input:, role:, files: [], preamble: nil)
         super
       end
+
+      # The first user message: the preamble, if any, then the input.
+      def message = preamble ? "#{preamble}\n\n#{input}" : input
 
       def images = files.grep(Image)
       def documents = files.grep(Document)
@@ -78,7 +82,8 @@ module Squishling
 
       body, files = payload
       instructions = "#{purpose}\n\n#{INPUT_NOTE}#{self.class.file_notes(files)}"
-      prompt = Prompt.new(instructions:, schema:, input: JSON.generate(body), role: nil, files: files.freeze)
+      preamble = FailureContext.note(@definition) if @definition.hardened_failure
+      prompt = Prompt.new(instructions:, schema:, input: JSON.generate(body), role: nil, files: files.freeze, preamble:)
       Built.new(prompt:, payload: body, purpose:)
     end
 
@@ -92,6 +97,10 @@ module Squishling
       @run&.origin(result)
     end
 
+    # The ids of the requests #call made (none before it started), and their tokens by kind (nil before it started).
+    def request_ids = @run ? @run.request_ids : []
+    def tokens = @run&.tokens
+
     private
 
     def call_harness(harness, run)
@@ -101,8 +110,8 @@ module Squishling
       raise
     end
 
-    # What a harness returns must be a result its run produced: validated output, typed like the deterministic
-    # path's. One built by hand, or a hash, would skip the schema and squish_validate.
+    # What a harness returns must be a result its run produced: validated output, typed like the hardened
+    # path's results. One built by hand, or a hash, would skip the schema and squish_validate.
     def accepted(value, run, harness)
       return value if run.produced?(value)
 
@@ -114,9 +123,33 @@ module Squishling
     # the sanitizers have had them. Returns the JSON body and the files it sends.
     def payload
       context = @definition.context_names.to_h { |name| [name, context_value(name)] }.merge(@definition.call_context)
-      tree = { arguments: @inputs }
+      build_payload(@inputs, context)
+    rescue InputRejectedError, ConfigurationError => e
+      blame_transform(e, context) if context
+      raise
+    end
+
+    def build_payload(inputs, context)
+      tree = @definition.hardened_failure.to_h
+      tree[:arguments] = inputs
       tree[:context] = context if context.any?
       Payload.build(tree, @definition.label, sanitizers: @definition.sanitizers, receiver: @receiver)
+    end
+
+    # A refusal of a challenger's transformed arguments (see Experiment::Arms#resolved_inputs) is the experiment's,
+    # not the call's: when the champion's own inputs go through the same pipeline, the trial is told the error is the
+    # transform's, so it reverts to the champion. When they are refused too, or the error isn't from the pipeline at
+    # all, it is a mistake the champion would hit as well, and it propagates as usual.
+    def blame_transform(error, context)
+      trial = @definition.trial
+      return unless trial && @definition.arm == :challenger
+
+      trial.input_refused!(error, @inputs) do |original|
+        build_payload(original, context)
+        true
+      rescue StandardError
+        false
+      end
     end
 
     def context_value(name)

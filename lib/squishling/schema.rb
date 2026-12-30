@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "weakref"
-
 module Squishling
   # Normalizes the supported output-schema forms into a JSON Schema, validates data against it,
   # and builds typed results.
@@ -33,6 +31,10 @@ module Squishling
     # depends on how the schema was reached. See also #in_place.
     IN_PLACE_KEYWORDS = %w[$ref allOf anyOf oneOf not if].freeze
     UNION_KEYWORDS = %w[anyOf oneOf].freeze
+    # How json_schemer reads `pattern`: as ECMA-262, which JSON Schema specifies, so `^` and `$` anchor the whole
+    # string. Its default is Ruby's own regexp, whose `^` and `$` match at every line, so a reply of "ok\nrm -rf /"
+    # would pass `^[a-z]+$`.
+    REGEXP_RESOLVER = "ecma"
     # Keywords that only hold schemas for a $ref to point at.
     DEFINITIONS_KEYWORDS = %w[$defs definitions].freeze
 
@@ -76,6 +78,8 @@ module Squishling
       raise ConfigurationError, "Squishling only supports strict output schemas (got strict: false)" if strict == false
 
       @json_schema = body.except("strict")
+      # First, so a keyword of the wrong shape is a ConfigurationError, not a NoMethodError from what reads it.
+      Structure.check!(@json_schema)
       @llm_schema = {
         "name" => hash["name"] || body["title"],
         "description" => hash["description"] || body["description"],
@@ -83,21 +87,22 @@ module Squishling
         "strict" => true
       }.compact
       @validator = validator_for(@json_schema)
-      @validators_source = validators_source_of(raw.is_a?(Class) ? raw : raw.class)
+      @validators_source = WeakSource.of(raw.is_a?(Class) ? raw : raw.class)
       # Built now so a property name the result can't take fails here, not on the first response.
       @result_class = Result.build(@validator)
+      # Last, so the more specific errors above (a bad $ref, a property name the result can't take, a missing
+      # `type: "object"`) come first. Checked as sent to the provider, without the local-only conditionals.
+      SchemaStrictness.check!(@llm_schema["schema"])
     end
 
     # field name (Symbol) => rule, from the `validate:` options of the output_schema's fields (see FieldValidation).
     # Read from the schema class when asked, never held here: a rule is a closure that holds the schema class, and this
     # Schema is the value of a cache keyed weakly by that class, so holding it would keep the class alive.
     def field_validators
-      source = @validators_source
-      own = source&.weakref_alive? ? source.squishling_field_validators : {}
+      own = WeakSource.validators(@validators_source)
       return own unless @override_fields
 
-      override = @override_source
-      own.except(*@override_fields).merge(override&.weakref_alive? ? override.squishling_field_validators : {})
+      own.except(*@override_fields).merge(WeakSource.validators(@override_source))
     end
 
     # How much of a JSON pointer an error message keeps: the pointer can hold a key the model chose.
@@ -110,14 +115,18 @@ module Squishling
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
     end
 
+    # The typed result of data that passed #validate, from either path. An integral Float where the schema says
+    # `integer` (which JSON Schema accepts) becomes an Integer first, so both paths type a field the same.
     def build(data, squished:)
+      data = IntegerValues.call(@validator, data)
       result_class ? result_class.from_h(data, squished:) : data
     end
 
     # This schema with some of its top-level fields redeclared by an experiment's challenger (override: a schema class
     # of those fields; see Experiment). Each must keep its name and JSON type, so results stay this schema's own type
     # (result_class is shared); its rules (description, enum, format, range, validate:) replace the field's own, both
-    # in what the model is sent and in what the output is checked against. Raises ConfigurationError for a field this
+    # in what the model is sent and in what the output is checked against. So do the rules of the shared definitions
+    # (`define`) it refers to, for those fields alone (see Redeclaration). Raises ConfigurationError for a field this
     # schema doesn't have, or one whose type differs. Built once per override, and held weakly by it (this Schema is a
     # cached value that must not keep a reloaded class alive). label names the method.
     def with_overrides(override, label)
@@ -150,20 +159,8 @@ module Squishling
 
     def overridden_by(override, label)
       redeclared = Schema.for(override)
-      json = self.class.jsonify(@json_schema)
-      own = json["properties"] || {}
-      redeclared.json_schema.fetch("properties", {}).each do |field, property|
-        unless own.key?(field)
-          raise ConfigurationError, "#{label} output_schema_override: the output schema has no field #{field}"
-        end
-        unless self.class.shape(own[field]) == self.class.shape(property)
-          raise ConfigurationError, "#{label} output_schema_override: #{field} must keep its type in the output " \
-                                    "schema (a challenger changes a field's rules, never its type)"
-        end
-
-        own[field] = property
-      end
-      copy_with(json, redeclared, override)
+      merged = Redeclaration.new(@json_schema, redeclared.json_schema, label).merged
+      copy_with(self.class.jsonify(merged), redeclared, override)
     end
 
     def copy_with(json, redeclared, override)
@@ -172,7 +169,7 @@ module Squishling
         copy.instance_variable_set(:@llm_schema, @llm_schema.merge("schema" => provider_schema(json)))
         copy.instance_variable_set(:@validator, validator_for(json))
         copy.instance_variable_set(:@override_fields, redeclared.json_schema.fetch("properties", {}).keys.map(&:to_sym))
-        copy.instance_variable_set(:@override_source, validators_source_of(override))
+        copy.instance_variable_set(:@override_source, WeakSource.of(override))
         copy.instance_variable_set(:@overridden, nil)
       end
     end
@@ -193,21 +190,22 @@ module Squishling
       message.include?(pointer) ? message.sub(pointer) { safe } : "schema error at `#{safe}`"
     end
 
-    # A weak reference to the schema class when it extends FieldValidation (an instance's class counts), else nil.
-    def validators_source_of(schema_class)
-      WeakRef.new(schema_class) if schema_class.respond_to?(:squishling_field_validators)
-    end
-
-    # The json_schemer validator, with every $ref resolved now, so one that points nowhere (a remote URI, a missing
-    # $defs entry) fails at build and in Squishling.verify, not on the first response.
+    # The json_schemer validator, with every pattern checked (see Patterns) and every $ref resolved now, so one that
+    # points nowhere (a remote URI, a missing $defs entry) fails at build and in Squishling.verify, not on the first
+    # response.
     def validator_for(json_schema)
-      validator = JSONSchemer.schema(json_schema)
-      resolve_refs!(validator, {}.compare_by_identity)
+      Patterns.check!(json_schema)
+      # json_schemer parses a $ref's target as it resolves it, so a keyword of the wrong shape there fails now.
+      validator = Structure.guarding { JSONSchemer.schema(json_schema, regexp_resolver: REGEXP_RESOLVER) }
+      Structure.guarding { resolve_refs!(validator, {}.compare_by_identity) }
       refuse_endless!(validator)
       validator
     rescue *REF_ERRORS => e
       raise ConfigurationError, "output_schema has a $ref that can't be resolved (#{e.message}); " \
                                 "only references within the schema are supported"
+    rescue *Patterns::ERRORS => e
+      # A pattern Patterns.check! doesn't walk to, under a keyword json_schemer doesn't know and a $ref leads into.
+      Patterns.refuse!(e, "has a pattern that")
     end
 
     # Walks the parsed schema (json_schemer's Schema#parsed and Keyword#ref_schema) and into each target a $ref
@@ -260,7 +258,7 @@ module Squishling
     # The Schema objects that parsed keywords lead to: the targets of their references, and those directly under them.
     def targets(keywords)
       keywords.each_value.flat_map do |keyword|
-        referenced = keyword.respond_to?(:ref_schema) ? [keyword.ref_schema] : []
+        referenced = keyword.respond_to?(:ref_schema) ? [Structure.target!(keyword.ref_schema)] : []
         referenced + subschemas(keyword.parsed)
       end
     end

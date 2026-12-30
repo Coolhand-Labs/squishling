@@ -380,7 +380,7 @@ RSpec.describe Squishling::OuterLoopAgent do
       expect(calls.map(&:harness)).to eq([:once])
     end
 
-    it "is skipped on the deterministic path" do
+    it "is skipped on the hardened path" do
       klass.squish_when { false }
       klass.define_method(:call) { |text:| result(priority: "low", team: text) }
 
@@ -462,6 +462,28 @@ RSpec.describe Squishling::OuterLoopAgent do
       judge = calls.find { |call| call.role == :judge }
       expect(judge).to have_attributes(model: "jev-latest", request: :judgment, harness: :judged_squishsum)
       expect(events.find { |_, call, _| call.role == :judge }.last).to equal(Thread.current)
+    end
+  end
+
+  describe "the data an agent is given" do
+    it "builds an Exposure without goal:, by keywords or by position, as before goal was added" do
+      members = Squishling::OuterLoopAgent::Exposure.members - [:goal]
+      values = members.map(&:to_s)
+
+      by_keyword = Squishling::OuterLoopAgent::Exposure.new(**members.zip(values).to_h)
+      by_position = Squishling::OuterLoopAgent::Exposure.new(*values)
+
+      expect(by_keyword.goal).to be_nil
+      expect(by_keyword.to_h).to include(goal: nil, experiment: "experiment", occurred_at: "occurred_at")
+      expect(by_position).to eq(by_keyword)
+      expect(by_keyword.with(goal: "Decide").goal).to eq("Decide")
+    end
+
+    it "builds an Apprentice::Review from its first seven members, with no goal" do
+      review = Squishling::Apprentice::Review.new(label: "Triage#call", call_id: "c", request_id: "c.1", model: "m",
+        ruby: {}, match: true, error: nil)
+
+      expect(review).to have_attributes(goal: nil, report_baseline_output: true, request_ids: [])
     end
   end
 end

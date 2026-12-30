@@ -121,6 +121,31 @@ RSpec.describe Squishling::OuterLoopAgents::Coolhand do
     expect(feedback).to be_empty
   end
 
+  it "sends a declared goal: at the top level of the registration, and leaves the key out without one" do
+    stub_const("Coolhand", coolhand_gem)
+    answer_by_model("haiku" => { "priority" => "low" })
+    goal = "Move triage to Haiku only if it misroutes no more tickets: a misroute costs a day."
+    goaled = Class.new(klass) do
+      def self.to_s = "GoaledTriage"
+
+      squish_experiment :haiku, goal: do
+        hypothesis "Haiku is enough", lowers: :cost
+        window ends_at: "2999-01-01"
+        challenger traffic_percent: 20, model: "haiku"
+      end
+    end
+
+    Squishling::Experiment.forcing(goaled, :haiku, :challenger) { goaled.call(text: "x", account_id: "a") }
+    challenger { klass.call(text: "x", account_id: "a") }
+
+    with_goal, without_goal = service_calls.filter_map { |name, payload| payload if name == :register }
+    expect(with_goal).to include(experiment_key: "GoaledTriage#call/haiku", goal:)
+    expect(with_goal[:hypothesis]).to include(text: "Haiku is enough")
+    expect(service_calls.find { |name, _| name == :expose }.last).not_to have_key(:goal)
+    expect(without_goal).to include(experiment_key: "Triage#call/haiku")
+    expect(without_goal).not_to have_key(:goal)
+  end
+
   it "registers again when the challenger changes" do
     stub_const("Coolhand", coolhand_gem)
     answer_by_model("haiku" => { "priority" => "low" })

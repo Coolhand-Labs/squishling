@@ -36,7 +36,8 @@ raises `Squishling::ConfigurationError` saying what to add.
 
 ### Known risk: the RubyLLM adapter downloads some image URLs itself
 
-When a call carries an [image given by URL](images.md#adapters), the RubyLLM adapter hands the URL and the image's media
+When a call carries an [image given by URL](images.md#adapters) (an `Image.from_url`, or a plain `http(s)` `URI` argument
+whose path ends in an image extension), the RubyLLM adapter hands the URL and the image's media
 type to RubyLLM. Because the type is given, RubyLLM doesn't download the URL to find it out: an image whose URL has no
 image extension and no `media_type:` is a `ConfigurationError` before any request (`Image.from_url(url,
 media_type: "image/png")`). RubyLLM can still download the URL from your process when the provider can't fetch URLs
@@ -188,8 +189,18 @@ decides: on a 400 its middleware picks a class from the provider's message text,
 `RubyLLM::ContextLengthExceededError`, an `LLMError`, since RubyLLM is where each provider's wording for an overlong
 prompt is known. RubyLLM picks that class from the message on a 400, with wording broader than the OpenAI-compatible
 adapter's, so a bad parameter whose message happens to match is retried as an overflow rather than rejected. Each of
-these errors carries a sanitized `cause` (see `keep_cause` above). A 429 is a `Squishling::RateLimitError`, whose
-`retry_after` is the response's `Retry-After` header in seconds (nil when it has none).
+these errors carries a sanitized `cause` (see `keep_cause` above). A few failures are setup mistakes rather than failed
+requests, so they are a `ConfigurationError`, never retried, escalated, or absorbed by `squish_fallback`: a file type
+the model can't take (`RubyLLM::UnsupportedAttachmentError`) or a server tool the provider has no alias for
+(`RubyLLM::UnsupportedServerToolError`), a TLS certificate that doesn't verify (any other TLS failure is retried), and
+any `ArgumentError` RubyLLM raises for a setting it can't use (a thinking budget Mistral doesn't take, a schema DeepSeek
+Chat Completions can't enforce); an `ArgumentError` from your own code propagates as it is. A 429 is a
+`Squishling::RateLimitError`, whose `retry_after` is the response's `Retry-After` header in seconds (nil when it has
+none).
+
+**A response's size is not capped here.** RubyLLM reads the body, and Squishling doesn't bound it: limiting a response is
+the adapter's job (see [the response](#the-response)). If you don't trust the endpoint, cap it in the transport RubyLLM uses or
+use the OpenAI-compatible adapter's `max_response_bytes`.
 
 This is the only built-in adapter that supports `type: :judgment` judges ([System One decision models](harnesses.md#the-judge)).
 
@@ -216,7 +227,7 @@ end
 | `allow_insecure_http` | `false` | A credential (the `api_key`, or a header named `Authorization`, `Proxy-Authorization`, `api-key`, or `X-Api-Key`; other headers aren't inspected) is never sent over plain `http://` to a host that isn't this machine: building the adapter (or, for a callable key, making the request) raises `ConfigurationError`. Loopback hosts (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) are exempt, judged by the name as written and never resolved, so a `*.localhost` name counts even on a resolver that doesn't map it to loopback (use the bare `localhost`, or an IP, if you can't rely on that). Set `true` to send it anyway, for a trusted LAN or container network. With no credential, `http://` to any host is fine. |
 | `open_timeout` / `read_timeout` | `10` / `120` | Positive seconds, at most `86400` (24 hours). `read_timeout` restarts at every read, so it alone doesn't bound a request. |
 | `total_timeout` | `open_timeout + 2 * read_timeout` | Positive seconds (at most `86400`, 24 hours, when you set it) one attempt (each retry gets its own) may take from connecting to the last byte of the response. Past it the call fails with an `LLMError` that isn't retried by the adapter. |
-| `max_response_bytes` | `8388608` (8 MiB) | The most a response body may hold, an error body included, checked against `Content-Length` and the bytes actually read. Over it, a successful response fails with an `LLMError` that isn't retried by the adapter; a failure status drops the body and is classified by its status. Raise it only if you expect very large completions. |
+| `max_response_bytes` | `8388608` (8 MiB) | The most a response body may hold, an error body included, checked against `Content-Length` and the bytes actually read. Over it, a successful response fails with an `LLMError` that isn't retried by the adapter; a failure status drops the body and is classified by its status. Raise it only if you expect very large completions: Squishling validates the whole reply, and validating a hostile one costs far more memory than its size (a reply of a few MB made of thousands of bad array items took hundreds of MB). |
 | `max_retries` | `2` | Timeouts, connection and protocol failures, HTTP 408, 429, and 5xx are retried this many times with exponential backoff (honoring `Retry-After`, up to 30 seconds) before they surface as an `LLMError` (a `RateLimitError` for a 429). A timed-out request may still have been processed by the server, so a retry can be billed twice; set `max_retries: 0` if that matters more than resilience. |
 | `max_tokens_param` | `:max_completion_tokens` | The body key for `max_output_tokens`. Use `:max_tokens` for servers that don't know the newer name. |
 | `media_types` | the four image types, plus `application/pdf` for `api.openai.com` | The [file types](inputs.md) the server takes, some of `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `application/pdf`. A call with a file of another type is refused before any request; an empty list or an unknown type raises `ConfigurationError`. |
@@ -336,6 +347,11 @@ budget).
 `:content_filter`, `:tool_calls`, or the provider's own spelling; leave it out (`nil`) when unknown. Map your
 provider's "length" reason to `:max_tokens`, so Squishling can [tell a cutoff from a wrong
 answer](failures.md#a-cutoff-or-a-wrong-answer).
+
+**Bound the response yourself.** Limiting how large a response may be (and how long it may take) is the adapter's job:
+Squishling validates whatever `content` you return, in full, and validating a hostile reply can use many times its size in
+memory (thousands of bad array items make thousands of errors before Squishling trims them to 20). The built-in
+OpenAI-compatible adapter does this with `max_response_bytes` and `total_timeout`.
 
 ### The error contract
 

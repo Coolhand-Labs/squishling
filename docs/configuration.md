@@ -21,7 +21,8 @@ Squishling.configure do |config|
   config.default_provider = nil
   config.default_params = { temperature: 0 }
   config.default_harness = :escalation
-  config.validate_both_paths = true   # squish_validate also judges the Ruby path's return, so both paths meet the same rules
+  config.validate_both_paths = true   # squish_validate also judges the hardened path's return, so both paths meet the same rules
+  config.failure_context = true       # (the default) the LLM is told why the hardened path failed it; false sends none of it
   config.logger = Rails.logger
 end
 ```
@@ -40,13 +41,16 @@ end
 | `squawk` | `nil` | A callable run after every LLM attempt (see `squawk_on`), and once more when a token budget or a disagreement stops the call, with the raw output, for sending it to an error tracker or tracing tool. Also settable per class and per method. See [Observing every attempt](failures.md#observing-every-attempt-squawk). |
 | `squawk_on` | `:all` | Which attempts reach the `squawk` hook: `:all`, `:rejections` (errors only), `:retries` (errors plus any accepted attempt after the first), `:final` (the last attempt the escalation allows), or a list of them (any one holding runs the hook). A call [stopped](failures.md#a-call-that-is-stopped) by a token budget or a disagreement is always reported. Also settable per class and per method. |
 | `outer_loop_agent` | `nil` | An around-style hook for every provider request: `:coolhand` (or `{ type: :coolhand, raise_errors: true }` to [fail loudly](coolhand.md#raise_errors-for-development) in development), any object responding to `around(call)`, or `false` for none. `nil` uses the [Coolhand outer-loop agent](coolhand.md) when the `coolhand` gem is configured. An agent that also defines `report(output:, metadata:, error:)` is sent `squawk`'s reports (and only then sees output). See [Outer-loop agents](outer-loop-agents.md). |
-| `apprentice_report` | `nil` | The report hook of every [apprentice](apprentice.md) that doesn't declare its own `report:`: a callable taking keywords (`ruby:`, `llm:`, `match:`, `error:`, `inputs:`, `metadata:`). |
-| `apprentice_runner` | `:inline` | Where an [apprentice's](apprentice.md#running-it-in-the-background) shadow run happens: `:inline` (on the caller's thread, after the Ruby result), `:thread` (the built-in background pool), a `Squishling::Apprentice::ThreadRunner`, or any callable that takes the job and calls it. |
+| `apprentice_report` | `nil` | The report hook of every [apprentice](apprentice.md) that doesn't declare its own `report:`: a callable taking keywords (`ruby:`, `llm:`, `match:`, `outcome:`, `error:`, `inputs:`, `metadata:`). |
+| `apprentice_runner` | `:inline` | Where an [apprentice's](apprentice.md#running-it-in-the-background) shadow run happens: `:inline` (on the caller's thread, after the hardened result), `:thread` (the built-in background pool), a `Squishling::Apprentice::ThreadRunner`, or any callable that takes the job and calls it. |
+| `apprentice_report_baseline_output` | `true` | Set `false` to keep every [apprentice's](apprentice.md#coolhand-labs) hardened result in the process: no outer-loop agent is given it, so the [Coolhand agent](coolhand.md#shadow-tests-paired-exposures) sends no `baseline_output` and no `revised_output`. An `apprentice_mode: { report_baseline_output: }` on a class or method overrides it (the method's over the class's). |
 | `apprentice_enabled` | `true` | Set `false` to stop every [apprentice](apprentice.md#turning-it-off) shadow run, whatever the classes declare (a kill switch). |
 | `experiments_enabled` | `true` | Set `false` to send every call to the champion of its [experiment](experiments.md#lifecycle), whatever the classes declare (a kill switch). `Squishling::Testing` sets it `false` for a test suite. |
 | `coolhand_rejection_feedback` | `true` | Whether the [Coolhand outer-loop agent](coolhand.md#validation-feedback) sends a `dislike` feedback for each message of every rejected response. Set `false` to leave rejections out of Coolhand. Global only. |
 | `default_harness` | `nil` (`:escalation`) | How every squishling class that doesn't declare its own uses its escalation: `:escalation`, `:squishsum`, `:judged_squishsum`, a [registered custom harness](harnesses.md#custom-harnesses), or a Hash with `type:` and options. See [Harnesses](harnesses.md). |
-| `validate_both_paths` | `false` | Whether the schema and `squish_validate` hold the Ruby path's return too, so both paths meet the same rules, and a Ruby return they reject is handed to the LLM with the draft and the problems. A class decides for itself with `squish_validate both_paths: true` or `false`. See [When the Ruby path fails](failures.md#when-the-ruby-path-fails). |
+| `validate_both_paths` | `false` | Whether the schema and `squish_validate` hold the hardened path's return too, so both paths meet the same rules, and a hardened return they reject is handed to the LLM with the draft and the problems. A class decides for itself with `squish_validate both_paths: true` or `false`. See [When the hardened path fails](failures.md#when-the-hardened-path-fails). |
+| `failure_context` | `true` | Whether the LLM is told why the hardened path failed it: what a rejected hardened return was and what was wrong with it, or which built-in guard kept the call from the hardened path. It goes in the first user message, ahead of the input, never in the system prompt. A class decides for itself with `squish_failure_context true` or `false`, which beats this. See [What the LLM is told about the failure](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context). |
+| `failure_context_max_result_chars`, `failure_context_max_messages` | `4_000`, `20` | The most of the hardened path's result sent (its JSON, cut with `...`), and the most failure messages sent (the rest are summarized in one line). Positive Integers. |
 | `sanitizer` | `[]` | A callable, or a list of them, run over everything every squished call sends, before any class's or method's own: filter, redact, or convert inputs. Keywords `value:`, `path:`, `reject:`. None can be switched off. See [Sanitizing inputs](inputs.md#sanitizing-inputs). |
 | `max_files`, `max_file_bytes`, `max_total_file_bytes` | `20`, `20_000_000`, `100_000_000` | The most files one call may send, the most bytes in one, and the most bytes in all of a call's files together; `nil` lifts a limit. A call over one raises `InputRejectedError` before any request. `Image.from_path` holds a file to `max_file_bytes` too. See [Limits](inputs.md#limits). |
 | `logger` | `nil` | Any `Logger`. Debug lines when a call routes to the LLM, warnings on each escalation and when a fallback is used. Never includes the raw model response; see [what ends up in errors and logs](failures.md#what-ends-up-in-errors-and-logs). |
@@ -131,7 +135,7 @@ squishling escalation: [
 
 ### Excluding a model per call
 
-`include_when:` takes a Proc, called like a `squish_when` predicate: against the instance, with the method's inputs as
+`include_when:` takes a Proc, called like a `squish_when` guard: against the instance, with the method's inputs as
 keywords. A step whose Proc returns falsy is left out of that call's escalation, for example a model without a BAA:
 
 ```ruby
@@ -352,7 +356,7 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
 ## Inheritance
 
 Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, token budgets (limit by limit), purpose, output schema,
-`squish_when` predicate, `squish_context` names, `squish_validate` (and its `both_paths:` scope), `squish_fallback`, every `squish_rescue` declaration,
+`squish_when` guards, `squish_context` names, `squish_validate` (and its `both_paths:` scope), `squish_failure_context`, `squish_fallback`, every `squish_rescue` declaration,
 [`apprentice_mode:`](apprentice.md), [`call_id:`](outer-loop-agents.md#declaring-the-call-id), and every `squish` declaration.
 Overrides in a subclass, including
 overridden methods, are routed the same way.

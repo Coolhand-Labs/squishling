@@ -75,7 +75,7 @@ Anything else raises `ConfigurationError` when you assign it.
 |---|---|
 | `label` | `"Class#method"` |
 | `purpose` | The purpose text sent as the system prompt (after `purpose` procs and `append_to_purpose` sections are resolved). It is the whole prompt, including any source you pass to `append_to_purpose` and whatever your `purpose` procs return, so treat it as sensitive: don't log it to a place the prompt itself shouldn't go |
-| `handed_off` | `true` when a `squish!` call, a `squish_rescue`, or a Ruby return rejected under [`both_paths`](failures.md#when-the-ruby-path-fails) sent the call to the LLM, `false` when `squish_when` or a missing implementation did |
+| `handed_off` | `true` when a `squish!` call, a `squish_rescue`, or a hardened return rejected under [`both_paths`](failures.md#when-the-hardened-path-fails) sent the call to the LLM, `false` when `squish_when` or a missing implementation did |
 | `harness` | The harness type (`:escalation`, `:squishsum`, `:judged_squishsum`, or a [custom one](harnesses.md#custom-harnesses)) |
 | `role` | `nil` for an escalation attempt, `:sample` or `:judge`, as in `squawk`'s `metadata` |
 | `sample` | `"a"`, `"b"`, ... for a sample, else `nil` |
@@ -86,12 +86,12 @@ Anything else raises `ConfigurationError` when you assign it.
 | `call_id` | The squished call this request belongs to (a UUID, or your own id from [`with_call_id`](#supplying-your-own-call-id) or a [`call_id:` declaration](#declaring-the-call-id), shared by all its requests) |
 | `request_id` | This request: `"<call_id>.<n>"`, numbered in the order the call's requests start |
 | `apprentice` | `true` for the requests of an [apprentice's](apprentice.md) shadow run, else `false` |
-| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. `nil` otherwise |
+| `experiment`, `arm`, `fingerprint` | For a call an [experiment](experiments.md) assigned: the experiment (`"Class#method/name"`), the arm that made this request (`:champion` or `:challenger`), and the challenger's fingerprint. For an [apprentice's](apprentice.md#tags) shadow run: `"Class#method:apprentice"`, `:apprentice`, and the apprentice's fingerprint. `nil` otherwise |
 
 It carries metadata, plus the rendered `purpose`. The method's inputs, its context, and the model's output never reach
 `around`: it gets the request's token [`Usage`](#what-yield-returns) back, and output comes only through
 [`report`](#reports-and-output-report) (or [`squawk`](failures.md#observing-every-attempt-squawk)). (The other exceptions
-are an apprentice's Ruby result, which `apprentice(review)` gets, and the failure messages `invalid_output(rejection)`
+are an apprentice's hardened result, which `apprentice(review)` gets, and the failure messages `invalid_output(rejection)`
 gets, which can quote a key name the model chose or a value your own validators put in their messages; see below.)
 
 ## Supplying your own call id
@@ -106,7 +106,7 @@ The first squished call started inside the block uses `"ticket-123"` as its `cal
 `"ticket-123.1"`, `"ticket-123.2"`, ... Any other squished call in the block (a second one, or one the first makes)
 gets its [declared](#declaring-the-call-id) `call_id:` if it has one (then keeping that unique is up to the
 declaration), else a generated UUID, so no two requests in the block share an id. The first call keeps the id even when it runs its
-Ruby implementation and never reaches the LLM. Across blocks, uniqueness is yours to keep: reusing an id (a job retried
+hardened path and never reaches the LLM. Across blocks, uniqueness is yours to keep: reusing an id (a job retried
 under the same ticket id, say) repeats `request_id`s such as `ticket-123.1`, and Coolhand feedback matched by
 `client_unique_id` then becomes ambiguous. The id is a String of 1-250 characters without surrounding
 whitespace and without control or invisible (zero-width, bidi, line-separator) characters, or `with_call_id` raises
@@ -133,7 +133,7 @@ class RecordTriage
   squishling model: "claude-haiku-4-5", call_id: :record_id # an input of the method
 
   def call(record_id:, text:)
-    # the Ruby implementation
+    # the implementation
   end
 end
 
@@ -145,7 +145,7 @@ as `->(ticket:, **) { "ticket-#{ticket.id}" }` (the `**` is for the method's oth
 (the method's wins; `false` turns off an inherited one; subclasses inherit it). The value is used as text (an Integer or
 Symbol is converted), must be a valid id as above, and a `nil` one gives that call a generated UUID. The input
 must be a String, Symbol or Integer (anything else raises). It is read when the call reaches the LLM, or when an
-apprentice shadows it (its `when:` skipping the call skips this too), so a Ruby-only call never evaluates it. Nested
+apprentice shadows it (its `when:` skipping the call skips this too), so a call that only takes the hardened path never evaluates it. Nested
 calls each get their own. An id from `with_call_id` wins for the call it names, and the declaration isn't read for that
 call. Declared on a class, it applies to every squished method of the class: a method without the input gets a
 generated UUID (a Proc that requires it raises `ArgumentError`), and `Squishling.verify` flags it, so give such a method
@@ -169,16 +169,45 @@ its report hook. The `Squishling::Apprentice::Review` (a `Data`) has:
 - `call_id`: the shadow run's call, `nil` when it ended before it started (`when:` or building the request raised).
 - `request_id`: the request whose output was accepted, `nil` when none was.
 - `model`.
-- `ruby`: the Ruby result, as plain JSON data.
+- `ruby`: the hardened result, as plain JSON data, or `nil` when `report_baseline_output` is `false` for the apprentice
+  (declared on the method or class, or `config.apprentice_report_baseline_output`).
 - `match`: `true`, `false`, or `nil` when there was nothing to compare.
 - `error`: the class of the error that ended the run, or `nil`. Only the class is passed, because an
   `InvalidOutputError` carries the model's output.
+- `outcome`: the run's [classification by `key:`](apprentice.md#classifying-disagreements), or `nil` without one.
+- `experiment`, `fingerprint`: the apprentice's [tags](apprentice.md#tags) (`nil` when they couldn't be built), and
+  `settings`: what it sends its requests with, as plain data (the model or escalation, and the provider, harness and
+  params when set).
+- `request_ids`: every request the run made (`[]` when it made none).
+- `latency_ms` (the shadow run; `nil` when it never started) and `baseline_latency_ms` (the implementation).
+- `tokens`: the run's tokens by kind (`input`, `output`, `cache_read`, `cache_write`), `nil` when it made no request.
+- `occurred_at`: when the run ended, before the report hook ran (UTC).
+- `report_baseline_output`: `false` when the apprentice withholds the hardened result.
+- `goal`: the apprentice's [`goal:`](apprentice.md#stating-the-goal), or `nil`.
 
-It never carries the model's output. Because it does carry the Ruby result, a reviewing outer-loop agent sees the method's
-output, which a request's `around` never does.
+It never carries the model's output. Because it does carry the hardened result (unless withheld), a reviewing outer-loop
+agent sees the method's output, which a request's `around` never does. A `Review` built with only the first seven
+members still builds: the rest default.
 
-The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the Ruby result as feedback on the
-request.
+The [Coolhand outer-loop agent](coolhand.md#apprentice-feedback) uses `apprentice` to send the hardened result as feedback on the
+request, and the run as a [shadow test's exposure](coolhand.md#shadow-tests-paired-exposures).
+
+## Outcomes
+
+An outer-loop agent that also responds to `outcome(outcome)` is told when the app calls
+[`Squishling.record_outcome`](apprentice.md#reporting-what-a-person-did) to report what a person did with an
+[apprentice](apprentice.md) call. The `Squishling::OuterLoopAgent::Outcome` (a `Data`) has:
+
+- `request_id`: the shadow request the choice is reported against, as the apprentice's report named it, or `nil` when the app
+  named the call instead.
+- `call_id`: the id the app gave the call, or `nil` when it named a request. Exactly one of the two is set.
+- `chosen`: the answer the person chose, as plain JSON data (at most 64KB serialized; a non-plain object is refused).
+- `apprentice`: the apprentice's result as plain JSON data (the same limits), or `nil` when the app didn't pass it.
+- `person`: the app's own id for the person, as a UTF-8 String, or `nil`.
+
+These are values the app passed in on purpose: Squishling reads no model output for them. The call raises nothing for an agent
+without the method, and the agent's own exceptions propagate. The [Coolhand outer-loop agent](coolhand.md#reporting-what-a-person-did)
+uses `outcome` to send the choice as feedback from a person.
 
 ## Experiments
 
@@ -193,6 +222,7 @@ call is done. Squishling counts nothing and decides nothing, so this is how an a
 - `fingerprint`: a short hash of what the challenger changes and how calls are split. It changes when someone edits
   the challenger, not when `traffic_percent` is ramped.
 - `hypothesis`: an `Experiment::Hypothesis` (`text`, `lowers`, `raises`, `holds`, each a list of signal Symbols).
+- `goal`: the experiment's [`goal:`](experiments.md#the-goal), or `nil`. An `Exposure` built without it still builds.
 - `starts_at`, `ends_at`: the window (`starts_at` is `nil` when it has no start).
 - `traffic_percent`: the challenger's share when the call was assigned.
 - `unit`: how calls are grouped: `{ kind: "call" }`, `{ kind: "input", name: "account_id" }`, or
@@ -306,7 +336,7 @@ wraps your requests should also get what came back.
 ## Optional hooks, and whose job they are
 
 `around` is the only method an outer-loop agent must define. Squishling calls each of the others (`apprentice`,
-`invalid_output`, `report`, `experiment`, `experiment_ended`, `experiment_running?`) only when the agent responds to it, and otherwise does
+`outcome`, `invalid_output`, `report`, `experiment`, `experiment_ended`, `experiment_running?`) only when the agent responds to it, and otherwise does
 nothing: an agent that doesn't care about experiments simply doesn't define `experiment`. What an agent does with what
 it is told, and what its backend can take, is the agent's job, not Squishling's. Squishling holds no rule of any one
 backend. The [Coolhand outer-loop agent](coolhand.md#never-breaking-a-call), for example, skips an experiment whose key

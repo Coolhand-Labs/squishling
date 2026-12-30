@@ -7,10 +7,6 @@ module Squishling
     # type: (:chat, the default, or :judgment for a System One decision model through the adapter's judgments) and,
     # for :judgment, min_confidence: (the probability the chosen candidate needs).
     class JudgedSquishsum < Base
-      # Request keys the RubyLLM adapter's judgment protocols own (model and input are already reserved params).
-      JUDGMENT_RESERVED_PARAMS = %i[state questions].freeze
-      private_constant :JUDGMENT_RESERVED_PARAMS
-
       class << self
         # A judge as a normalized escalation step (see ModelPath), plus its type and min_confidence. label is the
         # declaration site and name the option it came from. Internal.
@@ -34,7 +30,7 @@ module Squishling
           ModelPath.single_step!(step, "#{judge_label}: a judge is one step, so it")
           return step unless type == :judgment
 
-          Params.reject_reserved!(step[:params] || {}, JUDGMENT_RESERVED_PARAMS, judge_label)
+          Judge.check_judgment_params!(step, judge_label)
 
           step.merge(min_confidence: min_confidence(judge, judge_label))
         end

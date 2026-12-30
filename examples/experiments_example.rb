@@ -155,7 +155,7 @@ ExperimentsExample::SCENARIOS = [
       "2 samples, #{exposure.facts.tokens[:input] + exposure.facts.tokens[:output]} tokens"
     end
   end),
-  LiveHarness::Scenario.new("squish: true sends the model a call the champion answers in Ruby", lambda do
+  LiveHarness::Scenario.new("squish: true sends the model a call the champion answers on the hardened path", lambda do
     klass = ExperimentsExample.define("Rerouted") do
       define_method(:call) { |review:| { sentiment: review.include?("love") ? "positive" : "neutral" } }
       squish_experiment :let_the_model_read do

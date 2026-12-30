@@ -2,6 +2,8 @@
 
 module Squishling
   class Configuration
+    include FailureContext::Settings
+
     # Prompt caching up to the end of the system prompt (Cache's :system), the default_cache of a fresh configuration.
     DEFAULT_CACHE = { scope: :system }.freeze
 
@@ -71,20 +73,25 @@ module Squishling
     # loaded and configured, and nothing otherwise; false never wraps.
     attr_reader :outer_loop_agent
 
-    # Whether squish_validate (and the schema) hold the Ruby path's return too, so both paths meet the same rules,
-    # and a Ruby return they reject is handed to the LLM with the draft and the problems. false by default: Ruby's
+    # Whether squish_validate (and the schema) hold the hardened path's return too, so both paths meet the same rules,
+    # and a hardened return they reject is handed to the LLM with the draft and the problems. false by default: Ruby's
     # return is checked against the schema only, and a rejection raises. A class decides for itself with
     # `squish_validate both_paths: true` (or false).
     def validate_both_paths = @validate_both_paths || false
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
-    # (ruby:, llm:, match:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
+    # (ruby:, llm:, match:, outcome:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
     attr_reader :apprentice_report
 
     # Where an apprentice's shadow run (see Apprentice) runs: :inline (the default; on the caller's thread, after the
-    # Ruby result), :thread (the built-in Apprentice::ThreadRunner, so the caller doesn't wait), or anything that
+    # hardened result), :thread (the built-in Apprentice::ThreadRunner, so the caller doesn't wait), or anything that
     # responds to call(job) and runs the job eventually, e.g. ->(job) { pool.post(&job) }.
     attr_reader :apprentice_runner
+
+    # Whether an apprentice's hardened result goes to the outer-loop agent (see Apprentice::Review#ruby, which the
+    # Coolhand agent sends as baseline_output and revised_output): true (the default), or false to keep it in the
+    # process for every apprentice that doesn't declare its own report_baseline_output:.
+    attr_reader :apprentice_report_baseline_output
 
     # Whether apprentice mode runs at all: true (the default), or false to stop every shadow run, whatever the classes
     # declare (a kill switch, and what Squishling::Testing.disable_apprentice! sets for a test suite).
@@ -156,6 +163,7 @@ module Squishling
       @max_total_file_bytes = 100_000_000
       @apprentice_report = nil
       @apprentice_runner = :inline
+      @apprentice_report_baseline_output = true
       @apprentice_enabled = true
       @experiments_enabled = true
       @coolhand_rejection_feedback = true
@@ -291,24 +299,10 @@ module Squishling
       @default_cache = cache.nil? ? DEFAULT_CACHE : Cache.normalize(cache, "default_cache")
     end
 
-    # true or false; unlike default_cache=, nil is not accepted.
-    def budget_counts_cache_reads=(counts)
-      @budget_counts_cache_reads = boolean!(:budget_counts_cache_reads, counts)
-    end
-
-    # true or false.
-    def apprentice_enabled=(enabled)
-      @apprentice_enabled = boolean!(:apprentice_enabled, enabled)
-    end
-
-    # true or false.
-    def experiments_enabled=(enabled)
-      @experiments_enabled = boolean!(:experiments_enabled, enabled)
-    end
-
-    # true or false.
-    def coolhand_rejection_feedback=(enabled)
-      @coolhand_rejection_feedback = boolean!(:coolhand_rejection_feedback, enabled)
+    # The options that take true or false; unlike default_cache=, nil is not accepted.
+    %i[budget_counts_cache_reads apprentice_report_baseline_output apprentice_enabled experiments_enabled
+       coolhand_rejection_feedback].each do |name|
+      define_method(:"#{name}=") { |value| instance_variable_set(:"@#{name}", boolean!(name, value)) }
     end
 
     def default_harness=(harness)

@@ -32,7 +32,7 @@ module Squishling
           receiver ||= klass.new
           inputs = definition.bind_arguments(args, kwargs)
           prompt = Invoker.new(definition, receiver, inputs).prompt
-          { system_prompt: prompt.instructions, user_message: prompt.input, images: prompt.images,
+          { system_prompt: prompt.instructions, user_message: prompt.message, images: prompt.images,
             documents: prompt.documents,
             output_schema: prompt.schema.llm_schema["schema"],
             step: definition.escalation_path(receiver, inputs, advance: false).first }

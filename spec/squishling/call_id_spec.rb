@@ -88,7 +88,7 @@ RSpec.describe Squishling::CallId do
       expect(events.map(&:call_id).uniq).not_to include("ticket-123")
     end
 
-    it "is kept by a first call that only runs Ruby, so a later call gets its own id" do
+    it "is kept by a first call that only takes the hardened path, so a later call gets its own id" do
       ruby_only = Class.new do
         include Squishling
 
@@ -329,6 +329,16 @@ RSpec.describe Squishling::CallId do
       Squishling.with_call_id("ticket-123") do |call|
         expect(call.inspect).to eq('#<Squishling::CallId::Handle call_id="ticket-123" accepted_request_id=nil>')
       end
+    end
+  end
+
+  describe ".validate_request_id" do
+    it "takes up to 255 characters, where a call id takes 250" do
+      expect(described_class.validate_request_id("a" * 255, "request_id:")).to eq("a" * 255)
+      expect { described_class.validate_request_id("a" * 256, "request_id:") }
+        .to raise_error(Squishling::ConfigurationError, /request_id: needs a String of 1-255 characters/)
+      expect { described_class.validate("a" * 251) }
+        .to raise_error(Squishling::ConfigurationError, /1-250 characters/)
     end
   end
 
@@ -581,7 +591,7 @@ RSpec.describe Squishling::CallId do
       expect(events.first.call_id).to eq("rec-9")
     end
 
-    it "isn't read by a Ruby-only call, or by the call a with_call_id block names" do
+    it "isn't read by a call that only takes the hardened path, or by the call a with_call_id block names" do
       reads = []
       declared.squishling(call_id: ->(record_id:, **) { (reads << record_id) && record_id })
       declared.class_eval do

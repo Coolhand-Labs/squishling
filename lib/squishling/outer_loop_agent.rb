@@ -13,17 +13,23 @@ module Squishling
   # purpose: it is sent the same reports squawk is (see Squawk and .reporter), so an agent that doesn't define it
   # never sees output, however it is configured.
   module OuterLoopAgent
+    # The most of one output (the hardened result an exposure or a mismatch's feedback carries, or what an outcome's
+    # chosen: and apprentice: hold) that is reported, serialized as JSON. A larger one is left out (or, for an outcome,
+    # refused): a partial result would mislead.
+    MAX_REPORTED_OUTPUT_BYTES = 64 * 1024
+
     # What an outer-loop agent is told about one provider request. handed_off is true when squish!, squish_rescue, or a
-    # Ruby return rejected under both_paths sent the call to the LLM, and false when squish_when or a missing
+    # hardened return rejected under both_paths sent the call to the LLM, and false when squish_when or a missing
     # implementation did. role is nil for an escalation attempt, :sample (with sample "a", "b", ...) or :judge, like
     # squawk's metadata. attempt and attempts count the (expanded) escalation path the request belongs to. request is
-    # :chat, or :judgment for a System One judge. adapter is the name of the configured adapter the step picked (nil for
-    # the default one). call_id identifies the squished call the request belongs to (shared by all its requests), and
-    # request_id this one request ("<call_id>.<n>"), so a later report on the call's result (an apprentice's review) can
-    # name the request that produced it. apprentice is true for the requests of an apprentice's shadow run (see
-    # Apprentice). experiment, arm, and fingerprint name the experiment a request belongs to ("Class#method/name"), the
-    # arm that made it (:champion or :challenger), and the challenger's fingerprint (see Experiment), or are nil outside
-    # one.
+    # :chat, or :judgment for a System One judge. adapter is the name of the configured adapter the step picked (nil
+    # for the default one). call_id identifies the squished call the request belongs to (shared by all its requests),
+    # and request_id this one request ("<call_id>.<n>"), so a later report on the call's result (an apprentice's
+    # review) can name the request that produced it. apprentice is true for the requests of an apprentice's shadow run
+    # (see Apprentice). experiment, arm, and fingerprint name the experiment a request belongs to
+    # ("Class#method/name"), the arm that made it (:champion or :challenger), and the challenger's fingerprint (see
+    # Experiment); for an apprentice's shadow run they are "Class#method:apprentice", :apprentice, and its fingerprint
+    # (see Definition#apprentice_tags); nil otherwise.
     Call = Data.define(:label, :purpose, :harness, :handed_off, :role, :sample, :attempt, :attempts, :model, :provider,
       :request, :adapter, :call_id, :request_id, :apprentice, :experiment, :arm, :fingerprint) do
       def initialize(adapter: nil, call_id: nil, request_id: nil, apprentice: false, experiment: nil, arm: nil,
@@ -59,19 +65,31 @@ module Squishling
     ExposureFacts = Data.define(:squished, :tokens, :latency_ms, :attempts, :fallback, :reverted, :error,
       :error_message)
 
+    # What an outer-loop agent that responds to outcome is told when the app calls Squishling.record_outcome: the
+    # shadow request (request_id) a person's choice is reported against, or the call as a whole (call_id, the id the app
+    # gave the call): exactly one of the two is set, the other is nil. Also the answer they chose (chosen) and the
+    # apprentice's result if the app passed it (apprentice, else nil), both as plain JSON data, and the app's own id for
+    # the person (person, else nil). The app passes these in on purpose; Squishling reads no output for it.
+    Outcome = Data.define(:request_id, :call_id, :chosen, :apprentice, :person)
+
     # What an outer-loop agent that responds to experiment is told about each exposed call of an experiment: a call the
     # champion and the challenger would answer differently, on either arm, once the call is done. experiment is
     # "Class#method/name" and name the experiment's own; arm is :champion or :challenger (the one assigned, also when
-    # the champion answered after the challenger failed); fingerprint names the challenger's settings; hypothesis is an
+    # the champion answered after the challenger failed); fingerprint names the challenger's settings; goal is the
+    # experiment's stated goal (a String, or nil; see Experiment.normalize_goal); hypothesis is an
     # Experiment::Hypothesis; unit says how calls are grouped ({ kind: "call" | "input" | "rule", name: }) and
     # unit_bucket which of the 10,000 assignment buckets the call's unit fell in (never the unit's value);
     # traffic_percent the challenger's share when the call was assigned; challenger what it changes ({ changed:,
     # settings: }). call_id and request_ids join it to the call's requests, accepted_request_id is the one whose output
     # was accepted (nil when an implementation answered), and loss_request_id the challenger's last request before it
-    # reverted. Never the call's inputs or output.
+    # reverted. Never the call's inputs or output. goal defaults to nil, so an Exposure built without it still builds.
     Exposure = Data.define(:experiment, :name, :label, :arm, :fingerprint, :hypothesis, :starts_at, :ends_at,
       :traffic_percent, :unit, :unit_bucket, :challenger, :squawk_on_end, :call_id, :request_ids,
-      :accepted_request_id, :loss_request_id, :facts, :occurred_at)
+      :accepted_request_id, :loss_request_id, :facts, :occurred_at, :goal) do
+      def initialize(goal: nil, **attributes)
+        super
+      end
+    end
 
     # What an outer-loop agent that responds to experiment_ended is told, once per process, after an experiment's
     # window has closed: from then on every call gets the champion.
@@ -200,6 +218,13 @@ module Squishling
     def review(review)
       agent = resolve(Squishling.config.outer_loop_agent)
       agent.apprentice(review) if agent.respond_to?(:apprentice)
+    end
+
+    # Tells the resolved outer-loop agent what a person did with an apprentice call (see Outcome), when it takes them
+    # (responds to outcome). Called on the caller's thread. Its exceptions are its own and propagate.
+    def outcome(outcome)
+      agent = resolve(Squishling.config.outer_loop_agent)
+      agent.outcome(outcome) if agent.respond_to?(:outcome)
     end
 
     # Tells the resolved outer-loop agent about an exposed call of an experiment (see Exposure), when it takes them

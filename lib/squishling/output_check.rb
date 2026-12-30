@@ -8,15 +8,6 @@ module Squishling
     EMPTY = "response was empty"
     UNREPRESENTABLE = "response contained a value JSON can't represent (such as Infinity or invalid UTF-8)"
 
-    # A long output can fail the schema thousands of times over; every error goes into the retry message and
-    # the log, so only the first few are kept.
-    def self.cap(errors)
-      return errors if errors.size <= MAX_ERRORS
-
-      notice = "... and #{errors.size - MAX_ERRORS} more errors"
-      errors.first(MAX_ERRORS) + [InvalidOutputError::Detail.new(notice, :squishling)]
-    end
-
     def initialize(definition, receiver, inputs)
       @definition = definition
       @receiver = receiver
@@ -28,16 +19,16 @@ module Squishling
     def call(content, prompt)
       data, errors = parse(content)
       errors = InvalidOutputError::Detail.from(prompt.schema.validate(data), :schema) if errors.empty?
-      return [nil, self.class.cap(errors)] if errors.any?
+      return [nil, cap(errors)] if errors.any?
 
       result = prompt.schema.build(data, squished: true)
       return [result, []] if prompt.role == :judge
 
-      [result, self.class.cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator))]
+      [result, cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator))]
     end
 
     # The field rules' messages (see FieldValidation), then the squish_validate check's, for a typed result of schema.
-    # Public for the Ruby path, which holds its return to the same rules under both_paths (see RubyPath).
+    # Public for HardenedPath, which holds the hardened path's return to the same rules under both_paths.
     def rule_errors(result, schema)
       field_errors(result, schema.field_validators) + validator_errors(result)
     end
@@ -60,13 +51,22 @@ module Squishling
     def parse_error(message) = InvalidOutputError::Detail.new(message, :parse)
 
     # JSON.parse turns an out-of-range number such as 1e400 into Infinity, and accepts invalid UTF-8 in a string.
-    # Both can satisfy the schema but can't be serialized again (and the deterministic path rejects them), so
+    # Both can satisfy the schema but can't be serialized again (and the hardened path rejects them), so
     # they are invalid output.
     def representable?(data)
       JSON.generate(data)
       true
     rescue JSON::GeneratorError
       false
+    end
+
+    # A long output can fail the schema thousands of times over; every error goes into the retry message and
+    # the log, so only the first few are kept.
+    def cap(errors)
+      return errors if errors.size <= MAX_ERRORS
+
+      notice = "... and #{errors.size - MAX_ERRORS} more errors"
+      errors.first(MAX_ERRORS) + [InvalidOutputError::Detail.new(notice, :squishling)]
     end
 
     # The parser's message quotes a snippet of the response, which must not reach error messages or logs

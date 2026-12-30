@@ -97,6 +97,7 @@ and `#verdict` are the real ones; rescue them as you would in production.
 | | |
 |---|---|
 | `arguments`, `context` | the method's arguments and the `squish_context` / `squish!` context the model was sent |
+| `hardened_failure_messages`, `hardened_failure_result` | what the model was told about why the hardened path failed it ([failure context](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context)): nil when it was told nothing, and, for a guard, no result (the hardened path never ran) |
 | `images`, `documents` | the [`Squishling::Image`s](images.md) and `Squishling::Document`s (PDFs) sent with the conversation's first message (`[]` when none were) |
 | `system_prompt`, `output_schema` | the purpose (with `append_to_purpose` sections) and the strict schema |
 | `model`, `provider`, `adapter`, `params`, `cache` | the step it went to (`adapter` is its name from `config.adapters`, `nil` for the default; `cache` is `false` when [prompt caching](configuration.md#prompt-caching) was off for it, and `{ scope: :system }` by default) |
@@ -131,7 +132,7 @@ typed result, or raise the real error class, without `allow(...).to receive`:
 
 ```ruby
 stub_squishling_result(PatternGenerator, regex: "x")                          # squished? is true
-stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the Ruby path would return it
+stub_squishling_result(PatternGenerator, { regex: "x" }, squished: false)     # as the hardened path would return it
 stub_squishling_result(PatternGenerator, regex: "x") { ... }                  # for the block only
 stub_squishling_result(IsUrgent, false)                                       # a boolean or nullable schema: any one value
 
@@ -193,9 +194,9 @@ on only when yours defines one.
 ## Apprentice mode
 
 An [apprentice's](apprentice.md) shadow run makes real requests, so once a class declares `apprentice_mode:`, its
-tests meet a forbidden or unscripted request on every call the Ruby path answers. There are three helpers for this.
+tests meet a forbidden or unscripted request on every call the hardened path answers. There are three helpers for this.
 
-**Turn shadow runs off** for the tests that only check the Ruby result. `disable_apprentice!` sets
+**Turn shadow runs off** for the tests that only check the hardened result. `disable_apprentice!` sets
 `config.apprentice_enabled = false` until `reset!`, so call it in a suite-wide `before`/`setup`.
 `without_apprentice { ... }` does the same for one block.
 
@@ -225,8 +226,30 @@ report = capture.reports.first
 report.match           # => false
 report.ruby.priority   # => "high" (what the caller got)
 report.llm.priority    # => "low"
+report.outcome         # => nil, or with apprentice_mode key: an outcome such as :different
 report.error           # => nil, or what ended the shadow run
 llm.requests_for(apprentice: true).size # => 1 (each Testing::Request also has apprentice?)
+```
+
+**Test what you report.** `Squishling.record_outcome` is told to the outer-loop agent you configure, so a test can give it a
+recording one (with an `outcome` method) and check what the person's choice was reported against. Take the request id from
+the capture's report, as your report hook does, and a retry that makes the accepted request `.2` is covered by scripting the
+shadow run's first reply to fail:
+
+```ruby
+agent = Class.new do
+  attr_reader :outcomes
+  def initialize = @outcomes = []
+  def around(_call) = yield
+  def outcome(outcome) = @outcomes << outcome
+end.new
+Squishling.configure { |config| config.outer_loop_agent = agent }
+
+fake_squishling { |script| script.apprentice.reply({ priority: 1 }, { priority: "low", team: "api" }) } # attempt 1 is off schema
+report = with_apprentice { TicketTriage.call(ticket_text: "Checkout is down") }.reports.first
+
+Squishling.record_outcome(request_id: report.metadata[:request_id], chosen: report.ruby, apprentice: report.llm)
+agent.outcomes.first.request_id # => ends with ".2"
 ```
 
 ## Experiments
@@ -240,8 +263,9 @@ call of the class's experiment in the block on that arm, whatever its window or 
 `SetupError` for an experiment the class doesn't declare.
 
 **Script one arm** with `script.step(arm: :challenger)` (or `:champion`), which answers only that arm's requests and
-takes the same other options as `step`. Each `Testing::Request` has `arm` (`nil` outside an experiment), and
-`requests_for(arm:)` selects by it.
+takes the same other options as `step`. Each `Testing::Request` has `arm` (`:apprentice` for an
+[apprentice's](apprentice.md#tags) shadow run, `nil` outside an experiment), and `requests_for(arm:)` selects by it.
+`step(arm:)` takes only the experiment's arms: script a shadow run with `script.apprentice`.
 
 ```ruby
 llm = fake_squishling do |script|

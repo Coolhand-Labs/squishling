@@ -32,6 +32,7 @@ module Squishling
       # 429, and 5xx. A timeout is retried even though the server may have processed the request.
       NETWORK_ERRORS = [Timeout::Error, SocketError, EOFError, IOError, SystemCallError, Net::ProtocolError,
                         Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, OpenSSL::OpenSSLError, Zlib::Error].freeze
+      QUOTING_ERRORS = [Net::ProtocolError, Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError].freeze
       DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
       MAX_RETRY_DELAY = 30
       # How servers without OpenAI's error code (vLLM, Ollama, llama.cpp, ...) say a prompt is too long. Deliberately
@@ -173,7 +174,7 @@ module Squishling
           return parse_body(request, response) if response&.success?
 
           failure = failure_for(request, response, error)
-          raise failure, cause: error unless retryable?(response, error) && attempt <= @max_retries
+          raise failure, cause: safe_cause(error) unless retryable?(response, error) && attempt <= @max_retries
 
           pause(retry_delay(response, attempt))
         end
@@ -181,6 +182,10 @@ module Squishling
         # A size or time limit, or compression: the same request would hit it again, so it isn't retried.
         raise llm_error(request, e.message), cause: e
       end
+
+      # A protocol error's message can quote what the server sent (Net::HTTPBadResponse: the status line), so only its
+      # class is kept as the cause; timeouts and system errors carry no response text and stay as they are.
+      def safe_cause(error) = QUOTING_ERRORS.any? { |type| error.is_a?(type) } ? sanitized_cause(error) : error
 
       def exchange(body, headers)
         [@transport.post(body, headers), nil]
@@ -243,7 +248,8 @@ module Squishling
 
         raise llm_error(request, "the response wasn't a JSON object (HTTP #{response.code})")
       rescue JSON::ParserError
-        raise llm_error(request, "the response wasn't valid JSON (HTTP #{response.code})")
+        # cause: nil, so the parser's own message (which quotes the start of the body) isn't the cause.
+        raise llm_error(request, "the response wasn't valid JSON (HTTP #{response.code})"), cause: nil
       end
 
       def retryable?(response, error)

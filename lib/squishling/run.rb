@@ -4,7 +4,7 @@ module Squishling
   # One squished call, as a harness sees it (see Harness::Base): the primitives that ask the model for outputs,
   # and everything they do for free: model, provider, and params resolution, schema and squish_validate checks,
   # retries in the same chat, escalation, squawk reports, and Squishling's own errors when attempts run out.
-  # Each returns typed results, the same type as the deterministic path.
+  # Each returns typed results, the same type as the hardened path.
   #
   # A stage is the attempts of one escalation step (a model with its attempts:), as an Array of
   # ModelPath::Step. Primitives take stages, or anything that declares one (a model name or a step Hash).
@@ -58,6 +58,11 @@ module Squishling
 
     # The LLMClient::Origin of a result this run produced, or nil. Internal (an apprentice's review names the request).
     def origin(value) = @produced[value]
+
+    # The ids of the requests this run made, and the tokens of their responses by kind (see TokenCount). Internal (an
+    # apprentice's review reports them).
+    def request_ids = @client.request_ids
+    def tokens = @client.tokens
 
     # The squished method, as "Class#method".
     def label = @definition.label
@@ -205,7 +210,7 @@ module Squishling
           message = retry_message(rejected.last)
         else
           chat = start_chat(step, prompt)
-          message = fresh_message(step, prompt.input, rejected)
+          message = fresh_message(step, prompt.message, rejected)
         end
 
         begin
@@ -270,7 +275,7 @@ module Squishling
       return retry_message(sample.rejected.last) if sample.reask
 
       sample.chat = start_chat(step, @prompt)
-      fresh_message(step, @prompt.input, sample.rejected)
+      fresh_message(step, @prompt.message, sample.rejected)
     end
 
     # The samples' results, produced only once every sample has passed: a result #samples never returned can't name

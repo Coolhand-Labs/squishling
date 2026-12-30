@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require "timeout"
+require_relative "../support/strict_schema"
 
 RSpec.describe Squishling::Schema do
+  include StrictSchema
+
   let(:json_schema) do
     {
       "type" => "object",
@@ -57,7 +60,7 @@ RSpec.describe Squishling::Schema do
                "node" => { "type" => "object", "properties" => { "next" => { "$ref" => "#/$defs/node" } } } }
       raw = with_ref("#/$defs/tag", defs:).merge("allOf" => [{ "$ref" => "#/$defs/node" }])
 
-      expect { described_class.new(raw) }.not_to raise_error
+      expect { described_class.new(strict(raw)) }.not_to raise_error
     end
 
     it "raises a ConfigurationError for a remote $ref at build, without fetching it" do
@@ -167,8 +170,11 @@ RSpec.describe Squishling::Schema do
   end
 
   describe "$ref resolution when typing results" do
+    # These specs are about typing and $ref resolution, so their compact schemas are made strict first (StrictSchema).
+    def compile(schema) = described_class.new(strict(schema))
+
     def build(schema, data)
-      described_class.new(schema).build(data, squished: true)
+      compile(schema).build(data, squished: true)
     end
 
     let(:address) do
@@ -214,6 +220,181 @@ RSpec.describe Squishling::Schema do
       expect(result.stops.map(&:city)).to eq(%w[Oslo Bergen])
       expect(result.billing).to be_nil
       expect(build(schema, { "stops" => [], "billing" => { "city" => "Rome" } }).billing.city).to eq("Rome")
+    end
+
+    def rows_schema(*prefix)
+      rows = { "type" => %w[array null], "prefixItems" => prefix, "items" => { "$ref" => "#/$defs/row" } }
+      row = { "type" => "object", "properties" => { "id" => { "type" => "integer" } } }
+      strict("type" => "object", "properties" => { "rows" => rows }, "$defs" => { "row" => row })
+    end
+
+    it "types the prefix separately from the remaining rows on both paths" do
+      raw = rows_schema(address)
+      schema = described_class.new(raw)
+      data = { "rows" => [{ "city" => "Oslo" }, { "id" => 7 }] }
+      expect(schema.validate(data)).to be_empty
+      expect(schema.validate({ "rows" => [{ "id" => 7 }] })).not_to be_empty
+
+      operation = Class.new do
+        include Squishling
+
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema raw
+        squish_when { |remote:, **| remote }
+
+        def call(rows:, **) = { rows: }
+      end
+      stub_llm(data)
+
+      [false, true].each do |remote|
+        result = operation.call(rows: data["rows"], remote:)
+        expect(result.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+        expect(result.rows.first).to have_attributes(city: "Oslo", squished?: remote)
+        expect(result.rows.last).to have_attributes(id: 7, squished?: remote)
+      end
+    end
+
+    it "types the first positions of a DSL tuple apart from its of: rows" do
+      row = Class.new(Schematist::Schema) { integer :id }
+      klass = squishling_class do
+        squishling model: "test-model"
+        purpose "List the rows."
+        output_schema { tuple(:rows, of: row) { object { string :city } } }
+        def call = { rows: [{ city: "Oslo" }, { id: 7 }] }
+      end
+
+      expect(klass.new.call.to_h).to eq(rows: [{ city: "Oslo" }, { id: 7 }])
+    end
+
+    it "types the objects of a DSL tuple without of: on both paths" do
+      operation = squishling_class do
+        squishling model: "test-model"
+        purpose "Locate the trip."
+        output_schema do
+          tuple(:trip) do
+            object { string :city }
+            string
+            object { integer :id }
+          end
+        end
+        squish_when { |remote:, **| remote }
+        def call(**) = { trip: [{ city: "Oslo" }, "via", { id: 7 }] }
+      end
+      stub_llm({ "trip" => [{ "city" => "Oslo" }, "via", { "id" => 7 }] })
+
+      [false, true].each do |remote|
+        result = operation.new.call(remote:)
+        expect(result.trip.first).to have_attributes(city: "Oslo", squished?: remote)
+        expect(result.trip.first[:city]).to eq("Oslo")
+        expect(result.trip[1]).to eq("via")
+        expect(result.trip.last).to have_attributes(id: 7, squished?: remote)
+        expect(result.to_h).to eq(trip: [{ city: "Oslo" }, "via", { id: 7 }])
+      end
+    end
+
+    it "types the prefix of a raw tuple with items: false, or with no items at all" do
+      [{ "items" => false }, {}].each do |closed|
+        rows = { "type" => %w[array null], "prefixItems" => [address, true] }.merge(closed)
+        schema = described_class.new(strict("type" => "object", "properties" => { "rows" => rows }))
+        data = { "rows" => [{ "city" => "Oslo" }, { "note" => "x" }] }
+        result = schema.build(data, squished: true)
+
+        expect(result.rows.first).to have_attributes(city: "Oslo", squished?: true)
+        expect(result.to_h).to eq(rows: [{ city: "Oslo" }, { note: "x" }])
+        expect(schema.build({ "rows" => [{ "city" => "Oslo" }] }, squished: true).rows.first.city).to eq("Oslo")
+        expect(schema.build({ "rows" => [] }, squished: true).rows).to eq([])
+        expect(schema.build({ "rows" => nil }, squished: true).rows).to be_nil
+      end
+    end
+
+    it "does not fail on a position past the prefix of a closed tuple" do
+      rows = { "type" => "array", "prefixItems" => [address], "items" => false }
+      schema = described_class.new(strict("type" => "object", "properties" => { "rows" => rows }))
+      data = { "rows" => [{ "city" => "Oslo" }, { "city" => "Rome" }, 3] }
+
+      expect(schema.validate(data)).not_to be_empty
+      expect(schema.build(data, squished: true).to_h).to eq(rows: [{ city: "Oslo" }, { city: "Rome" }, 3])
+    end
+
+    it "types the first positions of a closed tuple that leads back to itself" do
+      itself = { "$ref" => "#/$defs/pair" }
+      pair = { "type" => "array", "prefixItems" => [address, { "anyOf" => [itself, { "type" => "null" }] }] }
+      schema = { "type" => "object", "properties" => { "pair" => itself }, "$defs" => { "pair" => pair } }
+      data = { "pair" => [{ "city" => "Oslo" }, [{ "city" => "Rome" }, nil]] }
+
+      expect(build(schema, data).to_h).to eq(pair: [{ city: "Oslo" }, [{ city: "Rome" }, nil]])
+    end
+
+    it "holds the objects of a tuple without of: to the reserved names and to type: object" do
+      tuple = lambda do |name, type|
+        header = { "properties" => { name => { "type" => "string" } } }
+        header["type"] = type if type
+        { "type" => "object", "properties" => { "rows" => { "type" => "array", "prefixItems" => [header] } } }
+      end
+
+      expect { compile(tuple.call("city", "object")) }.not_to raise_error
+      expect { compile(tuple.call("class", "object")) }
+        .to raise_error(Squishling::ConfigurationError, /clash with methods the result needs: class/)
+      expect { compile(tuple.call("city", nil)) }
+        .to raise_error(Squishling::ConfigurationError, /`properties` whose `type` isn't "object"/)
+    end
+
+    it "reports a bad object in a tuple without of: through Squishling.verify" do
+      operation = squishling_class do
+        squishling model: "test-model"
+        purpose "Locate the trip."
+        output_schema do
+          tuple(:trip) { object { string :class } }
+        end
+        def call = { trip: [{ class: "x" }] }
+      end
+
+      expect(Squishling.verify(operation).problems.map(&:message)).to include(/clash with methods the result needs/)
+    end
+
+    it "types the first positions of a tuple whose rest is a scalar, and holds them to the reserved names" do
+      tuple = lambda do |name|
+        header = { "type" => "object", "properties" => { name => { "type" => "string" } } }
+        rows = { "type" => "array", "prefixItems" => [header], "items" => { "type" => "string" } }
+        { "type" => "object", "properties" => { "rows" => rows } }
+      end
+      rows = build(tuple.call("city"), { "rows" => [{ "city" => "Oslo" }, "a"] }).rows
+
+      expect(rows.first.city).to eq("Oslo")
+      expect(rows.last).to eq("a")
+      expect { compile(tuple.call("class")) }
+        .to raise_error(Squishling::ConfigurationError, /clash with methods the result needs: class/)
+    end
+
+    it "types an array that leads back to itself through its first positions and its items" do
+      itself = { "$ref" => "#/$defs/tree" }
+      tree = { "type" => "array", "prefixItems" => [address, itself], "items" => itself }
+      schema = { "type" => "object", "properties" => { "tree" => itself }, "$defs" => { "tree" => tree } }
+      data = { "tree" => [{ "city" => "Oslo" }, [{ "city" => "Rome" }], [{ "city" => "Lima" }]] }
+
+      expect(build(schema, data).to_h).to eq(tree: [{ city: "Oslo" }, [{ city: "Rome" }], [{ city: "Lima" }]])
+    end
+
+    it "keeps each prefix position, including a boolean schema, even for a short array" do
+      schema = described_class.new(rows_schema(true, address))
+      rows = [{ "note" => "start" }, { "city" => "Oslo" }, { "id" => 7 }]
+
+      expect(schema.build({ "rows" => rows }, squished: true).to_h)
+        .to eq(rows: [{ note: "start" }, { city: "Oslo" }, { id: 7 }])
+      expect(schema.build({ "rows" => rows.take(1) }, squished: true).to_h).to eq(rows: [{ note: "start" }])
+      expect(schema.build({ "rows" => [] }, squished: true).rows).to eq([])
+      expect(schema.build({ "rows" => nil }, squished: true).rows).to be_nil
+    end
+
+    it "uses items throughout when an older draft only reaches prefixItems through a reference" do
+      schema = rows_schema(true, address).merge("$schema" => "https://json-schema.org/draft/2019-09/schema")
+      schema["properties"]["home"] = { "$ref" => "#/properties/rows/prefixItems/1" }
+      schema["required"] << "home"
+      data = { "home" => { "city" => "Oslo" }, "rows" => [{ "id" => 7 }, { "id" => 8 }] }
+
+      result = described_class.new(schema).build(data, squished: true)
+      expect(result.rows.map(&:id)).to eq([7, 8])
     end
 
     it "resolves a ref through nested definition paths" do
@@ -269,22 +450,18 @@ RSpec.describe Squishling::Schema do
         "$defs" => { "alias" => { "$ref" => "#/$defs/address" }, "address" => address.except("type") }
       }
 
-      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /properties.*type/)
+      expect { compile(schema) }.to raise_error(Squishling::ConfigurationError, /properties.*type/)
     end
 
     it "uses the first referenced schema with its own result fields" do
       alias_schema = {
         "$ref" => "#/$defs/address", "type" => "object", "properties" => { "label" => { "type" => "string" } }
       }
-      schema = {
-        "$ref" => "#/$defs/alias",
-        "$defs" => { "alias" => alias_schema, "address" => address.except("additionalProperties") }
-      }
-      compiled = described_class.new(schema)
+      schema = { "$ref" => "#/$defs/alias", "$defs" => { "alias" => alias_schema, "address" => address } }
+      # Each strict schema forbids the other's keys, so no output satisfies both; the result is typed, not validated.
       data = { "city" => "Oslo", "label" => "home" }
 
-      expect(compiled.validate(data)).to be_empty
-      expect(compiled.build(data, squished: true).to_h).to eq(label: "home")
+      expect(build(schema, data).to_h).to eq(label: "home")
     end
 
     # What a chain is typed as when a $ref has fields of its own next to it. These already had a type, so they keep it.
@@ -376,7 +553,7 @@ RSpec.describe Squishling::Schema do
       schema = { "type" => "object", "properties" => { "value" => { "$ref" => "#/$defs/level0" } },
                  "$defs" => levels.merge("level60" => address) }
 
-      expect(Fiber.new { described_class.new(schema) }.resume.result_class.members).to eq([:value])
+      expect(Fiber.new { compile(schema) }.resume.result_class.members).to eq([:value])
     end
 
     it "types a referenced schema by its own items, or its own nullable union, before the reference next to it" do
@@ -421,24 +598,26 @@ RSpec.describe Squishling::Schema do
           "properties" => { "list" => { "type" => "array", "items" => { "$ref" => "#/$defs/a" } } }
         }
 
-        expect { described_class.new(schema) }
+        expect { compile(schema) }
           .to raise_error(Squishling::ConfigurationError, %r{leads back to itself at #/\$defs/a})
       end
     end
 
     it "accepts recursion that ends: through properties or items, behind a condition, or in an unused definition" do
       itself = { "$ref" => "#/$defs/a" }
-      node = address.merge("properties" => { "city" => { "type" => "string" }, "next" => { "anyOf" => [itself] } })
+      properties = { "city" => { "type" => "string" }, "next" => { "anyOf" => [itself, { "type" => "null" }] } }
+      node = address.merge("properties" => properties, "required" => %w[city next])
       [
         node, { "type" => "array", "items" => itself }, { "type" => "array", "prefixItems" => [itself] },
         { "if" => { "type" => "array", "minItems" => 9 }, "then" => itself },
         { "if" => { "type" => "object" }, "else" => itself }, { "dependentSchemas" => { "x" => itself } }
       ].each do |finite|
-        compiled = described_class.new("type" => "object", "properties" => { "value" => itself },
+        compiled = compile("type" => "object", "properties" => { "value" => itself },
           "$defs" => { "a" => finite, "unused" => { "$ref" => "#/$defs/unused" } },
           "definitions" => { "unused" => { "$ref" => "#/definitions/unused" } })
 
-        expect(compiled.validate({ "value" => finite["type"] == "array" ? [] : { "city" => "Oslo" } })).to be_empty
+        expect(compiled.validate({ "value" => finite["type"] == "array" ? [] : { "city" => "Oslo", "next" => nil } }))
+          .to be_empty
       end
     end
 
@@ -449,7 +628,7 @@ RSpec.describe Squishling::Schema do
         "properties" => { "home" => { "anyOf" => [home, { "allOf" => [home] }] } }
       }
 
-      expect(described_class.new(schema).validate({ "home" => { "city" => "Oslo" } })).to be_empty
+      expect(compile(schema).validate({ "home" => { "city" => "Oslo" } })).to be_empty
     end
 
     it "accepts a definition that contains itself below a union" do
@@ -460,7 +639,7 @@ RSpec.describe Squishling::Schema do
         "$defs" => { "place" => { "anyOf" => [place, { "type" => "null" }] } }
       }
 
-      expect(described_class.new(schema).validate({ "home" => { "near" => { "near" => nil } } })).to be_empty
+      expect(compile(schema).validate({ "home" => { "near" => { "near" => nil } } })).to be_empty
     end
 
     it "leaves values of a boolean schema, and the items of a tuple, untyped" do
@@ -500,7 +679,7 @@ RSpec.describe Squishling::Schema do
                "address" => address }
 
       %w[refined b a].each do |name|
-        expect { described_class.new("$ref" => "#/$defs/#{name}", "$defs" => defs) }
+        expect { compile("$ref" => "#/$defs/#{name}", "$defs" => defs) }
           .to raise_error(Squishling::ConfigurationError, /properties.*type/)
       end
     end
@@ -546,7 +725,7 @@ RSpec.describe Squishling::Schema do
                                          "Cat" => { "type" => "object" }, "Dog" => { "type" => "object" } } }
       }
 
-      expect(described_class.new(schema).validate({ "pet" => { "kind" => "Dog" } })).to be_empty
+      expect(compile(schema).validate({ "pet" => { "kind" => "Dog" } })).to be_empty
     end
 
     it "types a property the same whichever property is declared first, even in a union that leads back to itself" do
@@ -576,7 +755,7 @@ RSpec.describe Squishling::Schema do
       schema = { "type" => "object", "properties" => { "value" => { "$ref" => "#/$defs/step0" } },
                  "$defs" => ladder.merge("step40" => { "type" => "string" }) }
 
-      expect(Timeout.timeout(10) { described_class.new(schema) }.result_class.members).to eq([:value])
+      expect(Timeout.timeout(10) { compile(schema) }.result_class.members).to eq([:value])
     end
 
     it "treats a value whose items are refused as any other untyped value" do
@@ -585,17 +764,29 @@ RSpec.describe Squishling::Schema do
       expect(build(schema, { "pair" => { "a" => 1 } }).pair).to eq(a: 1)
     end
 
-    it "leaves a malformed properties to Squishling.verify's schema check" do
+    it "symbolizes a Hash the same under any array schema that has typed positions" do
+      closed = { "prefixItems" => [address], "items" => false }
+      [closed, { "prefixItems" => [address] }, { "items" => address }].each do |keywords|
+        schema = { "type" => "object", "properties" => { "pair" => keywords } }
+
+        expect(build(schema, { "pair" => { "a" => 1 } }).pair).to eq(a: 1)
+      end
+    end
+
+    it "reports a malformed properties in Squishling.verify, by its path" do
       operation = Class.new do
         include Squishling
 
         squishling model: "test-model"
         purpose "Name the city."
-        output_schema "type" => "object", "properties" => { "city" => { "type" => "object", "properties" => [] } }
+        output_schema "type" => "object", "properties" => { "city" => { "type" => "object", "properties" => [] } },
+          "required" => ["city"], "additionalProperties" => false
         def call(city:) = { city: }
       end
 
-      expect(Squishling.verify(operation).problems.map(&:message)).to contain_exactly(/not an object/)
+      messages = Squishling.verify(operation).problems.map(&:message)
+
+      expect(messages).to contain_exactly(%r{#/properties/city/properties must be an object})
     end
 
     it "accepts a union that a discriminator in an OpenAPI dialect picks the branch of" do
@@ -607,8 +798,8 @@ RSpec.describe Squishling::Schema do
       }
       dialect = { "$schema" => "https://spec.openapis.org/oas/3.1/dialect/base" }
 
-      expect(described_class.new(schema.merge(dialect)).validate({ "pet" => { "kind" => "Cat" } })).to be_empty
-      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
+      expect(compile(schema.merge(dialect)).validate({ "pet" => { "kind" => "Cat" } })).to be_empty
+      expect { compile(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
     end
 
     it "reports a reference cycle through Squishling.verify" do
@@ -619,9 +810,9 @@ RSpec.describe Squishling::Schema do
         purpose "Name the city."
         def call(city:) = { city: }
       end
-      operation.output_schema("type" => "object", "properties" => {
+      operation.output_schema(strict("type" => "object", "properties" => {
         "city" => { "anyOf" => [{ "$ref" => "#/properties/city" }, { "type" => "null" }] }
-      })
+      }))
 
       expect(Squishling.verify(operation).problems.map(&:message)).to include(/leads back to itself/)
     end
@@ -647,7 +838,7 @@ RSpec.describe Squishling::Schema do
         "$defs" => { "a/b" => { "type" => "object", "properties" => { "label" => { "type" => "string" } } } }
       }
       data = { "site" => { "home" => { "city" => "Oslo" } } }
-      compiled = described_class.new(schema)
+      compiled = compile(schema)
 
       expect(compiled.validate(data)).to be_empty
       expect(compiled.build(data, squished: true).site.home).to have_attributes(city: "Oslo")
@@ -686,7 +877,7 @@ RSpec.describe Squishling::Schema do
         "required" => ["rows"], "additionalProperties" => false, "$defs" => { "rows" => rows, "row" => row }
       }
       data = { "rows" => [{ "children" => [{ "children" => [] }, nil] }] }
-      compiled = described_class.new(schema)
+      compiled = compile(schema)
 
       expect(compiled.validate(data)).to be_empty
       outer = compiled.build(data, squished: true).rows.first
@@ -703,7 +894,7 @@ RSpec.describe Squishling::Schema do
         "$defs" => { "tree" => { "type" => "array", "items" => tree_ref } }
       }
       data = { "tree" => [[[]], []] }
-      compiled = described_class.new(schema)
+      compiled = compile(schema)
 
       expect(compiled.validate(data)).to be_empty
       expect(compiled.build(data, squished: false).tree).to eq(data.fetch("tree"))
@@ -718,7 +909,7 @@ RSpec.describe Squishling::Schema do
         "$defs" => { "a" => { "anyOf" => [b, null] }, "b" => { "anyOf" => [a, null] } }
       }
 
-      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
+      expect { compile(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
     end
 
     it "refuses an alias cycle, which no output could be validated against" do
@@ -726,7 +917,7 @@ RSpec.describe Squishling::Schema do
       b = { "$ref" => "#/$defs/b" }
       schema = a.merge("$defs" => { "a" => b, "b" => a })
 
-      expect { described_class.new(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
+      expect { compile(schema) }.to raise_error(Squishling::ConfigurationError, /leads back to itself/)
     end
 
     it "types a recursive schema to any depth with one shared class" do
@@ -773,7 +964,7 @@ RSpec.describe Squishling::Schema do
         "additionalProperties" => false,
         "$defs" => { "address" => address }
       }
-      validation = described_class.new(schema)
+      validation = compile(schema)
 
       expect(validation.validate({ "home" => { "city" => "Oslo" } })).to be_empty
       expect(validation.validate({ "home" => { "city" => 7 } })).not_to be_empty

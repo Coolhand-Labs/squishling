@@ -30,9 +30,10 @@ module Squishling
       [json(serialize(node, label, files), label), files]
     end
 
-    # The JSON for one value, with no sanitizing. files collects the files found (see #build).
-    def jsonify(value, label, files = [])
-      json(serialize(Normalizer.new(label).call(value), label, files), label)
+    # The JSON for one value, with no sanitizing. files collects the files found (see #build). read_files: false opens
+    # none (see Normalizer#initialize), for a value that must be plain data.
+    def jsonify(value, label, files = [], read_files: true)
+      json(serialize(Normalizer.new(label, read_files:).call(value), label, files), label)
     end
 
     # Plain JSON data for what serialize returned. A value JSON can't carry (an invalid byte, NaN) is refused without

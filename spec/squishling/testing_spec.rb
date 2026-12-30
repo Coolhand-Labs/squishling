@@ -106,7 +106,7 @@ RSpec.describe Squishling::Testing do
   end
 
   describe "asserting no LLM call" do
-    it "passes for the Ruby path and leaves the squished result unsquished" do
+    it "passes for the hardened path and leaves the squished result unsquished" do
       result = nil
       assert_no_llm_call { result = klass.call(text: "abc") }
 

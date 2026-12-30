@@ -63,7 +63,7 @@ module Squishling
         @challenger = frame.definition.for_challenger(self, experiment)
         @lock = Mutex.new
         @request_ids = []
-        @tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
+        @tokens = TokenCount.new
       end
 
       def fingerprint = experiment.fingerprint
@@ -121,14 +121,7 @@ module Squishling
       def add_usage(response)
         return @outer.add_usage(response) if @outer
 
-        usage = OuterLoopAgent.usage(response)
-        @lock.synchronize do
-          { input: usage.input_tokens, output: usage.output_tokens, cache_read: usage.cache_read_tokens,
-            cache_write: usage.cache_write_tokens }.each do |kind, count|
-            @tokens[kind] += count if count.is_a?(Integer) && count.positive?
-          end
-        end
-        response
+        @tokens.add(response)
       end
 
       # The request whose output the call accepted. A nested call's answer isn't the outer call's.
@@ -151,8 +144,19 @@ module Squishling
                                          "those calls are the same on both arms and aren't reported")
       end
 
+      # The challenger's request was refused by the input pipeline (error: an InputRejectedError, or a
+      # ConfigurationError for a value that isn't plain data) with sent as its inputs. When those are its transformed
+      # arguments (not the call's own) and the block, given the call's original inputs, says they go through the same
+      # pipeline, the transform's output is what was refused, and #revert? lets the champion answer. Otherwise the
+      # error is the champion's to hit as well and nothing changes.
+      def input_refused!(error, sent)
+        return if @outer || sent.equal?(@inputs) || !arguments_apply?
+
+        @refused = error if yield(@inputs)
+      end
+
       # The call went to the LLM, on the arm it is on (a nested call's counts for its outer call).
-      def reached_llm!(differently = @experiment.challenger.settings_changed? && !@covered)
+      def reached_llm!(differently = default_differently?)
         @covered = false
         return @outer.reached_llm!(differently) if @outer
 
@@ -161,10 +165,27 @@ module Squishling
 
       private
 
+      # Whether this call's own inputs make the challenger differ from the champion. A static setting (model, schema
+      # override, another squish! key) always does, once declared. An arguments: transform only does for a call that
+      # actually passes the argument it names — Arms#resolved_inputs skips any it doesn't, so that call sends the
+      # champion's own request and must not count as an exposure (settings_changed? can't be reused here: it answers
+      # "did the challenger declare anything at all", a question about the declaration, not this call's inputs).
+      def default_differently?
+        challenger = @experiment.challenger
+        (challenger.settings.any? || !challenger.schema_override.nil? || arguments_apply?) && !@covered
+      end
+
+      # Whether this call's own inputs have any of the challenger's arguments: transforms to apply — the same check
+      # Arms#resolved_inputs makes before building the request. Shared by #default_differently? and #covers?, so a
+      # squish! hand-off that covers every other setting still isn't "covered" when a transform would still run.
+      def arguments_apply?
+        @experiment.challenger.arguments.keys.any? { |name| @inputs.key?(name) }
+      end
+
       # The champion's routing (its squish_when) is decided first, then the challenger's rule, on both arms, so the
       # call is known to differ or not before it runs.
       def route(impl, &)
-        champion_squish = @champion.squish?(@receiver, @inputs)
+        champion_squish = @champion.firing_guard(@receiver, @inputs)
         challenger_squish = challenger_squish?(champion_squish)
         plan(champion_squish, challenger_squish)
         return yield(@champion, impl, champion_squish) if @arm == :champion
@@ -198,7 +219,7 @@ module Squishling
       # Which differences between the arms are known before the call runs: how it is routed, and, when both run an
       # implementation, which one.
       def plan(champion_squish, challenger_squish)
-        @routes_differ = champion_squish != challenger_squish
+        @routes_differ = !champion_squish != !challenger_squish
         @implementation_differs = !@routes_differ && !champion_squish && !@experiment.challenger.implementation.nil?
       end
 
@@ -212,10 +233,12 @@ module Squishling
       end
 
       # Reverts when the challenger made a difference and failed: a Squishling error worth another try
-      # (InvalidOutputError, LLMError), or one of your own revert_on: names. Never a setup mistake.
+      # (InvalidOutputError, LLMError), the refusal of the challenger's own transformed arguments (see #input_refused!),
+      # or one of your own revert_on: names. Never a setup mistake: the refused-transform case is matched by the very
+      # error #input_refused! recorded, so no other ConfigurationError qualifies.
       def revert?(error)
         return false if @outer || !exposed?
-        return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError)
+        return true if error.is_a?(InvalidOutputError) || error.is_a?(LLMError) || error.equal?(@refused)
         return false if error.is_a?(Error) || (defined?(Testing::Error) && error.is_a?(Testing::Error))
 
         @experiment.challenger.revert_on.any? { |klass| error.is_a?(klass) }
@@ -234,7 +257,7 @@ module Squishling
 
       def covers?(overrides)
         challenger = @experiment.challenger
-        return false if challenger.schema_override || challenger.settings.empty?
+        return false if challenger.schema_override || arguments_apply? || challenger.settings.empty?
 
         challenger.settings.each_key.all? { |setting| replaced?(setting, challenger.settings, overrides) }
       end
@@ -242,9 +265,18 @@ module Squishling
       def replaced?(setting, settings, overrides)
         return overrides.key?(:model) || overrides.key?(:escalation) if PATH.include?(setting)
         return false if setting == :append_to_purpose # squish!'s sections add to the challenger's
-        return (settings[:params].keys - overrides.fetch(:params, {}).keys).empty? if setting == :params
+        return (param_keys(settings[:params]) - param_keys(overrides.fetch(:params, {}))).empty? if setting == :params
 
         overrides.key?(setting)
+      end
+
+      # The keys of params as layering spells them. Params.normalize is the check Definition#for_call makes of a squish!
+      # call's params, so a value that isn't a Hash is the same ConfigurationError here, a line before for_call. A nil
+      # (a challenger declared with `params: nil`, which layering skips) has no keys.
+      def param_keys(params)
+        return [] if params.nil?
+
+        Params.normalize(params, "#{@label} squish! params").keys
       end
 
       # Tells the outer-loop agent about the exposure. quietly: when the call is already raising, an exception from the
@@ -267,7 +299,7 @@ module Squishling
       def facts
         error = @loss || @error
         OuterLoopAgent::ExposureFacts.new(
-          squished: !@accepted_request_id.nil?, tokens: @tokens.dup.freeze,
+          squished: !@accepted_request_id.nil?, tokens: @tokens.to_h,
           latency_ms: ((Apprentice.clock - @started) * 1000).round, attempts: @request_ids.size,
           fallback: @fallback ? true : false, reverted: reverted?, error: error&.class&.name,
           error_message: loss_message

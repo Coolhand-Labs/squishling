@@ -89,7 +89,7 @@ Coolhand.feedback_service.create_feedback(client_unique_id: request_id, sentimen
 
 Requests are numbered in the order they start, so the request whose output was accepted is `"<id>.1"` only when nothing
 was retried or escalated. Feedback belongs on the accepted one: read it from the handle `with_call_id` yields
-(`accepted_request_id`, `nil` when the call ran only Ruby or a fallback answered), or from a report's or review's
+(`accepted_request_id`, `nil` when the call ran only the hardened path or a fallback answered), or from a report's or review's
 `request_id` for an [apprentice](apprentice.md#identifying-the-request) shadow run.
 
 It needs coolhand 0.12.0 or later, and the id and reuse rules in [Outer-loop agents](outer-loop-agents.md#supplying-your-own-call-id).
@@ -135,11 +135,14 @@ Other outer-loop agents that respond to [`invalid_output`](outer-loop-agents.md#
 With [apprentice mode](apprentice.md), every shadow run also becomes feedback in Coolhand on the request whose output was
 accepted:
 
-| Outcome | Feedback |
+| Shadow run | Feedback |
 |---|---|
-| The LLM matched the Ruby result | `sentiment: "like"` |
-| It differed | `sentiment: "dislike"`, with the Ruby result (JSON) as `revised_output` |
-| The shadow run failed, or `compare:` raised | none |
+| The LLM matched the hardened result | `sentiment: "like"` |
+| It differed | `sentiment: "dislike"`, with the hardened result (JSON) as `revised_output` (left out under [`report_baseline_output: false`](#shadow-tests-paired-exposures), and when over 64KB, in which case the explanation says "too large to include") |
+| The shadow run failed, or `compare:` or `key:` raised | none |
+
+"Matched" is the report's `match:`: with [`key:`](apprentice.md#classifying-disagreements) and no `compare:`, it follows
+the answers, so `:same` and `:both_empty` are liked.
 
 The feedback finds its log by `client_unique_id`, the request's `request_id`. So it needs:
 
@@ -159,6 +162,168 @@ failure and never retries it, and Squishling doesn't either. With a [background 
 sending it adds nothing to the call's latency. Each apprentice request's workload is described as
 `Class#method (apprentice)`, under the same workload and template keys as the method's other calls.
 
+A server keeps a workload's description only from the request that created it, so the description alone can't tell
+shadow traffic from served traffic. With a coolhand gem whose `with_context` takes `experiment_key:`, `arm:`, and
+`fingerprint:` (see [Tags on each log](#tags-on-each-log)), every apprentice request is also tagged as an arm of its own:
+
+- `experiment_key`: `"Class#method:apprentice"`
+- `arm`: `"apprentice"`
+- `fingerprint`: the [apprentice's fingerprint](apprentice.md#tags)
+
+A served request of the same method carries no tag. A key Coolhand can't take (a label with characters it refuses) is
+left untagged, with a warning logged once, as an experiment's is; under [`raise_errors: true`](#raise_errors-for-development)
+it raises instead, which ends that shadow run (reported to the hook's `error:`, never to the caller).
+
+### Shadow tests: paired exposures
+
+Feedback gives an agreement rate, but not a comparison: it says nothing on a match about what both paths returned,
+nothing about latency, and nothing at all for a failed shadow run. With a coolhand gem that has
+`Coolhand.experiment_service`, the agent also reports each shadow run as a **paired exposure** of a shadow test: one
+call, both arms ran, the hardened baseline served. It uses the same `register` and `expose` as an
+[experiment](#registration-exposures-and-endings), from the shadow run's job, and the feedback above is still sent, so
+an older server keeps working.
+
+**`experiment.registered`** is sent by each process the first time it reports a shadow run of an apprentice at a
+fingerprint; a new [fingerprint](apprentice.md#tags) (you changed the model or the prompt) registers again. There is
+no hypothesis, window end, unit, or `traffic_percent`: `when:` is a predicate, not a share, and an apprentice has no
+end date.
+
+```json
+{
+  "type": "experiment.registered",
+  "traffic_mode": "shadow",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "name": "apprentice",
+  "workload": "TicketTriage#call",
+  "fingerprint": "8c41d07a9e2b",
+  "goal": "Replace Ruby triage only if the model agrees on urgent tickets.",
+  "baseline": { "type": "code", "label": "TicketTriage#call" },
+  "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
+  "window": { "starts_at": "2026-12-08T09:14:02.000Z" },
+  "squishling_version": "0.10.0",
+  "sent_at": "2026-12-08T09:14:02.000Z"
+}
+```
+
+- `challenger.settings` is what the apprentice sends its requests with: `model` (or `escalation`, when there is more
+  to it than one attempt on one model), and `provider`, `harness` (unless it is the default) and `params` when set.
+  `changed` lists its keys.
+- `window.starts_at` is when this process first reported a shadow run at the fingerprint. Every process registers on
+  its own, so a restart or another worker sends the same fingerprint again with a later `starts_at`.
+- `goal` is the apprentice's [`goal:`](apprentice.md#stating-the-goal), left out when none is declared. It isn't part
+  of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint, from a process
+  started after the change (during a rolling deploy, old and new processes can send both versions). Coolhand's
+  experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key ignores it.
+
+**`experiment.exposure`** is sent once per shadow run, after the report hook, whether the run matched, differed, or
+failed. A call `when:` skips sends nothing.
+
+```json
+{
+  "type": "experiment.exposure",
+  "experiment_key": "TicketTriage#call:apprentice",
+  "fingerprint": "8c41d07a9e2b",
+  "arm": "apprentice",
+  "unit_bucket": null,
+  "traffic_percent": null,
+  "call_id": "0b6f…",
+  "request_ids": ["0b6f….1"],
+  "accepted_request_id": "0b6f….1",
+  "occurred_at": "2026-12-08T09:14:04.000Z",
+  "facts": {
+    "match": false,
+    "outcome": "different",
+    "latency_ms": 2810,
+    "baseline_latency_ms": 4,
+    "error": null,
+    "tokens": { "input": 812, "output": 64, "cache_read": 0, "cache_write": 0 },
+    "attempts": 1
+  },
+  "baseline_output": { "priority": "high", "team": "api" }
+}
+```
+
+- `match` is the report's `match:`: `true`, `false`, or `null` when the shadow run failed (or `compare:` or `key:`
+  raised).
+- `outcome` is the [classification](apprentice.md#classifying-disagreements) by `key:`, as a String, and is left out
+  when the class declares no `key:`.
+- `latency_ms` is the shadow run (`null` when it ended before it started) and `baseline_latency_ms` the hardened
+  path, in whole milliseconds.
+- `error` is the class of the error that ended the shadow run, or `null`; never its message.
+- `tokens` (by kind, as an experiment's exposure has them) and `attempts` (one per request) count the shadow run's
+  requests; `tokens` is left out when it made none. `request_ids` are their logs' `client_unique_id`s, and
+  `accepted_request_id` the one whose output was accepted (`null` when none was).
+- A shadow run that ended before it had a call id (`when:` or building the request raised) gets a fresh UUID as its
+  `call_id`, since Coolhand dedupes on it.
+- **`baseline_output` is the hardened result**, as plain JSON data, on a match too, so Coolhand can show what both paths
+  returned. It is top-level, not in `facts`, which Coolhand caps at 8KB. A result over 64KB serialized is left out,
+  and the exposure has `"baseline_output_truncated": true` instead.
+
+The hardened result is your method's output, which can be your users' data. To keep it in the process, set
+`config.apprentice_report_baseline_output = false` for every apprentice, or declare
+`apprentice_mode: { report_baseline_output: false }` on a class or method (a method's setting wins over its class's,
+and either over the config's, so `true` there shares one method's result again; a subclass's own `apprentice_mode:`
+replaces its parent's, so repeat the `false` there). Where it is `false`, the exposure has
+no `baseline_output`, a mismatch's feedback has no `revised_output`, and no outer-loop agent's
+[review](outer-loop-agents.md#apprentice-reviews) carries it. Everything else is still sent.
+
+A key Coolhand can't take, or a fingerprint that couldn't be built (the error that stopped it is the shadow run's
+own), sends no registration or exposure. A service that raises is logged, never raised into the call (unless
+[`raise_errors: true`](#raise_errors-for-development)).
+
+### Reporting what a person did
+
+The feedback above gives an agreement rate. When the hardened path and the apprentice differ it can't say **which answer was right**:
+only what a person does afterwards can, so report it with [`Squishling.record_outcome`](apprentice.md#reporting-what-a-person-did).
+Coolhand's `apprentice_comparisons` endpoint reads a paired comparison of the apprentice and the hardened path from this feedback, and
+trusts a person's action only when the feedback carries the answer they chose in `revised_output`. Feedback that only has
+wording is counted separately and never decides the verdict.
+
+```ruby
+Squishling.record_outcome(call_id: ticket.id.to_s, chosen: { priority: "low", team: nil }, person: current_user.id)
+# or, on the exact request, with what you kept from the report:
+Squishling.record_outcome(request_id: suggestion.request_id, chosen: { priority: "low", team: nil },
+  apprentice: suggestion.apprentice_result, person: current_user.id)
+```
+
+sends feedback on a `client_unique_id`:
+
+| Field | Value |
+|---|---|
+| `client_unique_id` | `request_id:`, the apprentice report's `metadata[:request_id]` (`"<call_id>.<n>"`; `.2` or higher after a retry), or the `call_id:` you gave the call, which Coolhand resolves to the apprentice's accepted request |
+| `creator_type` | `"human"` (the feedback above is `"agent"`, so Coolhand doesn't count it as a person's verdict) |
+| `revised_output` | `chosen:` as JSON, in the shape the method's `output_schema` describes, with `null` for "none of them" (plain data, at most 64KB, or `record_outcome` raises) |
+| `original_output` | `apprentice:` as JSON, when given |
+| `creator_unique_id` | `person:`, when given |
+| `explanation` | a fixed note that a person chose the answer |
+
+`chosen:` is what your app passes in, so [`report_baseline_output: false`](#shadow-tests-paired-exposures) doesn't hold it back
+(see [Reporting what a person did](apprentice.md#reporting-what-a-person-did)): pass only what you mean to share.
+
+There is no `sentiment`: whether the choice matched the hardened path or the apprentice is for Coolhand to work out from the outputs. It
+goes from the same background worker as [validation feedback](#validation-feedback), so the person's own request never waits
+on Coolhand, and a failure is logged by class and never raised (with `raise_errors: true` a failure on the calling thread
+is raised, as for other [feedback](#never-breaking-a-call)). It shares that worker's queue of 100 pending batches, so a burst
+of rejected responses can drop an outcome (logged as a warning): keep the outcome somewhere of your own if losing one
+matters. It needs what apprentice feedback needs (coolhand 0.12.0 or
+later and a server that matches by `client_unique_id`), and does nothing without them or when the Coolhand agent is off.
+
+**Report what the person chose, not which side it matched.** Wording such as "the user attached this, which is what the model
+picked" can only ever show the apprentice right, because the person is never shown the apprentice's answer and so can never
+confirm the hardened path's. A comparison built on it leans towards the apprentice whatever the truth. Send the answer the person
+actually chose; if they chose none of them, send `nil` fields.
+
+**Naming the call, or the request.** `client_unique_id` is the self-defined id Coolhand matches feedback to a log by, and
+Squishling builds it from your own `call_id` (see [Correlating with your own ids](#correlating-with-your-own-ids)): with a
+call id of `ticket-123`, its requests are `ticket-123.1`, `ticket-123.2`, and so on, since the suffix counts the requests a
+call made, so the accepted one is `.2` after a retry. With `call_id: "ticket-123"` you name the call as a whole and Coolhand
+works out the accepted request: it takes the request that carries Squishling's own [apprentice feedback](#apprentice-feedback),
+which is sent on the accepted request only (Coolhand-Labs/coolhand#2652; the matching is on Coolhand's side, so
+coolhand-ruby needs no change). The outcome then belongs to the call, which is what an apprentice comparison needs, not to
+one request. With `request_id:` you name that exact request, which needs the report hook's `metadata[:request_id]` kept.
+Squishling keeps no state between calls for either: a person acts later, often in another process, and a lookup held in
+memory would lose those outcomes exactly when the comparison needs them.
+
 ## Never breaking a call
 
 Coolhand is telemetry, so the Coolhand outer-loop agent never breaks a call or changes its result. Each coolhand gem
@@ -171,7 +336,7 @@ never raised:
 | A gem without `Coolhand.with_context` | No outer-loop agent runs. With `outer_loop_agent = :coolhand`, assigning it raises `ConfigurationError` at boot, since the app asked for Coolhand by name |
 | A gem whose `with_context` lacks `client_unique_id:` (before 0.12) | Logs carry no request id, and no feedback is sent |
 | A gem whose `with_context` lacks `experiment_key:`, `arm:`, `fingerprint:` | Logs aren't tagged with the experiment |
-| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent |
+| A gem without `Coolhand.experiment_service` | No registrations, exposures, or endings are sent, an apprentice's [shadow test](#shadow-tests-paired-exposures) included |
 | A gem without `feedback_service` | No feedback is sent |
 | `Coolhand.with_context` raises before the request | The request is made without the declaration, and a warning is logged once |
 | `Coolhand.with_context` raises after the request | The response is kept, and a warning is logged once |
@@ -237,6 +402,9 @@ the template marker, as:
 - `arm`: `"champion"` or `"challenger"`
 - `fingerprint`: the challenger's fingerprint
 
+An [apprentice's](#apprentice-feedback) shadow run is tagged the same way, as `"Class#method:apprentice"` and arm
+`"apprentice"`.
+
 An older server ignores the tag, and an invalid one is dropped with a warning; neither ever rejects the log. Filter a
 template's dashboard (and anything that detects model changes in it) on `arm` to keep the challenger's requests apart.
 With an older gem, logs aren't tagged; each exposure's `request_ids` still join them to their arm.
@@ -265,6 +433,7 @@ requests use the champion's templates, so the fingerprint, not a template, names
   "name": "haiku_is_enough",
   "workload": "TicketTriage#call",
   "fingerprint": "3f9a1c2b4d5e",
+  "goal": "Move triage to Haiku to cut cost; a misrouted ticket costs a day, so only switch if it misroutes no more.",
   "hypothesis": { "text": "Haiku triages as well as Sonnet, for less",
                   "lowers": ["cost"], "raises": [], "holds": ["feedback", "failures"] },
   "window": { "starts_at": "2026-12-01T00:00:00.000Z", "ends_at": "2026-12-21T00:00:00.000Z" },
@@ -272,7 +441,7 @@ requests use the champion's templates, so the fingerprint, not a template, names
   "traffic_percent": 20.0,
   "challenger": { "changed": ["model"], "settings": { "model": "claude-haiku-4-5" } },
   "squawk_on_end": false,
-  "squishling_version": "0.9.0",
+  "squishling_version": "0.10.0",
   "sent_at": "2026-12-01T09:14:02.000Z"
 }
 ```
@@ -280,11 +449,16 @@ requests use the champion's templates, so the fingerprint, not a template, names
 - `unit.kind` is `"call"` (no `name`), `"input"` (`name` is the input's name), or `"rule"` (`name` is the Proc's
   `"file:line"`).
 - `challenger.settings` holds only what changed, as declared. Prompt text (`purpose`, `append_to_purpose`, and
-  an `output_schema_override`'s field declarations) is sent in full, since Coolhand already receives the rendered system prompt
-  with every log. A Proc is `{ "rule": "file:line" }`, a class is its name, and `revert_on` is a list of class
+  an `output_schema_override`'s declarations, shared definitions included) is sent in full, since Coolhand already
+  receives the rendered system prompt with every log. A Proc is `{ "rule": "file:line" }`, a class is its name, and `revert_on` is a list of class
   names.
 - `window.starts_at` is `null` when the experiment has no start. Both are sent in UTC, whatever zone the app read a
   date-only String in (see [Declaring it](experiments.md#declaring-it)).
+- `goal` is the experiment's [`goal:`](experiments.md#the-goal), left out when none is declared. Like the hypothesis,
+  it isn't part of the fingerprint, so a reworded goal arrives with the next registration at the same fingerprint,
+  from a process started after the change (during a rolling deploy, old and new processes can send both versions).
+  Coolhand's experiment advisor reads it, so keep secrets out of it. A Coolhand server that doesn't know the key
+  ignores it.
 
 **`experiment.exposure`** is sent once per exposed call, on either arm, after its result is final. Coolhand dedupes on
 `(experiment_key, call_id)`. An exposure may arrive before its registration, so Coolhand keeps it and links it later.
@@ -361,9 +535,10 @@ When a challenger that reverted had made requests, the agent also sends a `disli
 request before it reverted (the last of the challenger's `request_ids`: the one just before the champion's first, when
 the champion makes requests; found by `client_unique_id`), with the error's message as the explanation (just its class name for an error of your own), from the
 background worker. This puts the loss on that request's log, and it is the only loss signal from an app whose gem
-doesn't have `experiment_service` yet. Like every feedback Squishling sends (apprentice and validation feedback included), it
+doesn't have `experiment_service` yet. Like the feedback Squishling sends on its own (apprentice and validation feedback included), it
 is marked `creator_type: "agent"` (this one with `creator_unique_id: "squishling-experiment"`, the others with
 `"squishling"`): count the loss once, from the exposure's `reverted`, and leave agent feedback out of human verdicts.
+Only a person's outcome, which your app reports with `record_outcome`, is marked `"human"`.
 `config.coolhand_rejection_feedback = false` stops it, and leaves `error_message` out of exposures (`null`), so no
 error message reaches Coolhand.
 

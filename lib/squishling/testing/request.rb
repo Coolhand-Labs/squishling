@@ -9,13 +9,14 @@ module Squishling
     # One provider request as the test adapter saw it: what left the process, and what came back.
     #
     # arguments and context are the method's arguments and the squish_context / squish! context values the model was
-    # sent. For a judge they are those of the call being judged, and candidates holds the two samples. messages is
-    # the conversation as sent (empty for a System One judgment, whose payload is the input). conversation is the
-    # index of the chat in Adapter#conversations (nil for a judgment): a retry is the same conversation, an
-    # escalation a new one. adapter is the name the step picked (nil for the default adapter). reply is the
-    # Adapter::Response, or the error raised instead. cache is the prompt caching
-    # asked for: false, or a Hash of options. apprentice is true for the requests of an apprentice's shadow run. arm is
-    # the experiment arm that made the request (:champion or :challenger), nil outside an experiment.
+    # sent, and hardened_failure_messages and hardened_failure_result what it was told of a failed hardened path. For a
+    # judge they are those of the call being judged, and candidates holds the two samples. messages is the conversation
+    # as sent (empty for a System One judgment, whose payload is the input). conversation is the index of the chat in
+    # Adapter#conversations (nil for a judgment): a retry is the same conversation, an escalation a new one. adapter is
+    # the name the step picked (nil for the default adapter). reply is the Adapter::Response, or the error raised
+    # instead. cache is the prompt caching asked for: false, or a Hash of options. apprentice is true for the requests
+    # of an apprentice's shadow run. arm is the experiment arm that made the request (:champion or :challenger, or
+    # :apprentice for a shadow run's), nil otherwise.
     Request = Data.define(:label, :type, :role, :sample, :attempt, :attempts, :model, :provider, :params,
       :system_prompt, :output_schema, :messages, :conversation, :payload, :reply, :cache, :adapter, :apprentice,
       :arm) do
@@ -37,6 +38,17 @@ module Squishling
 
       def candidates
         payload["candidates"]
+      end
+
+      # What the call told the model about why the hardened path failed it (see FailureContext): the messages, and the
+      # hardened path's result as JSON data. nil when it told it nothing (or, for the result, when a guard sent the
+      # call and the hardened path never ran).
+      def hardened_failure_messages
+        input["hardened_failure_messages"]
+      end
+
+      def hardened_failure_result
+        input["hardened_failure_result"]
       end
 
       # The validation messages this request carried back to the model: a retry in the same conversation, or an
@@ -77,7 +89,7 @@ module Squishling
       # The JSON payload of the first user message, parsed (an escalation message wraps it in its own text).
       def self.payload_of(messages)
         text = text_of(messages.first.fetch(:content))
-        JSON.parse(MESSAGES.parse_escalation(text)&.input || text)
+        JSON.parse(FailureContext.strip(MESSAGES.parse_escalation(text)&.input || text))
       rescue JSON::ParserError
         {}
       end

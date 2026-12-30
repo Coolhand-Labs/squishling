@@ -70,7 +70,7 @@ RSpec.describe Squishling::Result do
     it "reserves every inherited method name that would break the result" do
       inherited = (Data.public_instance_methods + Data.private_instance_methods +
                    Object.public_instance_methods + Kernel.private_instance_methods).uniq
-      names = inherited.grep(/\A[a-z_][a-z_0-9]*\??\z/) - described_class::RESERVED_NAMES
+      names = inherited.grep(/\A[a-z_][a-z_0-9]*[?!]?\z/) - described_class::RESERVED_NAMES
 
       broken = names.reject { |name| contract_intact?(name) }
 
@@ -99,7 +99,9 @@ RSpec.describe Squishling::Result do
   end
 
   describe "object schemas without type: object" do
-    let(:untyped) { { "properties" => { "a" => { "type" => "string" } }, "required" => ["a"] } }
+    let(:untyped) do
+      { "properties" => { "a" => { "type" => "string" } }, "required" => ["a"], "additionalProperties" => false }
+    end
 
     def root_with(property)
       { "type" => "object", "properties" => { "n" => property }, "required" => ["n"], "additionalProperties" => false }
@@ -115,6 +117,20 @@ RSpec.describe Squishling::Result do
       list = { "type" => "array", "items" => untyped }
 
       expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
+    end
+
+    it "rejects a prefixItems position before typed items" do
+      list = { "type" => "array", "prefixItems" => [untyped], "items" => { "type" => "string" } }
+
+      expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
+    end
+
+    it "rejects a prefixItems position of a tuple without items, or with items: false" do
+      [{}, { "items" => false }].each do |closed|
+        list = { "type" => "array", "prefixItems" => [untyped] }.merge(closed)
+
+        expect { Squishling::Schema.new(root_with(list)) }.to raise_error(Squishling::ConfigurationError, message)
+      end
     end
 
     it "rejects the object branch of an optional property" do

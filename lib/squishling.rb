@@ -7,6 +7,7 @@ require "schematist"
 
 require_relative "squishling/version"
 require_relative "squishling/errors"
+require_relative "squishling/failure_context"
 require_relative "squishling/configuration"
 require_relative "squishling/params"
 require_relative "squishling/cache"
@@ -22,6 +23,7 @@ require_relative "squishling/adapter"
 require_relative "squishling/adapter/candidates"
 require_relative "squishling/adapter/override"
 require_relative "squishling/adapters/ruby_llm_attachments"
+require_relative "squishling/adapters/ruby_llm_setup_errors"
 require_relative "squishling/adapters/ruby_llm"
 require_relative "squishling/adapters/openai_options"
 require_relative "squishling/adapters/openai_transport"
@@ -31,6 +33,7 @@ require_relative "squishling/keyword_hook"
 require_relative "squishling/squawk"
 require_relative "squishling/outer_loop_agent"
 require_relative "squishling/outer_loop_agents/coolhand_experiments"
+require_relative "squishling/outer_loop_agents/coolhand_outcomes"
 require_relative "squishling/outer_loop_agents/coolhand"
 require_relative "squishling/outer_loop_agents/coolhand_request"
 require_relative "squishling/outer_loop_agents/coolhand_status"
@@ -46,20 +49,31 @@ require_relative "squishling/harness/judged_squishsum"
 require_relative "squishling/harness"
 require_relative "squishling/result"
 require_relative "squishling/field_validation"
+require_relative "squishling/integer_values"
+require_relative "squishling/schema_strictness"
 require_relative "squishling/schema"
+require_relative "squishling/schema/comparison"
+require_relative "squishling/schema/patterns"
+require_relative "squishling/schema/redeclaration"
+require_relative "squishling/schema/structure"
+require_relative "squishling/schema/weak_source"
 require_relative "squishling/payload"
 require_relative "squishling/payload/normalizer"
+require_relative "squishling/plain_copy"
 require_relative "squishling/source"
 require_relative "squishling/appendices"
+require_relative "squishling/guards"
 require_relative "squishling/experiment"
 require_relative "squishling/experiment/arms"
 require_relative "squishling/definition/layering"
+require_relative "squishling/definition/apprentice_tags"
 require_relative "squishling/experiment/class_methods"
 require_relative "squishling/experiment/assignment"
 require_relative "squishling/experiment/notices"
 require_relative "squishling/experiment/trial"
 require_relative "squishling/definition"
 require_relative "squishling/budget"
+require_relative "squishling/token_count"
 require_relative "squishling/llm_client"
 require_relative "squishling/output_check"
 require_relative "squishling/sanitizer"
@@ -68,11 +82,12 @@ require_relative "squishling/run/rejections"
 require_relative "squishling/run/reports"
 require_relative "squishling/run"
 require_relative "squishling/invoker"
-require_relative "squishling/ruby_path"
+require_relative "squishling/hardened_path"
 require_relative "squishling/apprentice"
 require_relative "squishling/apprentice/shadow"
 require_relative "squishling/apprentice/thread_runner"
 require_relative "squishling/call_id"
+require_relative "squishling/outcomes"
 require_relative "squishling/judge"
 require_relative "squishling/rescue"
 require_relative "squishling/router"
@@ -86,7 +101,7 @@ require_relative "squishling/verifier/experiment_check"
 require_relative "squishling/railtie" if defined?(Rails::Railtie)
 
 # Include Squishling in a class to make it elastic: its squished methods either run their
-# Ruby implementation or send their inputs through an LLM and return schema-validated results.
+# implementation or send their inputs through an LLM and return schema-validated results.
 module Squishling
   class << self
     def config
@@ -100,16 +115,35 @@ module Squishling
     # Runs the block with call_id as the id of the first squished call it starts, instead of a generated UUID. The id
     # reaches outer-loop agents (OuterLoopAgent::Call#call_id, and "<call_id>.<n>" as each request_id, which the
     # Coolhand outer-loop agent sends as client_unique_id), squawk metadata and apprentice reports, never the provider.
-    # Any other squished call in the block gets a generated id; the first keeps the id even when it only runs Ruby.
-    # Keeping ids unique across blocks is up to the caller. Raises ConfigurationError for an id that isn't a String of
-    # 1-250 characters without surrounding whitespace or control or invisible characters. Returns the block's value. The
-    # block is given a CallId::Handle: #call_id, and #accepted_request_id, the request whose output the call accepted
-    # (requests are numbered as they start, so after a retry it is not always "<call_id>.1"; nil until the call ends,
-    # and when it only ran Ruby or a squish_fallback answered). See docs/outer-loop-agents.md.
+    # Any other squished call in the block gets a generated id; the first keeps the id even when it only takes the
+    # hardened path. Keeping ids unique across blocks is up to the caller. Raises ConfigurationError for an id that
+    # isn't a String of 1-250 characters without surrounding whitespace or control or invisible characters. Returns the
+    # block's value. The block is given a CallId::Handle: #call_id, and #accepted_request_id, the request whose output
+    # the call accepted (requests are numbered as they start, so after a retry it is not always "<call_id>.1"; nil until
+    # the call ends, and when it only ran the hardened path or a squish_fallback answered). See
+    # docs/outer-loop-agents.md.
     def with_call_id(call_id, &)
       raise ConfigurationError, "with_call_id needs a block" unless block_given?
 
       CallId.with(call_id, &)
+    end
+
+    # Reports what a person did with an apprentice call: the answer they chose (chosen:, a typed result or a Hash of the
+    # method's output fields, nil fields for "none of them"). Name the call by exactly one of request_id: (the shadow
+    # request that produced the apprentice's result, the apprentice report's metadata[:request_id]) or call_id: (the id
+    # you gave the call with with_call_id or a call_id: declaration, so there is nothing to store from the report; it
+    # attaches the outcome to the call as a whole, which needs a Coolhand server that resolves a call id). apprentice:
+    # is the report's llm:, if you kept it. The Coolhand outer-loop agent sends it as feedback from a person
+    # (creator_type "human") with chosen as the revised output, which a comparison of the apprentice and the hardened
+    # result trusts as the answer that was right. person: is your own id for them. Report what the person chose, not
+    # which side it matched. A no-op without an outer-loop agent that takes outcomes. Returns nil. Raises
+    # ConfigurationError for naming neither or both, an id Coolhand can't take, a nil chosen, an answer that isn't plain
+    # data (a model, a file, a value that holds itself or nests past 100 levels, NaN) or is over 64KB as JSON, or a
+    # person that isn't a String or Integer, or that can't be sent as UTF-8 text of at most 250 characters with no
+    # control or invisible characters. chosen and apprentice are the app's own disclosure: report_baseline_output: false
+    # doesn't gate them. See docs/apprentice.md.
+    def record_outcome(chosen:, request_id: nil, call_id: nil, apprentice: nil, person: nil)
+      Outcomes.record(chosen:, request_id:, call_id:, apprentice:, person:)
     end
 
     def reset_config!
@@ -191,7 +225,7 @@ module Squishling
   end
 
   # Build the typed result for the squished method currently executing, validating it against
-  # the output schema. Use this from the deterministic path so both paths return the same type.
+  # the output schema. Use this from the hardened path so both paths return the same type.
   def squishling_result(*args, **kwargs)
     frame = Router.current_frame(self)
     raise Error, "#{self.class}#squishling_result called outside a squished method" unless frame
@@ -209,7 +243,7 @@ module Squishling
     end
   end
 
-  # Hand the squished method currently executing to the LLM, e.g. from a `rescue` when the Ruby path can't
+  # Hand the squished method currently executing to the LLM, e.g. from a `rescue` when the hardened path can't
   # handle this input. Returns the typed result (squished? true, or false when the declared fallback supplied
   # it); return it from the method. The overrides apply to this call only: append_to_purpose adds to (or,
   # with false, replaces) the declared sections, context is sent alongside the declared squish_context,

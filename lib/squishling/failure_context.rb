@@ -1,0 +1,183 @@
+# frozen_string_literal: true
+
+module Squishling
+  # What the LLM is told when a call reaches it because the hardened path failed it: the hardened path's own result and
+  # what was wrong with it (a return the schema or squish_validate rejected, see HardenedPath), or why a guard kept the
+  # call away from it (see Guards). It goes in the first user message, ahead of the input, as the top-level keys
+  # "hardened_failure_messages" and "hardened_failure_result" of the JSON body (so every sanitizer sees them) under a
+  # short note. The system prompt stays the same as on any other call of the class, so prompt caching holds.
+  #
+  # On by default. `squish_failure_context false` in a class (or `config.failure_context = false`) sends none of it, and
+  # a class's setting wins over the configuration's.
+  module FailureContext
+    DEFAULT_MAX_RESULT_CHARS = 4_000
+    DEFAULT_MAX_MESSAGES = 20
+
+    # The start of every note, so a message that carries one can be told apart (see .strip).
+    NOTE_START = "This operation's hardened implementation (the code written for it)"
+    # When the hardened path ran and its result was not accepted.
+    NOTE = <<~NOTE.strip
+      #{NOTE_START} ran first on this input, and its result was not accepted. "hardened_failure_messages" says what was
+      wrong with it, and "hardened_failure_result", when present, is what it returned. Treat that result as a hint, not as
+      the answer. Respond with a corrected result.
+    NOTE
+    # When a guard kept the call from the hardened path.
+    GUARD_NOTE = <<~NOTE.strip
+      #{NOTE_START} was not used on this input: a guard sent the input to you instead. "hardened_failure_messages" says
+      why. Respond with the result the operation calls for.
+    NOTE
+    # Added to NOTE when the class's own source was appended to the system prompt.
+    SOURCE_NOTE = "Its source, or the code around it, is included in the system prompt."
+    SOURCE_TYPES = [Module, Method, UnboundMethod].freeze
+
+    # What one call is told. result is the hardened path's return as JSON data (nil when it isn't plain data, or when
+    # the path never ran); ran is whether the hardened path ran.
+    Failure = Data.define(:messages, :result, :ran) do
+      # The keys of the JSON body, messages first.
+      def to_h = { hardened_failure_messages: messages, hardened_failure_result: result }.compact
+
+      def note(definition)
+        return GUARD_NOTE unless ran
+
+        FailureContext.source?(definition) ? "#{NOTE} #{SOURCE_NOTE}" : NOTE
+      end
+    end
+
+    # The macro a class uses to decide for itself. Included in Squishling::ClassMethods.
+    module ClassMethods
+      # Whether the LLM is told why the hardened path failed it (see FailureContext): what the hardened path returned
+      # and what was wrong with it, or which guard kept the call from it. On unless config.failure_context says
+      # otherwise; `false` sends none of it from this class, and `true` sends it whatever the config says:
+      #   squish_failure_context false
+      def squish_failure_context(enabled)
+        unless [true, false].include?(enabled)
+          raise ConfigurationError, "#{self} squish_failure_context must be true or false, got #{enabled.inspect}"
+        end
+
+        @squishling_failure_context = enabled
+      end
+
+      # true, false, or nil (defer to config.failure_context), from the class or its nearest ancestor.
+      def squishling_failure_context
+        squishling_lookup(:@squishling_failure_context)
+      end
+    end
+
+    # What a Definition holds of it. Included in Definition.
+    module Carrier
+      # What a call that the LLM answers because the hardened path failed it is told (a Failure), or nil.
+      attr_reader :hardened_failure
+
+      # This definition for such a call: it tells the LLM why. The same definition when there is nothing to tell.
+      def with_hardened_failure(failure)
+        return self unless failure
+
+        dup.tap { |copy| copy.instance_variable_set(:@hardened_failure, failure) }
+      end
+
+      # This definition for a call the guard routed to the LLM (see Guards), telling it so when the class sends it.
+      def guarded(guard)
+        with_hardened_failure(FailureContext.guarded(klass, guard))
+      end
+    end
+
+    # The settings Configuration carries (mixed into it).
+    module Settings
+      # Whether a hardened failure is sent to the LLM (see FailureContext). true by default; a class decides for itself
+      # with `squish_failure_context`.
+      def failure_context = @failure_context.nil? || @failure_context
+
+      # The most of the hardened path's result sent, as JSON text; a longer one is cut.
+      def failure_context_max_result_chars = @failure_context_max_result_chars || DEFAULT_MAX_RESULT_CHARS
+
+      # The most messages sent; the rest are summarized in one line.
+      def failure_context_max_messages = @failure_context_max_messages || DEFAULT_MAX_MESSAGES
+
+      def failure_context=(enabled)
+        @failure_context = boolean!(:failure_context, enabled)
+      end
+
+      def failure_context_max_result_chars=(limit)
+        @failure_context_max_result_chars = FailureContext.limit!(:failure_context_max_result_chars, limit)
+      end
+
+      def failure_context_max_messages=(limit)
+        @failure_context_max_messages = FailureContext.limit!(:failure_context_max_messages, limit)
+      end
+    end
+
+    class << self
+      # A positive Integer, or a ConfigurationError naming the setting.
+      def limit!(name, value)
+        message = "Squishling.configure #{name} must be a positive Integer, got #{value.inspect}"
+        value.is_a?(Integer) && value.positive? ? value : raise(ConfigurationError, message)
+      end
+
+      # Whether this class sends it: its own setting (or its nearest ancestor's), else the configuration's.
+      def shared?(klass)
+        [klass.squishling_failure_context, Squishling.config.failure_context].find { |on| !on.nil? }
+      end
+
+      # The failure of a hardened return an InvalidOutputError rejected, or nil when the class sends none.
+      def rejected(klass, error)
+        return unless shared?(klass)
+
+        Failure.new(messages: messages(error.error_details.map(&:message)), result: result(error.raw), ran: true)
+      end
+
+      # The failure of a guard that sent the call to the LLM, or nil when the class sends none or the guard has nothing
+      # to say (a block does not: only the built-in guards describe themselves, see Guards.message).
+      def guarded(klass, guard)
+        message = shared?(klass) && Guards.message(guard)
+        message && Failure.new(messages: [message], result: nil, ran: false)
+      end
+
+      # The note that opens the first user message.
+      def note(definition) = definition.hardened_failure.note(definition)
+
+      # message without the note that opens it (see Invoker::Prompt#message), for what reads the JSON body back.
+      def strip(message)
+        message.start_with?(NOTE_START) ? message.sub(/\A.*?\n\n(?=\{)/m, "") : message
+      end
+
+      # Whether the class appended its own source to the purpose, which the note then says is there.
+      def source?(definition)
+        Appendices.resolve(definition.append_to_purpose).any? do |item|
+          SOURCE_TYPES.any? { |type| item.is_a?(type) }
+        end
+      end
+
+      private
+
+      def messages(all)
+        max = Squishling.config.failure_context_max_messages
+        return all if all.size <= max
+
+        all.first(max) + ["... and #{all.size - max} more messages"]
+      end
+
+      # The result as JSON data, or its first characters when it is large. Only plain data is sent, all the way down: an
+      # arbitrary object would be serialized by its own to_json, which the developer never named. nil otherwise, and
+      # when it can't be represented.
+      def result(raw)
+        data = raw.is_a?(Result::Instance) ? raw.to_h : raw
+        return unless (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data)
+
+        json = JSON.generate(data)
+        limit = Squishling.config.failure_context_max_result_chars
+        json.size > limit ? "#{json[0, limit]}..." : JSON.parse(json)
+      rescue StandardError # best-effort context: a result that can't be serialized is left out, not raised from here
+        nil
+      end
+
+      def plain?(value)
+        case value
+        when Hash then value.all? { |key, item| plain?(key) && plain?(item) }
+        when Array then value.all? { |item| plain?(item) }
+        when String, Symbol, Numeric, true, false, nil then true
+        else false
+        end
+      end
+    end
+  end
+end

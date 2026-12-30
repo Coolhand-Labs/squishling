@@ -35,9 +35,15 @@ module LiveHarness
       config.default_escalation = [{ model: options[:model], attempts: 2 }]
       config.default_provider = provider
       config.default_params = params
-      # squish_validate (and the schema) also hold the Ruby path's return, so both paths meet the same rules: a Ruby
+      # squish_validate (and the schema) also hold the hardened path's return, so both paths meet the same rules: a Ruby
       # return they reject is handed to the LLM, with the draft and the problems, instead of being returned.
       config.validate_both_paths = true
+      # The LLM is told why the hardened path failed it, ahead of the input: what the path returned and what was wrong
+      # with it, or which guard kept the call from it. On by default (a class turns it off with
+      # `squish_failure_context false`); these are its default limits on how much of it is sent.
+      config.failure_context = true
+      config.failure_context_max_result_chars = 4_000
+      config.failure_context_max_messages = 20
     end
     @rejected_params = rejected_params
     @ruby_llm = adapter == :ruby_llm
@@ -432,9 +438,9 @@ module LiveHarness
       check(result.line_items.first.is_a?(Data), "line items should be typed Data objects")
       "#{result.invoice_number}, total #{result.total}"
     }),
-    Scenario.new("routing predicate keeps hardened input in Ruby", lambda {
+    Scenario.new("routing predicate keeps a call on the hardened path", lambda {
       result = InvoiceParser.call(vendor: "acme", text: "7")
-      check(!result.squished?, "expected the deterministic path")
+      check(!result.squished?, "expected the hardened path")
       check(result.invoice_number == "ACME-7", "invoice_number was #{result.invoice_number.inspect}")
     }),
     Scenario.new("both paths return the same result class", lambda {
@@ -448,9 +454,9 @@ module LiveHarness
       check(result.team == "platform", "team was #{result.team.inspect}")
       "#{result.priority} / #{result.team}"
     }),
-    Scenario.new("squish! keeps well-formed input in Ruby", lambda {
+    Scenario.new("squish! keeps well-formed input on the hardened path", lambda {
       result = ContactParser.call(text: "Ada Lovelace <ada@example.com>")
-      check(!result.squished?, "expected the deterministic path")
+      check(!result.squished?, "expected the hardened path")
       check(result.email == "ada@example.com", "email was #{result.email.inspect}")
     }),
     Scenario.new("squish! hands a failed Ruby parse to the LLM with the class source appended", lambda {
@@ -460,13 +466,13 @@ module LiveHarness
       check(result.name.include?("Lovelace"), "name was #{result.name.inspect}")
       "#{result.name} <#{result.email}>"
     }),
-    Scenario.new("a Ruby return squish_validate rejects is corrected by the LLM, with the draft and problems", lambda {
+    Scenario.new("a hardened return squish_validate rejects is corrected by the LLM, told the draft", lambda {
       result = CapitalizedName.call(text: "ada lovelace")
       check(result.squished?, "expected an LLM result")
       check(result.name.match?(/\A[[:upper:]]/), "name was #{result.name.inspect}")
       "ada lovelace -> #{result.name}"
     }),
-    Scenario.new("a Ruby return squish_validate accepts stays in Ruby", lambda {
+    Scenario.new("a hardened return squish_validate accepts stays in Ruby", lambda {
       result = CapitalizedName.call(text: "Ada Lovelace")
       check(!result.squished?, "expected the deterministic path")
       check(result.name == "Ada Lovelace", "name was #{result.name.inspect}")
