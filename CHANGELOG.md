@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-31
+
+The hardened path becomes a draft the LLM can correct. With `both_paths`, a hardened return the schema or your
+`squish_validate` rejects goes to the LLM with what it returned and what was wrong with it, and any call that reaches the
+LLM because the hardened path failed it can tell the LLM why. One fix changes what a bare-keyword call sends. Read
+**Changed** before upgrading: the LLM is now told why by default, and a method with no keyword parameters binds bare
+keywords the way Ruby does.
+
+### Added
+
+- **Hold the hardened path to the output contract with `both_paths`.** `squish_validate(both_paths: true) { ... }` (one
+  class) or `config.validate_both_paths = true` (every class, off by default) judges the hardened path's return by the
+  same rules as the LLM's output: the schema, each field's `validate:` rules and `squish_validate`. A return they reject
+  is handed to the LLM, which answers in the same result type, instead of raising `InvalidOutputError`. `both_paths: false`
+  keeps a class to the LLM whatever the config says, and `both_paths:` with no block changes only the scope and keeps the
+  check declared above. Not handed off: an error raised by your own `squish_validate`, a class with no purpose or no
+  schema, or a call that already used `squish!`. An apprentice run doesn't shadow a handed-off call, and an outer-loop
+  agent's `Call#handed_off` is `true` for one. See [When the hardened path fails](docs/failures.md#when-the-hardened-path-fails).
+  (#275)
+- **The LLM is told why the hardened path failed it.** A call that reaches the LLM because a hardened return was
+  rejected, or a built-in `squish_when` guard sent it, now carries `hardened_failure_messages` (and, for a rejected
+  return, `hardened_failure_result`, the draft as JSON data) ahead of the input, in the first user message and never the
+  system prompt, so prompt caching is unchanged. A built-in guard names the input it distrusts and why in general terms,
+  never the input's value; a `squish_when` block or callable of your own sends nothing. Both keys pass through your
+  sanitizers and never reach a judge. `squish_failure_context false` (one class) or `config.failure_context = false` turns
+  it off, and a class's setting beats the configuration's. `config.failure_context_max_result_chars` (4,000) and
+  `config.failure_context_max_messages` (20) cap how much is sent. In tests, `Testing::Request#hardened_failure_messages`
+  and `#hardened_failure_result` read it back. See
+  [What the LLM is told about the failure](docs/failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context).
+  (#275)
+
+### Changed
+
+- **The LLM is told why a built-in guard routed a call, by default.** A call a built-in guard (`Guards.unrecognized_lines`,
+  `.unknown_keys`, `.violates`, `.unexpected_type`) sends to the LLM now carries a short note and one
+  `hardened_failure_messages` entry naming the input and what the guard objected to, never its value. It changes the first
+  user message of those calls, though not the system prompt or its cache. To keep the plain input, set
+  `squish_failure_context false` for a class or `config.failure_context = false`. (#275)
+- **`squish_validate` and field `validate:` rules run on a hardened return only under `both_paths`.** Nothing changes
+  unless you opt in; the documentation now says so, and says a `squish_fallback` return never runs them. (#275)
+- **Bare keywords bind to the positional Hash Ruby passes.** A method with no keyword parameters receives `call(a: 1)`
+  as one trailing positional Hash, and Squishling used to merge those keywords into the inputs under their own names, so
+  `call(a: 1)` and `call({ a: 1 })` sent different inputs to a `def call(opts)` method, an input hook that required
+  `opts:` raised, and a keyword could overwrite a positional of the same name. When the method takes positionals and
+  declares no `key`, `keyreq` or `keyrest` parameter, the keywords now go back into a trailing Hash before binding, and a
+  splat, or a required tail after one, gets it the way Ruby gives it. Methods that declare keywords, take no positionals
+  (`def call`) or refuse them (`**nil`) are unchanged. (#277, thanks @vishalhabib99)
+
+  Upgrading: `def call(text)` called as `call(text: "x")` used to send `{"text": "x"}` and now sends
+  `{"text": {"text": "x"}}`, because that is what Ruby passes; a stub with no real implementation body is bound the same
+  way if it declares the positional. `squishling_preview`, `squishling_validate` and `squishling_fallback_for` bind the
+  same way, so for a method with only positional parameters pass `args: ["x"]` instead of `text: "x"`.
+
+### Thanks
+
+- Welcome and thank you to @vishalhabib99, whose first contribution to Squishling, #277, makes bare keywords bind to
+  the positional Hash Ruby passes.
+
 ## [0.11.1] - 2026-12-29
 
 Two fixes. An experiment's challenger is now sent the shared definitions it redeclares instead of the champion's, and a

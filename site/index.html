@@ -256,7 +256,7 @@
 <nav class="langbar" aria-label="Site header">
   <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-logo.webp" width="121" height="34" alt="Squishling"></a>
   <div class="langbtns" role="group" aria-label="Language">
-    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.11.1</small></button>
+    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.12.0</small></button>
     <button type="button" data-lang="java" aria-pressed="false">Java <small>(proposed)</small></button>
     <button type="button" data-lang="csharp" aria-pressed="false">C# <small>(proposed)</small></button>
     <button type="button" data-lang="python" aria-pressed="false">Python <small>(proposed)</small></button>
@@ -284,15 +284,16 @@
 </header>
 
 <aside class="release rb-only" id="latest-release" aria-label="Latest release">
-  <p class="kicker">Latest release · v0.11.1 · <time datetime="2026-12-29">December 29, 2026</time></p>
-  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.11.1 is a fix for
-  experiments and raw schemas: a challenger is now tested with the rules it declares, not the champion's, and a raw
-  schema can no longer hide a non-strict object behind a <code>+</code> in a <code>$ref</code>.</p>
+  <p class="kicker">Latest release · v0.12.0 · <time datetime="2026-12-31">December 31, 2026</time></p>
+  <p>Squishling turns any Ruby class into a hybrid of code and LLM inference working together. v0.12.0 makes your
+  hardened path a draft the LLM can correct: hold both paths to one set of rules, and when the code falls short, the
+  model is told why.</p>
   <ul>
-    <li>🧪 <strong>Experiment overrides honor shared definitions:</strong> a challenger that redeclares a <code>define</code>d type used by its fields now sends the model its own rules, so a valid answer is no longer rejected and re-asked, and a type change behind the reference is refused when the class loads; an override that uses <code>define</code> gets a new fingerprint</li>
-    <li>🛡️ <strong>Strictness check follows <code>$ref</code> like the validator:</strong> a hand-written raw schema that points a <code>$ref</code> with a <code>+</code> at a non-strict object is now refused with a <code>ConfigurationError</code> instead of being sent to the provider</li>
+    <li>✅ <strong>One rule set for both paths:</strong> <code>squish_validate(both_paths: true)</code> checks the hardened return against the schema and your rules, and a rejected return goes to the LLM instead of raising</li>
+    <li>💬 <strong>The LLM is told why the code failed:</strong> a rejected draft, or the built-in <code>squish_when</code> guard that routed the call, is sent ahead of the input, never the system prompt, so caching holds; this is on by default, so turn it off with <code>squish_failure_context false</code> if a class should send the plain input</li>
+    <li>⌨️ <strong>Bare keywords bind like Ruby:</strong> a method with no keyword parameters now sends <code>call(text: "x")</code> as the trailing Hash Ruby passes, so <code>def call(text)</code> sends <code>{"text": {"text": "x"}}</code>, and previews and tests use <code>args: ["x"]</code></li>
   </ul>
-  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.11.1">Release notes</a> ·
+  <p class="more"><a href="https://github.com/Coolhand-Labs/squishling/releases/tag/v0.12.0">Release notes</a> ·
   <a href="https://github.com/Coolhand-Labs/squishling/blob/main/CHANGELOG.md">Changelog</a></p>
 </aside>
 
