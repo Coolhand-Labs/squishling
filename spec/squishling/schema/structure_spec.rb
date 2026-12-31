@@ -14,6 +14,9 @@ RSpec.describe Squishling::Schema::Structure do
     strict({ "type" => "object", "properties" => { "v" => property } }.merge(extra))
   end
 
+  # Without StrictSchema, which would follow a cycle forever.
+  def holding(property) = { "type" => "object", "properties" => { "v" => property } }
+
   def refusal_of(raw)
     build(raw)
     nil
@@ -175,6 +178,59 @@ RSpec.describe Squishling::Schema::Structure do
     end
   end
 
+  describe "a content keyword json_schemer doesn't know" do
+    %w[contentEncoding contentMediaType].each do |keyword|
+      it "refuses #{keyword} in a property, a union branch, and a definition, with only the error's class" do
+        content = { "type" => "string", keyword => "secret-x" }
+        messages = [
+          with_property(content),
+          with_property({ "anyOf" => [content, { "type" => "null" }] }),
+          with_property({ "type" => "string" }, "$defs" => { "d" => content })
+        ].map { |raw| refusal_of(raw) }
+
+        expect(messages).to all(include("contentEncoding or contentMediaType that isn't supported (JSONSchemer::Unknown"))
+        expect(messages.join).not_to include("secret-x")
+      end
+    end
+
+    it "accepts the ones json_schemer knows" do
+      raw = with_property({ "type" => "string", "contentEncoding" => "base64",
+                            "contentMediaType" => "application/json" })
+
+      expect { build(raw) }.not_to raise_error
+    end
+  end
+
+  describe "a raw schema without a JSON form" do
+    it "refuses a Hash that contains itself, naming the path where it loops" do
+      node = { "type" => "object" }
+      node["properties"] = { "child" => node }
+
+      expect(refusal_of(holding(node))).to eq("output_schema contains itself at #/properties/v/properties/child")
+    end
+
+    it "refuses a list that contains itself" do
+      branches = [{ "type" => "string" }]
+      branches << { "anyOf" => branches }
+
+      expect(refusal_of(holding({ "anyOf" => branches })))
+        .to eq("output_schema contains itself at #/properties/v/anyOf/1/anyOf")
+    end
+
+    it "accepts one Hash used in two places" do
+      shared = { type: "string" }
+      raw = { type: "object", properties: { a: shared, b: shared }, required: %w[a b], additionalProperties: false }
+
+      expect { build(raw) }.not_to raise_error
+    end
+
+    it "refuses one nested deeper than JSON allows" do
+      deep = 120.times.inject({ "type" => "string" }) { |schema, _| { "anyOf" => [schema] } }
+
+      expect(refusal_of(with_property(deep))).to include("nested too deeply", "JSON::NestingError")
+    end
+  end
+
   describe "a $ref's target outside where schemas are kept" do
     def pointing_at(target)
       with_property({ "$ref" => "#/x-data/target" }, "x-data" => { "target" => target })
@@ -212,6 +268,18 @@ RSpec.describe Squishling::Schema::Structure do
 
       expect(report).not_to be_ok
       expect(report.problems.map(&:message).join).to include("#/properties/v/prefixItems must be a list of schemas")
+    end
+
+    it "reports an unknown content keyword and a schema that contains itself" do
+      cyclic = { "type" => "object" }
+      cyclic["properties"] = { "child" => cyclic }
+      reports = [with_property({ "type" => "string", "contentEncoding" => "x" }), holding(cyclic)].map do |raw|
+        verified(raw)
+      end
+
+      expect(reports.map(&:ok?)).to all(be(false))
+      expect(reports.flat_map(&:problems).map(&:message).join)
+        .to include("JSONSchemer::UnknownContentEncoding", "contains itself at #/properties/v/properties/child")
     end
 
     it "reports one nested in $defs" do

@@ -40,7 +40,30 @@ module Squishling
       # What json_schemer raises, while parsing a schema, for a keyword whose value is the wrong kind.
       ERRORS = [NoMethodError, TypeError, ArgumentError].freeze
 
+      # What json_schemer raises for a content keyword it has no decoder for.
+      CONTENT_ERRORS = [JSONSchemer::UnknownContentEncoding, JSONSchemer::UnknownContentMediaType].freeze
+
       module_function
+
+      # The raw Hash as plain JSON data (see Schema.jsonify). One that contains itself, or is nested deeper than JSON
+      # allows, has no JSON form, so it is refused as a ConfigurationError.
+      def jsonify(raw)
+        refuse_cycles!(raw, "#", {}.compare_by_identity)
+        Schema.jsonify(raw)
+      rescue JSON::NestingError, SystemStackError => e
+        raise ConfigurationError, "output_schema is nested too deeply to be a JSON Schema (#{e.class})"
+      end
+
+      # around holds the Hashes and Arrays that contain node, so one used in two places is not a cycle.
+      def refuse_cycles!(node, path, around)
+        return unless node.is_a?(Hash) || node.is_a?(Array)
+        raise ConfigurationError, "output_schema contains itself at #{path}" if around.key?(node)
+
+        around[node] = true
+        children = node.is_a?(Hash) ? node : node.each_index.zip(node)
+        children.each { |name, value| refuse_cycles!(value, "#{path}/#{name}", around) }
+        around.delete(node)
+      end
 
       # The ConfigurationError for one of ERRORS, which carries the error's class and no message (it can hold a value).
       def refuse!(error)
@@ -51,9 +74,12 @@ module Squishling
 
       # Runs the block (json_schemer building a schema), where one of ERRORS is a keyword that Structure.check! doesn't
       # walk to or doesn't know. Only the build and the ref resolution are guarded, so no error of Squishling's own
-      # is reworded.
+      # is reworded. A content keyword's value is refused the same way when json_schemer doesn't know it.
       def guarding
         yield
+      rescue *CONTENT_ERRORS => e
+        raise ConfigurationError, "output_schema has a contentEncoding or contentMediaType that isn't supported " \
+                                  "(#{e.class})"
       rescue *ERRORS => e
         refuse!(e)
       end
