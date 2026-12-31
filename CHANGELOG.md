@@ -33,7 +33,7 @@ keywords the way Ruby does.
   never the input's value; a `squish_when` block or callable of your own sends nothing. Both keys pass through your
   sanitizers and never reach a judge. `squish_failure_context false` (one class) or `config.failure_context = false` turns
   it off, and a class's setting beats the configuration's. `config.failure_context_max_result_chars` (4,000) and
-  `config.failure_context_max_messages` (20) cap how much is sent. In tests, `Testing::Request#hardened_failure_messages`
+  `config.failure_context_max_messages` (20) cap how much is sent, and each message is cut at 500 characters. In tests, `Testing::Request#hardened_failure_messages`
   and `#hardened_failure_result` read it back. See
   [What the LLM is told about the failure](docs/failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context).
   (#275)
