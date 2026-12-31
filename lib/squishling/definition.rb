@@ -252,9 +252,11 @@ module Squishling
 
     # Map positional and keyword arguments onto the original method's parameter names, as Ruby binds them: required
     # positionals (a trailing one after an optional or a splat included) are reserved first, optionals take the
-    # surplus in order, and a splat gets what remains. A positional with no name (a destructuring parameter, or one
-    # beyond the declared parameters) is sent as arg0, arg1, ...
+    # surplus in order, and a splat gets what remains. Keywords given to a method that declares none are one last
+    # positional Hash. A positional with no name (a destructuring parameter, or one beyond the declared parameters) is
+    # sent as arg0, arg1, ...
     def bind_arguments(args, kwargs)
+      args, kwargs = Wrapper.fold_keywords(parameters, args, kwargs)
       positional = args.dup
       bound = {}
       unnamed = 0

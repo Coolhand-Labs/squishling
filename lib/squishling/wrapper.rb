@@ -29,6 +29,17 @@ module Squishling
       method
     end
 
+    # The args and kwargs a wrapper splits a call into, with the keywords back in a trailing positional Hash when the
+    # method (given its parameters) takes positionals and declares no keywords, as Ruby passes them. **nil refuses
+    # keywords, so it leaves them as they are.
+    def self.fold_keywords(parameters, args, kwargs)
+      types = parameters.map(&:first)
+      return [args, kwargs] if kwargs.empty? || types.intersect?(%i[key keyreq keyrest nokey])
+      return [args, kwargs] unless types.intersect?(%i[req opt rest])
+
+      [[*args, kwargs], {}]
+    end
+
     # Whether a method's body is a wrapper's, which dispatches the squished method it was defined for (its
     # original_name): an alias of a squished method copies the wrapper onto the class, outside any Wrapper.
     # source_location is the path as loaded, and so is __FILE__ (unlike the FILE constant, a realpath), so they match.
