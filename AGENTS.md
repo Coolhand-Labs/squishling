@@ -216,7 +216,7 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Apprentice mode never changes what the caller gets.** With `apprentice_mode:` (class, method; `config.apprentice_report`
   and `config.apprentice_runner`), a call that the implementation answered returns that result, and `Apprentice.shadow`
   also runs the LLM path (`Invoker` directly, never `invoke_llm`, so `squish_fallback` is not used). It doesn't run after
-  `squish_when` routed the call, after `squish!`, when the hardened path raised, or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
+  `squish_when` routed the call, after `squish!`, when the hardened path raised, when its return was rejected under `both_paths` (and handed to the LLM), or on an inner call (`super`, or recursion: `Router.nested?`). Every failure of the
   shadow run, the developer's own `when:`/`compare:`/`key:`/`squish_validate`/`call_id:` exceptions included, goes to the report hook's
   `error:` and a log warning, never to the caller. This is a deliberate exception to "never swallow the user's
   exceptions". Only the report hook's (and an outer-loop agent's `apprentice`) own exceptions propagate (inline runner; a
