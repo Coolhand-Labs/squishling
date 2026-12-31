@@ -42,6 +42,17 @@ module Squishling
         true
       end
 
+      # What the LLM is told when this guard sent the call to it: the input's name, never its value.
+      def failure_message
+        "#{input}: #{objection}"
+      end
+
+      # What this guard objects to, in general terms (never a value). Each built-in says its own.
+      def objection
+        raise NotImplementedError, "#{self.class} must say what it objects to"
+      end
+      private :objection
+
       # The name the debug log gives the guard that sent a call to the LLM.
       def label
         kind = self.class.ancestors.find(&:name).name.split("::").last.gsub(/([a-z])([A-Z])/, '\\1_\\2').downcase
@@ -69,6 +80,8 @@ module Squishling
 
       private
 
+      def objection = "a line matches none of the known patterns, or the input is not readable text"
+
       def fires?(value)
         return true unless value.is_a?(String) && value.valid_encoding?
 
@@ -91,6 +104,8 @@ module Squishling
 
       private
 
+      def objection = "a key is not one of the known keys, or the input is not a Hash"
+
       def fires?(value)
         return true unless Hash === value # rubocop:disable Style/CaseEquality -- is_a? raises on a BasicObject
 
@@ -110,6 +125,8 @@ module Squishling
       end
 
       private
+
+      def objection = "the value is not one of the allowed values"
 
       # A value that can't be looked up or compared (a BasicObject in a Set, a String Range) isn't an allowed one.
       def fires?(value)
@@ -137,6 +154,8 @@ module Squishling
       end
 
       private
+
+      def objection = "the value is not one of the expected types (#{types.join(', ')})"
 
       # === rather than is_a?, which a BasicObject input doesn't have.
       def fires?(value) = types.none? { |type| type === value } # rubocop:disable Style/CaseEquality
@@ -193,6 +212,12 @@ module Squishling
       when true, nil then "experiment challenger squish:"
       else "guard: #{guard.class}"
       end
+    end
+
+    # What the LLM is told about the guard that routed a call (see FailureContext), never the input: a built-in
+    # describes itself, anything else (a block, a callable) has nothing to say.
+    def message(guard)
+      guard.failure_message if guard.is_a?(Base)
     end
 
     def input_name(input, where)

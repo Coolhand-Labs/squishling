@@ -21,11 +21,15 @@ module Squishling
 
     # One escalation's request: the system prompt, the output Schema, the first user message, and the files (Images
     # and Documents) that go with it. The judge's role (:judge) skips squish_validate and names the judge in errors
-    # and logs.
-    Prompt = Data.define(:instructions, :schema, :input, :role, :files) do
-      def initialize(instructions:, schema:, input:, role:, files: [])
+    # and logs. input is the JSON body; preamble is the note that goes ahead of it when the call is told why the
+    # hardened path failed (see FailureContext), nil otherwise.
+    Prompt = Data.define(:instructions, :schema, :input, :role, :files, :preamble) do
+      def initialize(instructions:, schema:, input:, role:, files: [], preamble: nil)
         super
       end
+
+      # The first user message: the preamble, if any, then the input.
+      def message = preamble ? "#{preamble}\n\n#{input}" : input
 
       def images = files.grep(Image)
       def documents = files.grep(Document)
@@ -78,8 +82,9 @@ module Squishling
 
       body, files = payload
       instructions = "#{purpose}\n\n#{INPUT_NOTE}#{self.class.file_notes(files)}"
-      prompt = Prompt.new(instructions:, schema:, input: JSON.generate(body), role: nil, files: files.freeze)
-      Built.new(prompt:, payload: body, purpose:)
+      preamble = FailureContext.note(@definition) if @definition.hardened_failure
+      prompt = Prompt.new(instructions:, schema:, input: JSON.generate(body), role: nil, files: files.freeze, preamble:)
+      Built.new(prompt:, payload: body.except(*FailureContext::KEYS), purpose:)
     end
 
     # The id of the call #call made (see OuterLoopAgent::Call#call_id), or nil before it started.
@@ -125,7 +130,8 @@ module Squishling
     end
 
     def build_payload(inputs, context)
-      tree = { arguments: inputs }
+      tree = @definition.hardened_failure.to_h
+      tree[:arguments] = inputs
       tree[:context] = context if context.any?
       Payload.build(tree, @definition.label, sanitizers: @definition.sanitizers, receiver: @receiver)
     end

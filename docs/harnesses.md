@@ -93,7 +93,7 @@ step uses only its own `provider:`; it doesn't inherit the class or method `prov
 (a chat judge's params, though, do merge over the method's).
 
 **What the judge is sent.** The judge's provider receives the operation's purpose, the call's full input (the same
-method arguments and named context the samples saw), and **both candidate outputs**, whatever they hold. None of it is
+method arguments and named context the samples saw, but not the [failure context](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context) a hand-off adds), and **both candidate outputs**, whatever they hold. None of it is
 capped or filtered, and there is no opt-out short of not using a judged harness. When the judge is a different
 provider than the sampled model (a `judge:` step with its own `provider:`, or an escalation's next step on another
 provider), the input and both outputs go to that provider as well, so only name a judge you would trust with the

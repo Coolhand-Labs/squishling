@@ -6,8 +6,12 @@ module Squishling
     # One squished call in progress. `phase` is :routing (deciding, e.g. running squish_when), :ruby (running
     # the implementation), or :llm (on the LLM path, including any fallback); `handed_off` records that squish!
     # already sent it to the LLM. supplied is the CallId::Handle that gave this call its id (see CallId), or nil. trial
-    # is the call's Experiment::Trial when an experiment assigned it, which gives it its id.
-    Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied, :trial) do
+    # is the call's Experiment::Trial when an experiment assigned it, which gives it its id. rejected is the
+    # InvalidOutputError an inner call (a parent's implementation, reached through super) raised for a Hash the schema
+    # rejected, which is this call's own rejected return when it comes out of the hardened path (see HardenedPath). The
+    # first one is kept: a second inner rejection propagates as an ordinary error.
+    Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied, :trial,
+      :rejected) do
       def call_id = trial&.call_id || supplied&.call_id
     end
 
@@ -48,7 +52,8 @@ module Squishling
       end
 
       # squish!: hand the call in progress on this receiver to the LLM, with this call's overrides.
-      def hand_off(receiver, overrides, reason = "squish!")
+      # failure is what the LLM is told about why (see FailureContext), when the hardened path's own check handed off.
+      def hand_off(receiver, overrides, reason = "squish!", failure: nil)
         frame = current_frame(receiver)
         raise Error, "#{receiver.class}#squish! called outside a squished method" unless frame
         unless frame.phase == :ruby
@@ -58,7 +63,7 @@ module Squishling
 
         frame.handed_off = true
         frame.trial&.handing_off(overrides)
-        route_to_llm(frame, frame.definition.for_call(**overrides), reason)
+        route_to_llm(frame, frame.definition.for_call(**overrides).with_hardened_failure(failure), reason)
       end
 
       private
@@ -70,7 +75,8 @@ module Squishling
         frame.definition = definition
         frame.phase = :routing
         frame.handed_off = false
-        return route_to_llm(frame, definition, Guards.reason(squish)) if squish
+        frame.rejected = nil
+        return route_to_llm(frame, definition.guarded(squish), Guards.reason(squish)) if squish
 
         run_ruby(frame, definition, frame.receiver, impl)
       end
@@ -93,22 +99,39 @@ module Squishling
         started = Apprentice.clock
         value = impl.call
       rescue NotImplementedError => e
-        # After squish!, the error came from the LLM path (a fallback, a proc), not a missing implementation.
-        # Otherwise it propagates unless it is the method's own stub (see Wrapper.stub?).
-        raise if frame.handed_off || !Wrapper.stub?(e)
-
-        route_to_llm(frame, definition, "not implemented")
+        stubbed(frame, definition, e)
+      rescue InvalidOutputError => e
+        rejected(frame, definition, receiver, e)
       rescue *definition.klass.squishling_rescues.flat_map(&:errors) => e
-        raise if frame.handed_off || unrescuable?(e)
-
-        hand_off(receiver, rescue_overrides(definition, e), "squish_rescue #{e.class}")
+        rescued(frame, definition, receiver, e)
       else
         ruby_seconds = Apprentice.clock - started
-        definition.coerce(value).tap do |result|
+        accepted(frame, definition, receiver, value).tap do |result|
           # The hardened path answered (not squish!, not a rescue), so an apprentice may run the LLM alongside it: once,
           # for the outermost call, not again for each call the method makes to itself.
           shadow(frame, definition, result, ruby_seconds)
         end
+      end
+
+      # After squish!, the error came from the LLM path (a fallback, a proc), not a missing implementation. Otherwise it
+      # propagates unless it is the method's own stub (see Wrapper.stub?).
+      def stubbed(frame, definition, error)
+        raise error if frame.handed_off || !Wrapper.stub?(error)
+
+        route_to_llm(frame, definition, "not implemented")
+      end
+
+      # Squishling's own errors are never rescued, but a parent's rejected return is this call's own (see HardenedPath).
+      def rejected(frame, definition, receiver, error)
+        raise error unless frame.rejected.equal?(error)
+
+        HardenedPath.new(frame, definition).reject(error) { |reason, failure| hand_off(receiver, {}, reason, failure:) }
+      end
+
+      def rescued(frame, definition, receiver, error)
+        raise error if frame.handed_off || unrescuable?(error)
+
+        hand_off(receiver, rescue_overrides(definition, error), "squish_rescue #{error.class}")
       end
 
       # A declared StandardError also matches Squishling's own errors and the test helpers' (Testing::Error is not a
@@ -121,6 +144,17 @@ module Squishling
       # that may reshape it, so only a Hash is typed (for accessor access); the outermost return is validated in full.
       def coerce_inner(frame, value)
         value.is_a?(Hash) ? frame.definition.coerce(value) : value
+      rescue InvalidOutputError => e
+        frame.rejected ||= e
+        raise
+      end
+
+      # The hardened path's return, typed and (under both_paths) checked by squish_validate too. A call squish! already
+      # answered has been through both. A rejected return is handed to the LLM, or raised, as HardenedPath decides.
+      def accepted(frame, definition, receiver, value)
+        return definition.coerce(value) if frame.handed_off
+
+        HardenedPath.new(frame, definition).accept(value) { |reason, failure| hand_off(receiver, {}, reason, failure:) }
       end
 
       def route_to_llm(frame, definition, reason)

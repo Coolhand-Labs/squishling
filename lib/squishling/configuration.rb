@@ -2,6 +2,8 @@
 
 module Squishling
   class Configuration
+    include FailureContext::Settings
+
     # Prompt caching up to the end of the system prompt (Cache's :system), the default_cache of a fresh configuration.
     DEFAULT_CACHE = { scope: :system }.freeze
 
@@ -70,6 +72,12 @@ module Squishling
     # around(call) { ... }, or :coolhand. nil (the default) uses the Coolhand outer-loop agent when the coolhand gem is
     # loaded and configured, and nothing otherwise; false never wraps.
     attr_reader :outer_loop_agent
+
+    # Whether squish_validate (and the schema) hold the hardened path's return too, so both paths meet the same rules,
+    # and a hardened return they reject is handed to the LLM with the draft and the problems. false by default: the
+    # hardened path's return is checked against the schema only, and a rejection raises. A class decides for itself
+    # with `squish_validate both_paths: true` (or false).
+    def validate_both_paths = @validate_both_paths || false
 
     # The report hook of every apprentice (see Apprentice) that doesn't declare its own: a callable taking keywords
     # (ruby:, llm:, match:, outcome:, error:, inputs:, metadata:), e.g. ->(match:, metadata:, **) { Stats.record(...) }.
@@ -172,6 +180,10 @@ module Squishling
       @default_model_path = ModelPath.from_escalation(escalation, "default_escalation")
       @default_model = nil
       @default_escalation = escalation
+    end
+
+    def validate_both_paths=(enabled)
+      @validate_both_paths = boolean!(:validate_both_paths, enabled)
     end
 
     def adapter=(adapter)

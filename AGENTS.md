@@ -9,6 +9,30 @@ its inputs through an LLM (through an adapter: [RubyLLM](https://rubyllm.com), a
 own), returning a strict-schema-validated,
 typed result. Both paths must return the same type — that contract is the whole point of the gem.
 
+## DSL principles
+
+The DSL is the product. A squishling class should read like natural Ruby in any host class, and the defaults
+should already do the useful, safe thing. Judge every new option or macro by how the class that uses it reads, before
+how it is implemented.
+
+- **Show the class.** A proposal or PR for a new option or macro includes a real class using it (not just a
+  signature), and it has to read aloud as a sentence. If it needs a paragraph to explain, rename it or fold it into a
+  word the gem already has.
+- **Opinionated defaults.** Zero config does the useful thing, and opting out is one word.
+- **One concept per macro, named `squish_*`** (`squish_when`, `squish_validate`, `squish_rescue`, `squish_fallback`,
+  `squish_context`). Where a macro has a per-method form, its keyword is the macro name without the prefix (`when:`,
+  `validate:`, `fallback:`), and `squish!` is the imperative form. (`squish_failure_context` is class-level too.) `both_paths:` and `squish_rescue` are class-level
+  by design.
+- **`false` means off, and silences what is inherited** (`squawk: false`, `append_to_purpose false`,
+  `squish_validate both_paths: false`). Overrides use the keywords `squish!` already takes.
+- **Layering is always method over class over config**, and subclasses inherit. A setting that makes sense
+  globally gets a `Squishling.configure` option with the same default as the DSL, and an example in `examples/`
+  that sets it with a comment saying what it means. Settings that name code (`squish_rescue`'s errors) stay in the
+  class.
+- **Names say what happens.** `both_paths` over `ruby`, a macro that mirrors a Ruby idiom (`squish_rescue` is
+  `rescue_from`) over a new verb.
+- **Extend a word before adding one**, and avoid flag soup: a second boolean needs a reason.
+
 ## Verify before you push
 
 ```bash
@@ -121,7 +145,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `Squishling.verify` checks each guard's
   keywords or input name without running it. Apprentice mode treats a guarded call like any routed call: no shadow run.
 - **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
-  schema and typed exactly like LLM results.
+  schema and typed exactly like LLM results. With `validate_both_paths` (or `squish_validate both_paths: true`) the
+  hardened path's return also goes through the field rules and `squish_validate`, and a rejected one is handed to the
+  LLM; a fallback return never is.
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
   don't enforce strict mode; Squishling's own `json_schemer` validation is the guarantee. Conditional keywords
   (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent to the
@@ -158,7 +184,10 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   adapter's HTTP retries, `cause` per the adapter, see the invariant on provider text below; `RateLimitError` is its
   subclass for an HTTP 429, with `retry_after`, the provider's `Retry-After` in seconds or nil), `InputRejectedError`
   (an input refused before any request; see the pipeline invariant below). Never wrap or swallow
-  exceptions raised by the user's own Ruby code.
+  exceptions raised by the user's own Ruby code. Two deliberate hand-offs to the LLM exist: an error the class names
+  with `squish_rescue`, and a hardened return rejected under `both_paths` (`HardenedPath`). Neither takes a
+  `ConfigurationError` or an exception from the user's own `squish_validate` or field `validate:` rule, and the
+  rejection stays on as the `cause` if the LLM fails too. Nothing is rescued unless the developer names it.
 - **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, an
   outer-loop agent's own `report` method, and an apprentice's opt-in `report:` hook** (its `llm:` result;
   `config.apprentice_listener`, set only by `Testing.with_apprentice`, gets the same report), plus the failure messages an
@@ -322,8 +351,17 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   Model-generated output goes to a provider in two places. Escalating to a new step forwards the previous step's
   rejected output (capped at
   `Invoker::MAX_FORWARDED_CHARS`) to that step's provider (and adapter), which may differ; a step can opt out with
-  `forward_rejected: false`. A judged harness sends the judge's provider the purpose, the call's full input, and both
-  candidate outputs, uncapped and with no opt-out, so a judge on another provider sees the input too (see
+  `forward_rejected: false`. The LLM is also told why the hardened path failed it (`FailureContext`, on by default;
+  `squish_failure_context false` or `config.failure_context = false` sends none, and the class's setting wins): a
+  hardened return rejected under `both_paths` is sent with the hardened result (cut at `failure_context_max_result_chars`,
+  and only when it is a Hash, an Array, or a result made of plain data all the way down) and its schema, field `validate:`
+  and `squish_validate` messages (at most `failure_context_max_messages`), and a built-in guard that routed the call sends
+  its own description (the input's name, never its value; no result, the hardened path never ran). These go as the
+  top-level keys `hardened_failure_messages` and `hardened_failure_result` of the first user message's JSON body, under a
+  short note, never in the system prompt (so prompt caching holds), and through the sanitizers like any input. The
+  note says the class's source is in the system prompt only if the developer appended it. A judged harness sends the
+  judge's provider the purpose, the call's full input, and both candidate outputs, uncapped and with no opt-out, so a
+  judge on another provider sees the input too (see
   `docs/harnesses.md`, "The judge").
 - **Prompt caching stops at the system prompt by default.** `config.default_cache` is `:system` (`{ scope: :system }`):
   the cache point goes at the end of the system prompt (the stable purpose and input note), so a call's own data is
@@ -357,8 +395,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Outer-loop agents see metadata and usage around the request, and output only through a `report` they define.** `config.outer_loop_agent` (`Squishling::OuterLoopAgent`) wraps each
   provider request (`LLMClient#ask`/`#judge`) on the thread that makes it, so a sample's outer-loop agent runs on its worker
   thread. The `OuterLoopAgent::Call` it receives holds label, purpose (the fully rendered system prompt, so as sensitive as the
-  prompt itself), harness, `handed_off` (whether `squish!` sent the
-  call), role/sample, attempt/attempts, model/provider, and request type; the block's `yield` returns an
+  prompt itself), harness, `handed_off` (whether `squish!`, a `squish_rescue`, or a
+  rejected hardened return sent the call), role/sample, attempt/attempts, model/provider, and request type; the block's `yield` returns an
   `OuterLoopAgent::Usage` (token counts and model). Never
   inputs, context, or output (except an id the caller chose, in `call_id`/`request_id`, which a `call_id:` declaration
   may derive from an input): the outer-loop agent's return value is ignored and the real response goes to Squishling's own
@@ -462,13 +500,14 @@ to opt in, and `Schema#field_validators`; `squishling` — including its
 `output_schema`, `squish_when` (stackable; takes a block, guards, or `false`; `squish`'s `when:` takes one, an Array, or `false`),
 `Squishling::Guards` (`unrecognized_lines`, `unknown_keys`, `violates`, `unexpected_type`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
 `squawk_on:`),
-`squish_validate`, `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
+`squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
 `path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
 options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an argument's class may define, `squish!`
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`,
-`report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `apprentice_report`,
+`report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`, `failure_context`, `failure_context_max_result_chars`,
+`failure_context_max_messages`, `apprentice_report`,
 `apprentice_runner`, `apprentice_report_baseline_output`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
@@ -476,7 +515,8 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`, `experiment`, `arm`, `fingerprint`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`), an outer-loop agent's optional `report` (with `squawk`'s
 `output:`/`metadata:`/`error:` keywords),
-`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, result objects (`squished?`, `to_h`, `[]`), and the error classes
+`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `squish_failure_context` with `Squishling::FailureContext::NOTE`/`GUARD_NOTE`
+(and `Testing::Request#hardened_failure_messages`/`hardened_failure_result`), result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,
 `RequestRejectedError#provider_status`/`provider_code`, `BudgetExhaustedError#limit`/`max`/`used`, `RateLimitError#retry_after`, `InputRejectedError#rejections` (with `Rejection#path`/`message`), and

@@ -26,6 +26,7 @@ A squished call takes the hardened path unless one of these sends it to the LLM:
 | The method has no implementation: it isn't defined, or its own body raises `NotImplementedError` | the method body | when the implementation gives up |
 | `squish!` | inside the method, e.g. in a `rescue` | after the implementation has partly run, see [Handing off to the LLM](#handing-off-to-the-llm-with-squish) |
 | `squish_rescue` | class | when the implementation raises a declared error, see [Rescuing declared errors](#rescuing-declared-errors-with-squish_rescue) |
+| `squish_validate both_paths: true` | class | when the hardened return is rejected by the schema or `squish_validate`, see [When the hardened path fails](failures.md#when-the-hardened-path-fails) |
 
 With no guard and a working implementation, every call takes the hardened path. To run the LLM *alongside* it and
 compare the two without changing what the caller gets, see [Apprentice mode](apprentice.md).
@@ -47,7 +48,8 @@ When the hardened path runs, whatever it returns (a `Hash`, `nil`, a string, ano
 is validated against the schema and turned into the same typed result the LLM path produces.
 `squishling_result(...)` does the same explicitly; `result(...)` is a convenience alias, skipped when the class
 already has a `result` (see [Naming and collisions](naming.md)). Invalid hardened-path output raises
-`Squishling::InvalidOutputError` too, so a hardened path can't silently drift from the contract.
+`Squishling::InvalidOutputError` too (source "Deterministic"), so a hardened path can't silently drift from the contract;
+with `squish_validate both_paths: true` the LLM is given the draft and the problems instead.
 
 Only the method's own stub routes: a `NotImplementedError` raised directly in the method body (`raise
 NotImplementedError` in a `def` or a `define_method` block, including one in a module prepended before
@@ -110,6 +112,14 @@ class InvoiceParser
   def call(vendor:, document:) = ...
 end
 ```
+
+### What the LLM is told
+
+When a built-in guard sends a call away, the LLM gets a short note and `hardened_failure_messages` ahead of the input: the
+input's name and, in general terms, what the guard objected to, never the input's value. A block or a callable of your
+own has nothing to say, so its calls carry the plain input. There is no `hardened_failure_result`, since the hardened
+path never ran. This is on by default, and `squish_failure_context false` (or `config.failure_context = false`) turns it
+off: see [What the LLM is told about the failure](failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context).
 
 ### Built-in guards
 
@@ -224,8 +234,11 @@ end
 
 ## Handing off to the LLM with `squish!`
 
-Call `squish!` inside a squished method to hand *this call* to the LLM: for example, when the Ruby parser
-fails on an input it wasn't written for. It sends the call's arguments, as any LLM call would, and returns the
+Call `squish!` inside a squished method to hand *this call* to the LLM yourself: for example, when the Ruby
+parser fails on an input it wasn't written for. (Often you don't need to: an error named with [`squish_rescue`](#rescuing-declared-errors-with-squish_rescue), or a
+return rejected under [`both_paths`](failures.md#when-the-hardened-path-fails), is handed off for you. Reach for `squish!`
+to choose the context, or the model, for one specific failure. A `squish!` in your own `rescue` runs first, and the
+call isn't handed off twice.) It sends the call's arguments, as any LLM call would, and returns the
 typed result (`squished?` is `true`, or `false` if the declared `squish_fallback` supplied it). Return that result
 from the method.
 

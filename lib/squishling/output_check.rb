@@ -22,8 +22,15 @@ module Squishling
       return [nil, cap(errors)] if errors.any?
 
       result = prompt.schema.build(data, squished: true)
-      [result,
-       prompt.role == :judge ? [] : cap(InvalidOutputError::Detail.from(rule_errors(result, prompt), :validator))]
+      return [result, []] if prompt.role == :judge
+
+      [result, cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator))]
+    end
+
+    # The field rules' messages (see FieldValidation), then the squish_validate check's, for a typed result of schema.
+    # Public for HardenedPath, which holds the hardened path's return to the same rules under both_paths.
+    def rule_errors(result, schema)
+      field_errors(result, schema.field_validators) + validator_errors(result)
     end
 
     private
@@ -72,11 +79,6 @@ module Squishling
     # Models without native structured output sometimes wrap JSON in a markdown code fence.
     def strip_code_fence(text)
       text[/\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\z/m, 1] || text
-    end
-
-    # The field rules' messages (see FieldValidation), then the squish_validate check's.
-    def rule_errors(result, prompt)
-      field_errors(result, prompt.schema.field_validators) + validator_errors(result)
     end
 
     # Runs each field's validate: rule on its value, skipping a null one (an optional field left empty). Messages are

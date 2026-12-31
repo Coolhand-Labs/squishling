@@ -7,6 +7,7 @@ module Squishling
     include Layering
     include ApprenticeTags
     include Experiment::Arms
+    include FailureContext::Carrier
 
     # Matches the keys a squish! context: Hash may use.
     NAME_KEY = ->(key) { key.is_a?(String) || key.is_a?(Symbol) }
@@ -53,7 +54,8 @@ module Squishling
       provider: nil, params: nil, cache: nil, harness: nil, max_total_output_tokens: nil,
       max_total_input_tokens: nil)
       check_context!(context)
-      # handed_off: only squish! builds a definition this way; it is not part of a declared one.
+      # handed_off: only a hand-off (squish!, or the hardened path's) builds a definition this way; it is not part of a
+      # declared one.
       overlay("squish!", { purpose:, append_to_purpose:, model:, escalation:, provider:, params:, cache:, harness:,
                            max_total_output_tokens:, max_total_input_tokens: }, context:, handed_off: true)
     end

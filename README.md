@@ -99,6 +99,10 @@ To rescue every squished method of a class the same way, declare the error once 
 `squish_rescue VendorFormats::ParseError` instead of writing the `rescue`. See
 [Rescuing declared errors](docs/routing.md#rescuing-declared-errors-with-squish_rescue).
 
+To hold the hardened path to the same rules as the LLM, add `squish_validate(both_paths: true) { ... }`: a hardened return the
+schema or your check rejects goes to the LLM too, with the draft and the problems as context. See
+[When the hardened path fails](docs/failures.md#when-the-hardened-path-fails).
+
 ### Retire code you no longer need
 
 Go the other way too. Find the parsers and handlers that serve a thin tail of your traffic and squish them. When a
@@ -146,6 +150,8 @@ Squishling.configure do |config|
   config.adapter = :ruby_llm                 # or { type: :openai_compatible, base_url: "http://localhost:11434/v1" }
   config.default_model = "claude-sonnet-5-5" # falls back to the adapter's default when nil
   # or: config.default_escalation = [{ model: "claude-haiku-4-5", attempts: 2 }, "claude-sonnet-5-5", "claude-opus-5-5"]
+  # config.validate_both_paths = true   # squish_validate also judges the hardened path's return (off by default)
+  # config.failure_context = false      # the LLM is told why the hardened path failed it (on by default)
 end
 ```
 
@@ -222,7 +228,11 @@ sees it right where the value goes, and the purpose stays short and about the go
 - **Cost caps**: `max_total_output_tokens:` and `max_total_input_tokens:` stop a call that keeps failing from
   spending without limit (see [Capping a call's cost](docs/failures.md#capping-a-calls-cost-token-budgets)).
 - **Output contracts**: beyond the strict schema, conditional rules (`given`) and Ruby checks (`squish_validate`)
-  reject bad output and trigger the next attempt.
+  reject bad output and trigger the next attempt. With `both_paths`, they hold the hardened path to the same rules.
+- **The hardened path as a draft**: when the hardened path raises a declared error ([`squish_rescue`](docs/routing.md#rescuing-declared-errors-with-squish_rescue))
+  or its return is rejected ([`both_paths`](docs/failures.md#when-the-hardened-path-fails)), the LLM gets the call with the error or
+  the draft and the problems (and is [told why](docs/failures.md#what-the-llm-is-told-about-the-failure-squish_failure_context)
+  when a guard sent it instead), and returns the same typed result.
 - **Defined failure behavior**: provider errors become `Squishling::LLMError` (a rate limit is a `RateLimitError` carrying `retry_after`), and `squish_fallback` lets you decide
   what to return when every attempt fails.
 - **Observability**: the opt-in [`squawk`](docs/failures.md#observing-every-attempt-squawk) hook sends each attempt's
@@ -249,7 +259,7 @@ sees it right where the value goes, and the purpose stays short and about the go
 - [Experiments](docs/experiments.md): A/B test one change to a squished method (a model, a prompt, a harness, or which
   code runs) on live traffic, champion against challenger, judged by your outer-loop agent
 - [Output schemas](docs/schemas.md): schema forms, strict mode, typed results, optional vs. empty, contracts
-- [Failure handling](docs/failures.md): escalation, `squish_validate`, error classes, fallbacks
+- [Failure handling](docs/failures.md): escalation, `squish_validate`, a failed hardened path (`both_paths`), error classes, fallbacks
 - [Harnesses](docs/harnesses.md): escalation, squishsum, judges (chat or Jev), and custom harnesses
 - [Verifying squished classes](docs/verifying.md): `Squishling.verify!`, a rake task, and an RSpec matcher that check
   every class ahead of runtime, without a request

@@ -35,6 +35,15 @@ module LiveHarness
       config.default_escalation = [{ model: options[:model], attempts: 2 }]
       config.default_provider = provider
       config.default_params = params
+      # squish_validate (and the schema) also hold the hardened path's return, so both paths meet the same rules: a Ruby
+      # return they reject is handed to the LLM, with the draft and the problems, instead of being returned.
+      config.validate_both_paths = true
+      # The LLM is told why the hardened path failed it, ahead of the input: what the path returned and what was wrong
+      # with it, or which guard kept the call from it. On by default (a class turns it off with
+      # `squish_failure_context false`); these are its default limits on how much of it is sent.
+      config.failure_context = true
+      config.failure_context_max_result_chars = 4_000
+      config.failure_context_max_messages = 20
     end
     @rejected_params = rejected_params
     @ruby_llm = adapter == :ruby_llm
@@ -222,6 +231,27 @@ module LiveHarness
         append_to_purpose: "The Ruby parser failed on this input; the error is in the context.",
         context: { parse_error: e }
       )
+    end
+  end
+
+  # Nothing to rescue by hand: the hardened path's draft is capitalized wrongly for squish_validate (held to it by
+  # config.validate_both_paths), so the LLM is told the draft and the problems and corrects it. squish_rescue names an
+  # error that hands off too (the error is in the context as `error`).
+  class CapitalizedName
+    include Squishling
+
+    purpose "Return the person's name, properly capitalized."
+    append_to_purpose "The code that drafted the name:", self
+    squish_rescue ArgumentError, append_to_purpose: "An empty text has no name; reply with the name \"Unknown\"."
+    output_schema { string :name }
+    squish_validate do |result, **|
+      "the name must start with a capital letter" unless result.name.match?(/\A[[:upper:]]/)
+    end
+
+    def call(text:)
+      raise ArgumentError, "no name in the text" if text.strip.empty?
+
+      { name: text.strip }
     end
   end
 
@@ -435,6 +465,23 @@ module LiveHarness
       check(result.email == "ada@example.com", "email was #{result.email.inspect}")
       check(result.name.include?("Lovelace"), "name was #{result.name.inspect}")
       "#{result.name} <#{result.email}>"
+    }),
+    Scenario.new("a hardened return squish_validate rejects is corrected by the LLM, told the draft", lambda {
+      result = CapitalizedName.call(text: "ada lovelace")
+      check(result.squished?, "expected an LLM result")
+      check(result.name.match?(/\A[[:upper:]]/), "name was #{result.name.inspect}")
+      "ada lovelace -> #{result.name}"
+    }),
+    Scenario.new("a hardened return squish_validate accepts stays in Ruby", lambda {
+      result = CapitalizedName.call(text: "Ada Lovelace")
+      check(!result.squished?, "expected the deterministic path")
+      check(result.name == "Ada Lovelace", "name was #{result.name.inspect}")
+    }),
+    Scenario.new("an error the hardened path raises is handed to the LLM without a rescue in the class", lambda {
+      result = CapitalizedName.call(text: "   ")
+      check(result.squished?, "expected an LLM result")
+      check(result.name.is_a?(String), "name was #{result.name.inspect}")
+      "error handed off, name #{result.name.inspect}"
     }),
     Scenario.new("raw JSON Schema hash output", lambda {
       result = SentimentClassifier.call(review: "Absolutely love it — best purchase I've made all year!")

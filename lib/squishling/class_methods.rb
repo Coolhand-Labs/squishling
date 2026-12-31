@@ -4,6 +4,7 @@ module Squishling
   # Class-level DSL available to every squishling class.
   module ClassMethods
     include Experiment::ClassMethods
+    include FailureContext::ClassMethods
 
     DEFAULT_METHOD = :call
 
@@ -177,17 +178,30 @@ module Squishling
       squishling_lookup(:@squishling_fallback)
     end
 
-    # Extra checks on LLM output that already matches the schema, called with the typed result and the
-    # method's inputs (as keywords), evaluated against the instance. Return nil (or true, "", []) to accept,
-    # or error message(s) to reject the output and move on to the next attempt, with the messages fed back:
+    # Extra checks on a result that already matches the schema, called with the typed result and the method's
+    # inputs (as keywords), evaluated against the instance. Return nil (or true, "", []) to accept, or error
+    # message(s) to reject the output and move on to the next attempt, with the messages fed back:
     #   squish_validate { |result, **| "total must equal the line items" if result.total != result.line_items.sum }
     # A dry-validation style result (responding to success? and errors) is accepted too.
-    def squish_validate(&block)
-      @squishling_validator = block
+    # It judges LLM output. With `both_paths: true` (or config.validate_both_paths) it judges the hardened path's return
+    # too, and a hardened return rejected by it or by the schema goes to the LLM, which gets the draft and the problems:
+    #   squish_validate(both_paths: true) { |result, **| ProposalChecks.problems(result) }
+    # `both_paths: false` keeps a class to the LLM whatever the config says; `both_paths:` alone, with no block,
+    # changes only that and keeps the check declared above.
+    def squish_validate(both_paths: nil, &block)
+      Configuration.boolean!("#{self} squish_validate both_paths:", both_paths) unless both_paths.nil?
+
+      @squishling_validator = block if block || both_paths.nil?
+      @squishling_both_paths = both_paths unless both_paths.nil?
     end
 
     def squishling_validator
       squishling_lookup(:@squishling_validator)
+    end
+
+    # true, false, or nil (defer to config.validate_both_paths), from the class or its nearest ancestor.
+    def squishling_both_paths
+      squishling_lookup(:@squishling_both_paths)
     end
 
     # Filters or rewrites everything a call would send (the arguments, squish_context values, and a squish! call's

@@ -210,7 +210,7 @@ module Squishling
           message = retry_message(rejected.last)
         else
           chat = start_chat(step, prompt)
-          message = fresh_message(step, prompt.input, rejected)
+          message = fresh_message(step, prompt.message, rejected)
         end
 
         begin
@@ -275,7 +275,7 @@ module Squishling
       return retry_message(sample.rejected.last) if sample.reask
 
       sample.chat = start_chat(step, @prompt)
-      fresh_message(step, @prompt.input, sample.rejected)
+      fresh_message(step, @prompt.message, sample.rejected)
     end
 
     # The samples' results, produced only once every sample has passed: a result #samples never returned can't name

@@ -80,7 +80,8 @@ end
 - A field the model left `null` (an `optional` one) isn't checked.
 - A Proc runs against the instance, like `squish_validate`; any other callable is called directly. Both get all of
   the method's inputs as keywords, so a lambda needs `**` (or every input named).
-- Like `squish_validate`, it doesn't run on a value the implementation or a `squish_fallback` returns. A rule is a
+- Like `squish_validate`, it doesn't run on a value a `squish_fallback` returns, or one the hardened path returns
+  unless the class holds [both paths](failures.md#when-the-hardened-path-fails) to the same rules (`both_paths`). A rule is a
   plain callable, so a method can call the same one itself.
 - It works only on the schema's own top-level fields, not inside a nested `object`, array items, or a `given` block,
   and not on `raw`. A `validate:` there, on an unnamed field, or with something that isn't callable raises
