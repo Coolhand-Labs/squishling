@@ -382,7 +382,7 @@ It is on by default. Turn it off for one class with `squish_failure_context fals
 input, as a `squish!` would), or for every class with `config.failure_context = false`; a class's setting beats the
 configuration's either way, so `squish_failure_context true` turns it on for a class whatever the config says, and a
 subclass may decide again. How much is sent is capped: `config.failure_context_max_result_chars` (default 4,000, the
-result's JSON, cut with `...`) and `config.failure_context_max_messages` (default 20, the rest summarized in one line).
+result's JSON, cut with `...`) and `config.failure_context_max_messages` (default 20, the rest summarized in one line; each message is also cut at 500 characters).
 
 ```ruby
 class ClaimsParser

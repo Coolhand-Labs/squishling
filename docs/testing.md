@@ -155,7 +155,9 @@ squishling_preview(Klass, text: "x")
 # => { system_prompt:, user_message:, images:, documents:, output_schema:, step: }   # for snapshot tests; makes no request
 ```
 
-Arguments are keywords, or `args: [...]` for positional ones; `receiver:` supplies an instance for a class whose
+Arguments are keywords, or `args: [...]` for positional ones. They bind as a real call would: for a method with no
+keyword parameters, `text: "x"` is one trailing positional Hash (`{"text": {"text": "x"}}`), so give such a method
+`args: ["x"]`. `receiver:` supplies an instance for a class whose
 constructor takes arguments; `method:` names a squished method other than `call`. (A squished method with a parameter
 called `args`, `receiver`, or `method` can't be given it as a keyword here.) `squishling_preview` doesn't advance model rotation.
 

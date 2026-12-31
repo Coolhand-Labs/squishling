@@ -99,6 +99,19 @@ RSpec.describe Squishling::FailureContext do
       expect(messages.last).to match(/\.\.\. and \d+ more messages/)
     end
 
+    it "cuts one long message, so a message can't carry what the count cap lets through" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = rejecting do
+        squish_validate(both_paths: true) { |result, **| "x" * 2_000 if result.name == "draft" }
+        define_method(:call) { |record:| { name: record } }
+      end
+
+      klass.call(record: "draft")
+
+      message = body(chats.first)["hardened_failure_messages"].first
+      expect(message).to eq("#{'x' * described_class::MAX_MESSAGE_CHARS}...")
+    end
+
     it "refuses a setting that isn't one" do
       expect { Squishling.config.failure_context = nil }
         .to raise_error(Squishling::ConfigurationError, /failure_context/)
@@ -265,6 +278,19 @@ RSpec.describe Squishling::FailureContext do
   end
 
   describe "a hardened return that can't be sent" do
+    it "reads a subclass of a core type as plain data, never through its own to_json" do
+      chats = stub_llm({ "name" => "Ada" })
+      leaky = Class.new(Hash) { def to_json(*) = '"LEAK"' }
+      klass = rejecting do
+        define_method(:call) { |**| leaky.new.merge!(secret: "s3cret") }
+      end
+
+      klass.call(record: "Ada")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq("secret" => "s3cret")
+      expect(chats.first.messages.first).not_to include("LEAK")
+    end
+
     it "leaves out a cyclic result instead of overflowing the stack" do
       chats = stub_llm({ "name" => "Ada" })
       klass = rejecting do

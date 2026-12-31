@@ -15,6 +15,8 @@ module Squishling
     # How many containers deep a result may nest to be sent: JSON's limit of 100 less the one the body wraps it in (see
     # Payload::Normalizer). A cyclic result exceeds it.
     MAX_DEPTH = 99
+    # The most of one failure message sent, in characters (the schema's own messages are far shorter).
+    MAX_MESSAGE_CHARS = 500
 
     # The start of every note, so a message that carries one can be told apart (see .strip).
     NOTE_START = "This operation's hardened implementation (the code written for it)"
@@ -148,19 +150,24 @@ module Squishling
 
       def messages(all)
         max = Squishling.config.failure_context_max_messages
-        return all if all.size <= max
+        kept = (all.size <= max ? all : all.first(max)).map { |message| clip(message) }
+        all.size <= max ? kept : kept + ["... and #{all.size - max} more messages"]
+      end
 
-        all.first(max) + ["... and #{all.size - max} more messages"]
+      # One message, cut at MAX_MESSAGE_CHARS: the count of messages is capped, so each one is too.
+      def clip(message)
+        message.size > MAX_MESSAGE_CHARS ? "#{message[0, MAX_MESSAGE_CHARS]}..." : message
       end
 
       # The result as JSON data, or its first characters when it is large. Only plain data is sent, all the way down: an
-      # arbitrary object would be serialized by its own to_json, which the developer never named. nil otherwise, and
-      # when it can't be represented.
+      # arbitrary object would be serialized by its own to_json, which the developer never named. It is read the way any
+      # input is (Payload.jsonify, no files opened), so a subclass of a core type is not serialized by its own to_json
+      # either. nil otherwise, and when it can't be represented.
       def result(raw)
         data = raw.is_a?(Result::Instance) ? raw.to_h : raw
         return unless (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data, 0)
 
-        json = JSON.generate(data)
+        json = JSON.generate(Payload.jsonify(data, "failure context", [], read_files: false))
         limit = Squishling.config.failure_context_max_result_chars
         json.size > limit ? "#{json[0, limit]}..." : JSON.parse(json)
       rescue StandardError # best-effort context: a result that can't be serialized is left out, not raised from here
