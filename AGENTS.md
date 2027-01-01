@@ -324,6 +324,9 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   keys: keys are schema, not data). It is not a `ConfigurationError`, so it is never retried, escalated, or absorbed
   by `squish_fallback`, and it never carries values, bytes, file names, or URLs
   (a sanitizer's own `reject.call` text is the developer's). A sanitizer's exceptions propagate, so nothing is sent.
+  One refusal comes ahead of the pipeline: `Definition#bind_arguments` (`ArgumentClash`) raises an `InputRejectedError`,
+  before guards and the hardened path, for a keyword sent under the name of a positionally bound input (`call(1, x: 2)`
+  for `def call(x, **opts)`), so one can't silently replace the other; its path is that input's own name, never the key.
   The hardened path, `squish_when`, and `squish_fallback` get the input as passed; the squawk `input`, judges, escalation, and
   `Testing.preview` are built from the sanitized payload. Sizes are checked before a file is read where they are known,
   and `max_files` and `max_total_file_bytes` as files are found, so an oversized or numerous input is refused without

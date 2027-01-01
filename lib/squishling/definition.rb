@@ -255,6 +255,10 @@ module Squishling
     # surplus in order, and a splat gets what remains. Keywords given to a method that declares none are one last
     # positional Hash. A positional with no name (a destructuring parameter, or one beyond the declared parameters) is
     # sent as arg0, arg1, ...
+    #
+    # A keyword that an input bound from a positional is already named (`call(1, x: 2)` for `def call(x, **opts)`,
+    # a String key too) raises InputRejectedError: the inputs are keyed by name, so one would silently replace the
+    # other. It is raised here, before guards and the hardened path, though Ruby accepts the call.
     def bind_arguments(args, kwargs)
       args, kwargs = Wrapper.fold_keywords(parameters, args, kwargs)
       positional = args.dup
@@ -274,6 +278,7 @@ module Squishling
       end
       positional.each_with_index { |value, index| bound[:"arg#{unnamed + index}"] = value }
 
+      ArgumentClash.check!(label, bound, kwargs)
       bound.merge(kwargs)
     end
 
