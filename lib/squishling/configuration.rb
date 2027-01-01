@@ -35,6 +35,11 @@ module Squishling
     # squish! call.
     attr_reader :default_cache
 
+    # Whether a reply wrapped in a markdown code fence (```json ... ```) is accepted: false (the default) makes it
+    # invalid output, retried or escalated like any other; true accepts exactly that one wrapper (see CodeFence), for
+    # models or servers without native structured output. Overridable per class, per method, and per escalation step.
+    attr_reader :default_code_fence
+
     # Whether the tokens a request reads from the provider's prompt cache count toward max_total_input_tokens: false
     # (the default) leaves them out, true counts them. Tokens written to the cache always count (see Budget).
     attr_reader :budget_counts_cache_reads
@@ -152,6 +157,7 @@ module Squishling
       @default_provider = nil
       @default_params = {}
       @default_cache = DEFAULT_CACHE
+      @default_code_fence = false
       @budget_counts_cache_reads = false
       @default_harness = nil
       @logger = nil
@@ -300,8 +306,8 @@ module Squishling
     end
 
     # The options that take true or false; unlike default_cache=, nil is not accepted.
-    %i[budget_counts_cache_reads apprentice_report_baseline_output apprentice_enabled experiments_enabled
-       coolhand_rejection_feedback].each do |name|
+    %i[budget_counts_cache_reads default_code_fence apprentice_report_baseline_output apprentice_enabled
+       experiments_enabled coolhand_rejection_feedback].each do |name|
       define_method(:"#{name}=") { |value| instance_variable_set(:"@#{name}", boolean!(name, value)) }
     end
 

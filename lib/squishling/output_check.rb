@@ -14,17 +14,21 @@ module Squishling
       @inputs = inputs
     end
 
-    # Parses and validates a response: [typed result, []] when it passes, [nil or result, error Details] otherwise.
-    # The judge's role skips squish_validate, which checks the operation's output, not a verdict.
-    def call(content, prompt)
-      data, errors = parse(content)
+    # Parses and validates a response: [typed result, [], fenced] when it passes, [nil or result, error Details, fenced]
+    # otherwise. fenced is whether the reply came in a code fence that code_fence: true let through (see CodeFence), so
+    # a caller can report it, whether or not the reply then passed. The judge's role skips squish_validate, which checks
+    # the operation's output, not a verdict.
+    def call(content, prompt, code_fence: false)
+      unfenced = CodeFence.unwrap(content) if code_fence && content.is_a?(String) && content.valid_encoding?
+      data, errors = parse(unfenced || content)
+      fenced = !unfenced.nil?
       errors = InvalidOutputError::Detail.from(prompt.schema.validate(data), :schema) if errors.empty?
-      return [nil, cap(errors)] if errors.any?
+      return [nil, cap(errors), fenced] if errors.any?
 
       result = prompt.schema.build(data, squished: true)
-      return [result, []] if prompt.role == :judge
+      return [result, [], fenced] if prompt.role == :judge
 
-      [result, cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator))]
+      [result, cap(InvalidOutputError::Detail.from(rule_errors(result, prompt.schema), :validator)), fenced]
     end
 
     # The field rules' messages (see FieldValidation), then the squish_validate check's, for a typed result of schema.
@@ -42,7 +46,7 @@ module Squishling
       return [nil, [parse_error(UNREPRESENTABLE)]] if content.is_a?(String) && !content.valid_encoding?
       return [nil, [parse_error(EMPTY)]] if content.nil? || (content.is_a?(String) && content.strip.empty?)
 
-      data = content.is_a?(String) ? JSON.parse(strip_code_fence(content)) : content
+      data = content.is_a?(String) ? JSON.parse(content) : content
       representable?(data) ? [data, []] : [nil, [parse_error(UNREPRESENTABLE)]]
     rescue JSON::ParserError => e
       [nil, [parse_error("response was not valid JSON#{parse_position(e)}")]]
@@ -74,11 +78,6 @@ module Squishling
     def parse_position(error)
       position = error.message.strip.match(/ at line (\d+) column (\d+)\z/)
       position ? " (at line #{position[1]} column #{position[2]})" : ""
-    end
-
-    # Models without native structured output sometimes wrap JSON in a markdown code fence.
-    def strip_code_fence(text)
-      text[/\A\s*```(?:json)?\s*\n(.*?)\n\s*```\s*\z/m, 1] || text
     end
 
     # Runs each field's validate: rule on its value, skipping a null one (an optional field left empty). Messages are

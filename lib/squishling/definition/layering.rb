@@ -44,7 +44,7 @@ module Squishling
           model: path || @model, provider: path ? overrides[:provider] : @provider,
           # merge, not Params.resolve: a nil at the method level must still unset the class's key.
           params: overrides[:params] ? (@params || {}).merge(overrides[:params]) : @params,
-          cache: overrides[:cache].nil? ? @cache : overrides[:cache],
+          cache: overrides[:cache].nil? ? @cache : overrides[:cache], code_fence: @code_fence,
           harness: overrides[:harness] || @harness, budget: @budget.merge(overrides[:budget])
         }
       end

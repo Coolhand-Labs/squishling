@@ -7,13 +7,15 @@ module Squishling
     # receiver: for a class whose constructor takes arguments.
     module Direct
       class << self
-        # The messages squish_validate and the output schema reject this reply with ([] when it would be accepted).
+        # The messages squish_validate and the output schema reject this reply with ([] when it would be accepted). A
+        # code fence is checked as the call's first declared step would (see CodeFence).
         def validate(klass, reply, method: :call, receiver: nil, args: [], **kwargs)
           definition = klass.squishling_definition(method)
           schema = definition.schema or raise SetupError, "#{definition.label} has no output_schema"
           inputs = definition.bind_arguments(args, kwargs)
           prompt = Invoker::Prompt.new(instructions: nil, schema:, input: nil, role: nil)
-          OutputCheck.new(definition, receiver || klass.new, inputs).call(reply, prompt).last.map(&:message)
+          checker = OutputCheck.new(definition, receiver || klass.new, inputs)
+          checker.call(reply, prompt, code_fence: first_step_code_fence(definition))[1].map(&:message)
         end
 
         # What squish_fallback returns for this error, typed like any result of the method.
@@ -36,6 +38,14 @@ module Squishling
             documents: prompt.documents,
             output_schema: prompt.schema.llm_schema["schema"],
             step: definition.escalation_path(receiver, inputs, advance: false).first }
+        end
+
+        private
+
+        # The code_fence setting of the first declared step, before any include_when: filtering or rotation (which run
+        # the developer's own code), over the method's.
+        def first_step_code_fence(definition)
+          CodeFence.resolve(definition.code_fence, definition.declared_path.first.first[:code_fence])
         end
       end
     end

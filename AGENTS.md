@@ -158,6 +158,15 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   every schema in the tree (not data under an extension keyword, `$comment`, or `default`) when the schema is built,
   so Ruby-only syntax is a `ConfigurationError` naming the schema path, never a first-response surprise. A pattern
   only a `$ref` into such data reaches is caught in `validator_for` instead, naming the pattern but not its path.
+- **A reply is JSON, and a code fence is opt-in.** A reply wrapped in a markdown code fence is invalid output
+  (`response was not valid JSON`), retried or escalated like any other. `code_fence: true` (an escalation step, then
+  `squish`, then `squishling`, then `config.default_code_fence`, the nearest declaration winning, `false` turning off an
+  inherited one) tolerates exactly one wrapper, `CodeFence::FENCED` (optional whitespace, a line of three backticks with an
+  optional `json`, the JSON, a line of three backticks, optional whitespace): text around it, another tag, or a second fence
+  is still invalid. It is never silent: a debug log line (no content, `Run#check_output`) and squawk's `code_fence:`
+  metadata say when one was let through, whether or not the reply then passed. `OutputCheck` takes the setting from the
+  step, so a stand-in (`Testing::Direct.validate`, the scripted adapter) must go through it rather than strip a fence
+  itself.
 - **The escalation decides attempts.** A level declares either `model:` (one attempt) or `escalation:` (ordered
   steps with `attempts:`, optionally explicit `priority:`, whose old name `order:` is deprecated); there is no
   separate retry count, and levels are never merged. Steps tied on priority are one tier that rotates per call
@@ -494,11 +503,11 @@ content parts they put in a message, and the built-in `Adapters::RubyLLM` and `A
 (`validate:` on a top-level `output_schema` field, with `Squishling::FieldValidation` for a prebuilt schema class
 to opt in, and `Schema#field_validators`; `squishling` — including its
 `model:`/`escalation:` (steps with `model:`, `attempts:`, `priority:`, `rotate:`, `provider:`, `adapter:`, `params:`,
-`cache:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/
+`cache:`, `code_fence:`, `forward_rejected:`, `retry_temperature:`, `include_when:`)/`provider:`/`params:`/`cache:`/`code_fence:`/
 `harness:` (`type:`, `compare:`, `judge:` (a step, plus `type: :chat | :judgment` and `min_confidence:`),
 `judge_instructions:`)/`append_to_purpose:`/`squawk:`/`squawk_on:` options — `purpose`, `append_to_purpose`,
 `output_schema`, `squish_when` (stackable; takes a block, guards, or `false`; `squish`'s `when:` takes one, an Array, or `false`),
-`Squishling::Guards` (`unrecognized_lines`, `unknown_keys`, `violates`, `unexpected_type`), `squish_context`, `squish` (including `validate:`/`cache:`/`harness:`/`squawk:`/
+`Squishling::Guards` (`unrecognized_lines`, `unknown_keys`, `violates`, `unexpected_type`), `squish_context`, `squish` (including `validate:`/`cache:`/`code_fence:`/`harness:`/`squawk:`/
 `squawk_on:`),
 `squish_validate` (including `both_paths:`), `squish_sanitize` (and `squish`'s `sanitize:`; a sanitizer is a callable taking the keywords `value:`,
 `path:` and `reject:`), `squish_fallback`, `squish_rescue` (`as:` and the
@@ -506,7 +515,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 (including
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`,
-`report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`, `failure_context`, `failure_context_max_result_chars`,
+`report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_code_fence`, `default_harness`, `validate_both_paths`, `failure_context`, `failure_context_max_result_chars`,
 `failure_context_max_messages`, `apprentice_report`,
 `apprentice_runner`, `apprentice_report_baseline_output`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
@@ -539,7 +548,7 @@ verification surface is public too: `Squishling.verify`/`verify!`/
 `Squishling.register_harness`/`harnesses`/`reset_harnesses!`, `Squishling::Harness::Base` (`option` and its types,
 `call(run, **options)`, `validate_options!`), the `Squishling::Run` primitives a harness gets (`receiver`, `inputs`,
 `label`, `steps`, `stages`, `stage`, `escalate`, `samples`, `judge`, `agree?`, `log`) with
-`Squishling::Judge::Verdict`, and the squawk `metadata` keys `role:`/`sample:`/`repeated:`/`stopped:`. The opt-in test
+`Squishling::Judge::Verdict`, and the squawk `metadata` keys `role:`/`sample:`/`repeated:`/`code_fence:`/`stopped:`. The opt-in test
 support is public too: `Squishling::Testing` (`install`, `forbid_provider_calls!`, `no_llm_call`, `reset!`,
 `stub_result`/`stub_error`, `validate`/`fallback_for`/`preview`, `valid_reply_for`/`invalid_reply_for`,
 `capture_squawk`/`with_squawk`, `disable_apprentice!`/`without_apprentice`/`capture_apprentice`/`with_apprentice` with

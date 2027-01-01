@@ -11,6 +11,7 @@ require_relative "squishling/failure_context"
 require_relative "squishling/configuration"
 require_relative "squishling/params"
 require_relative "squishling/cache"
+require_relative "squishling/code_fence"
 require_relative "squishling/named_registry"
 require_relative "squishling/secret"
 require_relative "squishling/concealed"
@@ -217,7 +218,7 @@ module Squishling
 
       # A redundant include in a subclass overrides nothing new: the superclass's own methods already won.
       Collisions.check!(base) unless base.superclass&.include?(Squishling)
-      base.extend(ClassMethods)
+      base.extend(ClassMethods, CodeFence::ClassMethods)
       # `result` is a convenience alias for squishling_result; a class that already has a `result` keeps it.
       base.include(ResultAlias) unless base.method_defined?(:result) || base.private_method_defined?(:result)
       base.send(:squishling_install_wrapper)

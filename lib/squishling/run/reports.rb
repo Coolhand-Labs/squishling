@@ -46,8 +46,8 @@ module Squishling
       # the error that ended it (nil when it was accepted), and what was asked. role is nil for escalation
       # attempts, :sample (with the sample's name) or :judge. reask is whether the attempt retried in the same chat,
       # repeated whether it sent back the reply the attempt before it was rejected for, and final whether no attempt
-      # follows it.
-      def squawk(prompt, path, attempt, response, error, sample: nil, reask: false, repeated: false,
+      # follows it. fenced is whether the reply came in a markdown code fence that code_fence: true let through.
+      def squawk(prompt, path, attempt, response, error, sample: nil, reask: false, repeated: false, fenced: false,
         final: attempt == path.size)
         return unless Squawk.report?(@definition.squawk_on, attempt, error, final)
 
@@ -56,17 +56,17 @@ module Squishling
 
         step = path[attempt - 1]
         metadata = squawk_metadata(
-          attempt:, attempts: path.size, final:, repeated:, model: response&.model || step.model,
+          attempt:, attempts: path.size, final:, repeated:, code_fence: fenced, model: response&.model || step.model,
           provider: step.provider, params: step.request_params(reask), input: prompt.input, response:,
           role: sample ? :sample : prompt.role, sample: sample&.name
         )
         deliver(sinks, output: response&.content, metadata:, error:)
       end
 
-      def squawk_metadata(attempt:, attempts:, final:, model:, input:, repeated: false, provider: nil, params: nil,
-        response: nil, role: nil, sample: nil, stopped: nil)
+      def squawk_metadata(attempt:, attempts:, final:, model:, input:, repeated: false, code_fence: false,
+        provider: nil, params: nil, response: nil, role: nil, sample: nil, stopped: nil)
         {
-          label:, attempt:, attempts:, final:, repeated:, model:, provider:, params:, input:,
+          label:, attempt:, attempts:, final:, repeated:, code_fence:, model:, provider:, params:, input:,
           usage: response&.usage, finish_reason: response&.finish_reason, role:, sample:, stopped:,
           call_id:, apprentice: @definition.apprentice_run, **@definition.experiment_tags
         }

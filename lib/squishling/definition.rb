@@ -21,9 +21,9 @@ module Squishling
     attr_reader :klass, :name, :call_context, :handed_off, :apprentice_run
 
     def initialize(klass:, name:, purpose: nil, append_to_purpose: nil, output_schema: nil, model: nil,
-      provider: nil, params: nil, cache: nil, harness: nil, guards: nil, fallback: nil, validator: nil,
-      sanitizer: nil, squawk: nil, squawk_on: nil, budget: nil, apprentice: nil, call_id: nil, call_context: {},
-      handed_off: false)
+      provider: nil, params: nil, cache: nil, code_fence: nil, harness: nil, guards: nil, fallback: nil,
+      validator: nil, sanitizer: nil, squawk: nil, squawk_on: nil, budget: nil, apprentice: nil, call_id: nil,
+      call_context: {}, handed_off: false)
       @klass = klass
       @name = name
       @purpose = purpose
@@ -33,6 +33,7 @@ module Squishling
       @provider = provider
       @params = params
       @cache = cache
+      @code_fence = code_fence
       @harness = harness
       @guards = guards
       @fallback = fallback
@@ -106,7 +107,7 @@ module Squishling
       else
         0
       end
-      ModelPath.steps(eligible, provider:, params:, cache:, turn:)
+      ModelPath.steps(eligible, provider:, params:, cache:, code_fence:, turn:)
     end
 
     # The steps and provider of the first level (method, class, or config) that declares a model or escalation, or
@@ -146,9 +147,12 @@ module Squishling
 
     # Prompt caching: false, or the options to ask the provider for (see Cache). The config default, overridden by the
     # class, then the method (and a squish! call).
-    def cache
-      Cache.resolve(Squishling.config.default_cache, klass.squishling_cache, @cache)
-    end
+    def cache = Cache.resolve(Squishling.config.default_cache, klass.squishling_cache, @cache)
+
+    # Whether a reply in a markdown code fence is accepted (see CodeFence): false unless the method, its class, or
+    # config.default_code_fence says true, the nearest declaration winning. An escalation step's own code_fence:
+    # replaces it for that step.
+    def code_fence = CodeFence.resolve(Squishling.config.default_code_fence, klass.squishling_code_fence, @code_fence)
 
     # The token limits of one call (see Budget): config defaults, overridden limit by limit by the class, then by the
     # method (and a squish! call).

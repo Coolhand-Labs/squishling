@@ -49,11 +49,19 @@ RSpec.describe Squishling::Testing::Adapter do
     end
 
     it "takes raw text, fenced JSON, and an empty response as the model's output" do
+      klass.squishling(code_fence: true)
       fake_squishling do |llm|
         llm.step(:any).reply("not json", "```json\n#{JSON.generate(answer)}\n```")
       end
 
       expect(klass.call(text: "x").score).to eq(3)
+    end
+
+    it "checks fenced JSON as the real call does: invalid output unless the class accepts a code fence" do
+      fake_squishling { |llm| llm.step(:any).reply("```json\n#{JSON.generate(answer)}\n```") }
+
+      expect { klass.call(text: "x") }
+        .to raise_error(Squishling::InvalidOutputError, /response was not valid JSON \(at line 1 column 1\)/)
     end
 
     it "treats nil as an empty response and reports it as invalid output" do

@@ -20,14 +20,14 @@ module Squishling
           sample.chat = nil
           sample.retry_reason = failure.message
           # A rate limit ends a sample at once: a sample is one model, and the same model would hit it again.
-          return Check.new(sample, nil, failure, false, last || failure.is_a?(RateLimitError))
+          return Check.new(sample, nil, failure, false, last || failure.is_a?(RateLimitError), false)
         end
 
-        result, errors = @output_check.call(response.content, @prompt)
+        result, errors, fenced = check_output(response, @prompt, stage[attempt - 1])
         if errors.empty?
           # A pair, since a valid result can be false or nil (a boolean or nullable schema).
           sample.accepted = [result, @client.origin_of(response)]
-          return Check.new(sample, response, nil, false, false)
+          return Check.new(sample, response, nil, false, false, fenced)
         end
 
         # A sample is one step (#samples refuses a stage that mixes them), so a repeat leaves nothing to move on to.
@@ -37,7 +37,7 @@ module Squishling
           sample.rejected = [response.content, invalid.errors]
           sample.retry_reason = rejection_reason(invalid.errors, response)
         end
-        Check.new(sample, response, invalid, repeated, last || repeated)
+        Check.new(sample, response, invalid, repeated, last || repeated, fenced)
       end
 
       # Reports a checked sample to squawk and the outer-loop agent. A rejected or failed sample is final when it is
@@ -49,7 +49,7 @@ module Squishling
         error = checked.error
         final = error ? checked.terminal || ending : attempt == stage.size
         squawk(@prompt, stage, attempt, checked.response, error, sample:, reask: sample.reask,
-          repeated: checked.repeated, final:)
+          repeated: checked.repeated, fenced: checked.fenced, final:)
         return unless error && checked.response
 
         report_rejection(checked.response, error, stage, attempt, role: :sample, sample: sample.name)

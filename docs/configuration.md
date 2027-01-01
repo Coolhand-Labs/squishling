@@ -36,6 +36,7 @@ end
 | `default_provider` | `nil` | The provider for `default_model`/`default_escalation` steps that don't name one. What it means depends on the adapter: RubyLLM needs it only for models missing from its registry (see below); the OpenAI-compatible adapter ignores it. |
 | `default_params` | `{}` | Generation params for every call (temperature, reasoning effort, top_p, …), overridable per class, per method, and per escalation step. See [Generation params](#generation-params). |
 | `default_cache` | `:system` | Asks the provider to cache the stable prompt on every request: `:system` (up to the end of the system prompt), `true` (up to the end of the whole request), `false`, or a Hash of options such as `{ scope: :system, ttl: "1h" }`. Overridable per class, per method, per escalation step, and per `squish!` call. See [Prompt caching](#prompt-caching). |
+| `default_code_fence` | `false` | Whether a reply wrapped in a markdown code fence (```` ```json ... ``` ````) is accepted. Off, a fenced reply is invalid output, retried or escalated like any other; `true` accepts exactly that one wrapper. Overridable per class, per method, and per escalation step. See [Code-fenced replies](#code-fenced-replies-code_fence). |
 | `default_max_total_output_tokens`, `default_max_total_input_tokens` | `nil` (no limit) | The most output (or input) tokens one call may use across all its requests; once reached, the call raises `BudgetExhaustedError` instead of making another attempt. Overridable per class (`squishling max_total_output_tokens: ...`), per method, and per `squish!` call. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 | `budget_counts_cache_reads` | `false` | Whether the input tokens a request reads from the provider's prompt cache count toward `max_total_input_tokens`. Off by default, since reads are cheap; tokens written to the cache always count. Global only. See [Capping a call's cost](failures.md#capping-a-calls-cost-token-budgets). |
 | `squawk` | `nil` | A callable run after every LLM attempt (see `squawk_on`), and once more when a token budget or a disagreement stops the call, with the raw output, for sending it to an error tracker or tracing tool. Also settable per class and per method. See [Observing every attempt](failures.md#observing-every-attempt-squawk). |
@@ -92,6 +93,7 @@ Each step is a model name, or a Hash with:
 | `adapter:` | `config.adapter` | The name of an adapter from `config.adapters` that makes this step's requests, so one escalation can mix adapters. See [Mixing adapters](adapters.md#mixing-adapters-in-one-escalation). |
 | `retry_temperature:` | none | A Numeric `temperature` for this step's retries in the same chat (not its first attempt), to nudge a model that keeps sending the same rejected reply. Don't use it on a step that sets `thinking`, since reasoning models reject `temperature`. |
 | `forward_rejected:` | `true` | Set `false` to start this step from the original input alone, without the previous step's rejected output and its errors (see below). |
+| `code_fence:` | the level's `code_fence:` | `true` accepts this model's reply in a markdown code fence, `false` refuses it, whatever the method, class, or configuration says (see [Code-fenced replies](#code-fenced-replies-code_fence)). Models differ in whether they fence, so it belongs to the step. |
 | `params:` | `{}` | [Generation params](#generation-params) for this step, merged over the class and method params key by key. |
 | `cache:` | the level's `cache:` | [Prompt caching](#prompt-caching) for this step: `false`, `true`, `:system`, or a Hash of options. It replaces the level's value, since caching behaves differently per model and provider. |
 
@@ -184,7 +186,7 @@ end
 Passing both `model:` and `escalation:` in one declaration raises `ConfigurationError`, and so does a list passed as
 `model:`. Across separate declarations (a reopened class, or two config assignments), the latest one wins.
 
-Consecutive attempts of the same step (same model, provider, adapter, params, `cache:`, `forward_rejected:`, and `retry_temperature:`, e.g. `attempts: 2`)
+Consecutive attempts of the same step (same model, provider, adapter, params, `cache:`, `code_fence:`, `forward_rejected:`, and `retry_temperature:`, e.g. `attempts: 2`)
 continue one conversation. Moving to a different step starts a fresh chat with the original input plus the previous
 output and why it was rejected, so no provider-specific history crosses providers. That rejected output is
 model-generated and is sent to the next step's provider, even when it is a different one, truncated to 4,000
@@ -353,9 +355,58 @@ squish!(cache: false, escalation: ["claude-opus-5-5"])            # one hand-off
 - **See whether it hits** in `cache_read_tokens` and `cache_write_tokens`: they are in `squawk`'s `usage` and on the
   [outer-loop agent](outer-loop-agents.md#what-yield-returns)'s `Usage` (nil when the provider reports none).
 
+## Code-fenced replies (`code_fence:`)
+
+A strict-schema reply is JSON and nothing else. A model that wraps it in a markdown code fence (```` ```json ... ``` ````)
+is ignoring the structured-output contract, so by default a fenced reply is **invalid output**: it fails with
+`response was not valid JSON (at line 1 column 1)`, goes back to the model with that message, and is retried or
+escalated like any other bad reply. It also shows in [`squawk`](failures.md#observing-every-attempt-squawk) as a
+rejection, instead of passing as a healthy call.
+
+`code_fence: true` accepts one form, and only that one: optional whitespace, a line of three backticks with an optional
+`json` after them, the JSON, a line of three backticks, optional whitespace. Text before or after the fence (`Here you
+go:`, `Hope that helps.`), another language tag (```` ```python ````), a second fence, or a fence that isn't closed is
+still invalid output. What is inside is then parsed and validated as strictly as an unfenced reply. It is a setting per
+model, class, method, or configuration, and `false` turns off what a level above says:
+
+```ruby
+Squishling.configure { |c| c.default_code_fence = true }          # every call (default: false)
+
+class TicketTriager
+  include Squishling
+
+  squishling escalation: [
+    { model: "llama-3.3-70b", provider: :openai, code_fence: true },   # this local model fences its replies
+    "claude-sonnet-5-5"                                                # this one answers bare, and is held to it
+  ]
+
+  squish :summarize, code_fence: true do                           # one method
+    string :summary
+  end
+end
+
+class StrictTriager < TicketTriager
+  squishling code_fence: false                                     # this class and its subclasses, whatever the config says
+end
+```
+
+The most specific level that declares it wins: the escalation step, then the method, then the class (subclasses
+inherit it), then `default_code_fence`. A `squish!` call keeps the setting of the method it is in, and its own
+`escalation:` steps can set `code_fence:`.
+
+Turn it on for a model or server with no native structured output: an [OpenAI-compatible adapter](adapters.md) on
+`structured_output: :json_object` or `:none` (the schema is then only in the prompt), or a small local model that wraps
+JSON out of habit. With `:json_schema` structured output the provider returns bare JSON, and you should leave it off.
+
+Where a fence is accepted, it is visible so a team can see how often a model does it: the debug line
+`[Squishling] Class#method <model> replied in a code fence, which code_fence: true accepts` goes to `config.logger`
+(never the reply), and `squawk`'s `metadata[:code_fence]` is `true` for that attempt (and `false` otherwise), also when
+the fenced reply was then rejected for another reason. `Squishling::Testing.validate` and the scripted replies of the
+[test helpers](testing.md) use the same check, so a fenced reply in a test is invalid unless the class accepts it.
+
 ## Inheritance
 
-Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, token budgets (limit by limit), purpose, output schema,
+Subclasses inherit the model or escalation and its provider (as a pair), harness, generation params (merged key by key), prompt caching, `code_fence:`, token budgets (limit by limit), purpose, output schema,
 `squish_when` guards, `squish_context` names, `squish_validate` (and its `both_paths:` scope), `squish_failure_context`, `squish_fallback`, every `squish_rescue` declaration,
 [`apprentice_mode:`](apprentice.md), [`call_id:`](outer-loop-agents.md#declaring-the-call-id), and every `squish` declaration.
 Overrides in a subclass, including
@@ -369,4 +420,5 @@ overridden methods, are routed the same way.
 Inside a squished method, `squish!` sends the call to the LLM with its own `purpose:`,
 `append_to_purpose:`, `context:`, `model:` or `escalation:` (with `provider:`), `params:`, `cache:`, `harness:`, and
 `max_total_output_tokens:`/`max_total_input_tokens:`. Each layers over the method and class
-settings the same way they layer over each other. See [Handing off to the LLM](routing.md#handing-off-to-the-llm-with-squish).
+settings the same way they layer over each other. (`code_fence:` is not one of them: a hand-off keeps the method's
+setting, and a step in its `escalation:` can set its own.) See [Handing off to the LLM](routing.md#handing-off-to-the-llm-with-squish).
