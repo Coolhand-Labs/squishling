@@ -69,7 +69,7 @@ module Squishling
     attr_reader :result_class
 
     def initialize(raw)
-      hash = self.class.jsonify(to_hash(raw))
+      hash = Structure.jsonify(to_hash(raw))
       wrapped = wrapped?(hash)
       body = wrapped ? hash["schema"] : hash
 
