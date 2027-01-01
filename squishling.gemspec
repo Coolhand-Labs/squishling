@@ -41,6 +41,8 @@ Gem::Specification.new do |spec|
   end
   spec.require_paths = ["lib"]
 
+  # json 3.0 is the first release whose parser rejects a duplicate object key by default (see AGENTS.md).
+  spec.add_dependency "json", ">= 3.0"
   spec.add_dependency "json_schemer", "~> 2.0"
   spec.add_dependency "schematist", "~> 1.1"
 

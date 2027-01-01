@@ -2,6 +2,7 @@ PATH
   remote: .
   specs:
     squishling (0.11.1)
+      json (>= 3.0)
       json_schemer (~> 2.0)
       schematist (~> 1.1)
 
