@@ -33,8 +33,13 @@ module Squishling
     UNION_KEYWORDS = %w[anyOf oneOf].freeze
     # How json_schemer reads `pattern`: as ECMA-262, which JSON Schema specifies, so `^` and `$` anchor the whole
     # string. Its default is Ruby's own regexp, whose `^` and `$` match at every line, so a reply of "ok\nrm -rf /"
-    # would pass `^[a-z]+$`.
-    REGEXP_RESOLVER = "ecma"
+    # would pass `^[a-z]+$`. Each pattern is compiled with a timeout (see Patterns.resolve), since a backreference can
+    # make Ruby match in exponential time on a hostile reply.
+    REGEXP_RESOLVER = ->(pattern) { Patterns.resolve(pattern) }
+    # What #validate reports when a pattern ran out of time: the output can't be checked, so it is invalid. It names
+    # neither the pattern nor the output.
+    PATTERN_TIMEOUT_MESSAGE = "a pattern in the schema took too long to check against this output, so the output " \
+                              "is refused; reply with a shorter, simpler value"
     # Keywords that only hold schemas for a $ref to point at.
     DEFINITIONS_KEYWORDS = %w[$defs definitions].freeze
 
@@ -109,7 +114,7 @@ module Squishling
     POINTER_LIMIT = 100
 
     def validate(data)
-      errors = @validator.validate(data).map { |error| readable(error) }
+      errors = checked(data)
       # A raw Hash schema's type can be a union that includes "object" (a bare `properties` is refused at build);
       # the typed result is built from a Hash, so anything else is invalid output rather than a NoMethodError.
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
@@ -156,6 +161,14 @@ module Squishling
     end
 
     private
+
+    # The errors of data against the schema. A pattern that runs out of time (Regexp::TimeoutError, which json_schemer
+    # lets through) fails closed as one error, never an exception and never a pass.
+    def checked(data)
+      @validator.validate(data).map { |error| readable(error) }
+    rescue Regexp::TimeoutError
+      [PATTERN_TIMEOUT_MESSAGE]
+    end
 
     def overridden_by(override, label)
       redeclared = Schema.for(override)

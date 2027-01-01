@@ -253,6 +253,116 @@ RSpec.describe Squishling::Schema::Patterns do
     end
   end
 
+  describe "a pattern that runs out of time" do
+    # A backreference defeats Ruby's memoized matching: against this reply it takes exponential time.
+    let(:backtracking) { "^((a+)+)\\2$" }
+    let(:hostile) { "#{'a' * 40}!" }
+    let(:timed_out) { Squishling::Schema::PATTERN_TIMEOUT_MESSAGE }
+
+    before { stub_const("Squishling::Guards::MATCH_TIMEOUT", 0.05) }
+
+    def refused(raw, data)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      errors = schema_for(raw).validate(data)
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 2
+      errors
+    end
+
+    it "is refused as an error, not raised, for a pattern" do
+      raw = with_property({ "type" => "string", "pattern" => backtracking })
+
+      expect(refused(raw, { "v" => hostile })).to eq([timed_out])
+    end
+
+    it "is refused for a patternProperties key" do
+      raw = with_property({ "type" => "object", "patternProperties" => { backtracking => { "type" => "string" } } })
+
+      expect(refused(raw, { "v" => { hostile => "x" } })).to eq([timed_out])
+    end
+
+    it "is refused for a pattern a $ref leads to" do
+      shared = { "s" => { "type" => "string", "pattern" => backtracking } }
+      raw = with_property({ "$ref" => "#/$defs/s" }, "$defs" => shared)
+
+      expect(refused(raw, { "v" => hostile })).to eq([timed_out])
+    end
+
+    it "is refused in the local-only if/then and dependentSchemas" do
+      two = { "type" => "object", "required" => %w[v w], "additionalProperties" => false,
+              "properties" => { "v" => { "type" => "string" }, "w" => { "type" => "string" } } }
+      checks_w = { "properties" => { "w" => { "pattern" => backtracking } } }
+      conditional = two.merge("if" => checks_w, "then" => { "required" => ["v"] })
+      dependent = two.merge("dependentSchemas" => { "v" => checks_w })
+
+      expect(refused(conditional, { "v" => "ok", "w" => hostile })).to eq([timed_out])
+      expect(refused(dependent, { "v" => "ok", "w" => hostile })).to eq([timed_out])
+      expect(schema_for(dependent).validate({ "v" => "ok", "w" => "aa" })).to be_empty
+    end
+
+    it "names neither the reply nor the pattern" do
+      raw = with_property({ "type" => "string", "pattern" => backtracking })
+
+      expect(refused(raw, { "v" => hostile }).join).not_to include(hostile, backtracking)
+    end
+
+    it "validates an ordinary reply to the same pattern" do
+      raw = with_property({ "type" => "string", "pattern" => backtracking })
+
+      expect(schema_for(raw).validate({ "v" => "aa" })).to be_empty
+      expect(schema_for(raw).validate({ "v" => "b" })).not_to be_empty
+    end
+
+    it "ends a typed call as InvalidOutputError, with the reply out of the message" do
+      raw = with_property({ "type" => "string", "pattern" => backtracking })
+      klass = Class.new do
+        include Squishling
+
+        squishling escalation: [{ model: "small", attempts: 1 }]
+        purpose "Name the page."
+        output_schema raw
+      end
+      fake_squishling { |llm| llm.step(:any).reply({ "v" => hostile }) }
+
+      expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError) { |error|
+        expect(error.message).not_to include(hostile)
+      }
+    end
+
+    it "uses Guards::MATCH_TIMEOUT, or the app's shorter Regexp.timeout" do
+      stub_const("Squishling::Guards::MATCH_TIMEOUT", 0.7)
+      expect(Squishling::Schema::Patterns.resolve("^a+$").timeout).to eq(0.7)
+
+      allow(Regexp).to receive(:timeout).and_return(0.2)
+      expect(Squishling::Schema::Patterns.resolve("^a+$").timeout).to eq(0.2)
+    end
+
+    it "resolves one Regexp per pattern and timeout, on any thread" do
+      resolved = Array.new(4) { Thread.new { Squishling::Schema::Patterns.resolve("^cached$") } }.map(&:value)
+
+      expect(resolved.uniq(&:object_id).size).to eq(1)
+      expect(Squishling::Schema::Patterns.resolve("^cached$")).to equal(resolved.first)
+    end
+
+    it "keeps ECMA-262 semantics through the resolver" do
+      regexp = Squishling::Schema::REGEXP_RESOLVER.call("^[a-z]+$")
+
+      expect(regexp).to match("ok")
+      expect(regexp).not_to match("ok\nrm -rf /")
+      expect(regexp).not_to match("ok\n")
+    end
+  end
+
+  describe "a pattern that runs out of time, with the default timeout" do
+    it "is refused after Guards::MATCH_TIMEOUT" do
+      raw = with_property({ "type" => "string", "pattern" => "^((a+)+)\\2$" })
+
+      errors = schema_for(raw).validate({ "v" => "#{'a' * 40}!" })
+
+      expect(Squishling::Guards::MATCH_TIMEOUT).to eq(1.0)
+      expect(errors).to eq([Squishling::Schema::PATTERN_TIMEOUT_MESSAGE])
+    end
+  end
+
   describe "the schemas Schematist builds" do
     it "validates a pattern the DSL emits with whole-string anchors" do
       klass = Class.new do
