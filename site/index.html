@@ -229,7 +229,15 @@
   .starbtn b { font-weight: 600; color: var(--muted); border-left: 1px solid var(--line); padding-left: 0.45rem; }
   .langbtns { display: flex; flex-wrap: nowrap; gap: 0.4rem; overflow-x: auto; scrollbar-width: none; }
   .langbtns::-webkit-scrollbar { display: none; }
-  .langbtns button { flex: none; white-space: nowrap; font: inherit; font-size: 0.85rem; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem; }
+  .langbtns button { flex: none; display: inline-flex; align-items: center; gap: 0.45rem; white-space: nowrap; font: inherit; font-size: 0.85rem; line-height: 1.2; cursor: pointer; background: transparent; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem 0.3rem 0.7rem; }
+  .langbtns button svg { flex: none; width: 1rem; height: 1rem; }
+  /* Only the active language shows its name; the others are icon-only until clicked (aria-label/title carry the name). */
+  .langbtns button[aria-pressed="false"] { padding: 0.3rem; }
+  .langbtns button[aria-pressed="false"] .lbl { display: none; }
+  /* Squish on click: the language buttons and any .cta that jumps to an #anchor. .langbtns clips overflow (it scrolls sideways), so it gets spare room for the overshoot. */
+  .langbtns { padding: 0.4rem 0.3rem; margin: -0.4rem -0.3rem; }
+  @keyframes squish { 0% { transform: scale(1, 1); } 30% { transform: scale(1.18, 0.8); } 60% { transform: scale(0.95, 1.08); } 100% { transform: scale(1, 1); } }
+  @media (prefers-reduced-motion: no-preference) { .squish { animation: squish 0.38s ease-out; transform-origin: center bottom; } }
   .langbtns button small { color: var(--muted); font-size: 0.72rem; }
   .langbtns button:hover { border-color: var(--accent); }
   .langbtns button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
@@ -255,13 +263,14 @@
 <body data-lang="ruby">
 <nav class="langbar" aria-label="Site header">
   <a class="brand" href="#top" aria-label="Squishling, back to the top"><img src="img/squishling-logo.webp" width="121" height="34" alt="Squishling"></a>
+  <!-- Language icons: paths from simple-icons (CC0). The logos are trademarks of their respective owners. -->
   <div class="langbtns" role="group" aria-label="Language">
-    <button type="button" data-lang="ruby" aria-pressed="true">Ruby <small>v0.11.1</small></button>
-    <button type="button" data-lang="java" aria-pressed="false">Java <small>(proposed)</small></button>
-    <button type="button" data-lang="csharp" aria-pressed="false">C# <small>(proposed)</small></button>
-    <button type="button" data-lang="python" aria-pressed="false">Python <small>(proposed)</small></button>
-    <button type="button" data-lang="typescript" aria-pressed="false">JS/TS <small>(proposed)</small></button>
-    <button type="button" data-lang="swift" aria-pressed="false">Swift <small>(proposed)</small></button>
+    <button type="button" data-lang="ruby" aria-pressed="true" aria-label="Ruby v0.11.1" title="Ruby v0.11.1"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20.156.083c3.033.525 3.893 2.598 3.829 4.77L24 4.822 22.635 22.71 4.89 23.926h.016C3.433 23.864.15 23.729 0 19.139l1.645-3 2.819 6.586.503 1.172 2.805-9.144-.03.007.016-.03 9.255 2.956-1.396-5.431-.99-3.9 8.82-.569-.615-.51L16.5 2.114 20.159.073l-.003.01zM0 19.089zM5.13 5.073c3.561-3.533 8.157-5.621 9.922-3.84 1.762 1.777-.105 6.105-3.673 9.636-3.563 3.532-8.103 5.734-9.864 3.957-1.766-1.777.045-6.217 3.612-9.75l.003-.003z"/></svg><span class="lbl">Ruby <small>v0.11.1</small></span></button>
+    <button type="button" data-lang="java" aria-pressed="false" aria-label="Java (proposed)" title="Java (proposed)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8.851 18.56s-.917.534.653.714c1.902.218 2.874.187 4.969-.211 0 0 .552.346 1.321.646-4.699 2.013-10.633-.118-6.943-1.149M8.276 15.933s-1.028.761.542.924c2.032.209 3.636.227 6.413-.308 0 0 .384.389.987.602-5.679 1.661-12.007.13-7.942-1.218M13.116 11.475c1.158 1.333-.304 2.533-.304 2.533s2.939-1.518 1.589-3.418c-1.261-1.772-2.228-2.652 3.007-5.688 0-.001-8.216 2.051-4.292 6.573M19.33 20.504s.679.559-.747.991c-2.712.822-11.288 1.069-13.669.033-.856-.373.75-.89 1.254-.998.527-.114.828-.093.828-.093-.953-.671-6.156 1.317-2.643 1.887 9.58 1.553 17.462-.7 14.977-1.82M9.292 13.21s-4.362 1.036-1.544 1.412c1.189.159 3.561.123 5.77-.062 1.806-.152 3.618-.477 3.618-.477s-.637.272-1.098.587c-4.429 1.165-12.986.623-10.522-.568 2.082-1.006 3.776-.892 3.776-.892M17.116 17.584c4.503-2.34 2.421-4.589.968-4.285-.355.074-.515.138-.515.138s.132-.207.385-.297c2.875-1.011 5.086 2.981-.928 4.562 0-.001.07-.062.09-.118M14.401 0s2.494 2.494-2.365 6.33c-3.896 3.077-.888 4.832-.001 6.836-2.274-2.053-3.943-3.858-2.824-5.539 1.644-2.469 6.197-3.665 5.19-7.627M9.734 23.924c4.322.277 10.959-.153 11.116-2.198 0 0-.302.775-3.572 1.391-3.688.694-8.239.613-10.937.168 0-.001.553.457 3.393.639"/></svg><span class="lbl">Java <small>(proposed)</small></span></button>
+    <button type="button" data-lang="csharp" aria-pressed="false" aria-label="C# (proposed)" title="C# (proposed)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M1.194 7.543v8.913c0 1.103.588 2.122 1.544 2.674l7.718 4.456a3.086 3.086 0 0 0 3.088 0l7.718-4.456a3.087 3.087 0 0 0 1.544-2.674V7.543a3.084 3.084 0 0 0-1.544-2.673L13.544.414a3.086 3.086 0 0 0-3.088 0L2.738 4.87a3.085 3.085 0 0 0-1.544 2.673Zm5.403 2.914v3.087a.77.77 0 0 0 .772.772.773.773 0 0 0 .772-.772.773.773 0 0 1 1.317-.546.775.775 0 0 1 .226.546 2.314 2.314 0 1 1-4.631 0v-3.087c0-.615.244-1.203.679-1.637a2.312 2.312 0 0 1 3.274 0c.434.434.678 1.023.678 1.637a.769.769 0 0 1-.226.545.767.767 0 0 1-1.091 0 .77.77 0 0 1-.226-.545.77.77 0 0 0-.772-.772.771.771 0 0 0-.772.772Zm12.35 3.087a.77.77 0 0 1-.772.772h-.772v.772a.773.773 0 0 1-1.544 0v-.772h-1.544v.772a.773.773 0 0 1-1.317.546.775.775 0 0 1-.226-.546v-.772H12a.771.771 0 1 1 0-1.544h.772v-1.543H12a.77.77 0 1 1 0-1.544h.772v-.772a.773.773 0 0 1 1.317-.546.775.775 0 0 1 .226.546v.772h1.544v-.772a.773.773 0 0 1 1.544 0v.772h.772a.772.772 0 0 1 0 1.544h-.772v1.543h.772a.776.776 0 0 1 .772.772Zm-3.088-2.315h-1.544v1.543h1.544v-1.543Z"/></svg><span class="lbl">C# <small>(proposed)</small></span></button>
+    <button type="button" data-lang="python" aria-pressed="false" aria-label="Python (proposed)" title="Python (proposed)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11.858 0c-.978.005-1.913.088-2.736.234C6.7.662 6.26 1.558 6.26 3.21v2.182h5.725v.727H4.111c-1.664 0-3.121 1-3.577 2.903-.526 2.181-.549 3.542 0 5.82.407 1.694 1.379 2.902 3.043 2.902h1.969v-2.616c0-1.89 1.635-3.557 3.576-3.557h5.72c1.591 0 2.862-1.31 2.862-2.91v-5.45c0-1.553-1.309-2.718-2.863-2.977A18 18 0 0 0 11.858 0M8.762 1.755c.591 0 1.074.491 1.074 1.095 0 .601-.483 1.087-1.074 1.087A1.08 1.08 0 0 1 7.688 2.85c0-.604.48-1.095 1.074-1.095m9.656 4.364v2.543c0 1.971-1.671 3.63-3.577 3.63H9.122c-1.566 0-2.862 1.34-2.862 2.91v5.452c0 1.551 1.349 2.464 2.862 2.91 1.813.532 3.55.628 5.72 0 1.44-.418 2.862-1.258 2.862-2.91V18.47h-5.719v-.727h8.582c1.664 0 2.284-1.16 2.862-2.903.598-1.793.573-3.518 0-5.819-.41-1.656-1.196-2.903-2.862-2.903zm-3.216 13.807a1.08 1.08 0 0 1 1.074 1.088c0 .604-.48 1.094-1.074 1.094-.592 0-1.075-.49-1.075-1.094 0-.601.483-1.088 1.075-1.088"/></svg><span class="lbl">Python <small>(proposed)</small></span></button>
+    <button type="button" data-lang="typescript" aria-pressed="false" aria-label="JS/TS (proposed)" title="JS/TS (proposed)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M1.125 0C.502 0 0 .502 0 1.125v21.75C0 23.498.502 24 1.125 24h21.75c.623 0 1.125-.502 1.125-1.125V1.125C24 .502 23.498 0 22.875 0zm17.363 9.75c.612 0 1.154.037 1.627.111a6.38 6.38 0 0 1 1.306.34v2.458a3.95 3.95 0 0 0-.643-.361 5.093 5.093 0 0 0-.717-.26 5.453 5.453 0 0 0-1.426-.2c-.3 0-.573.028-.819.086a2.1 2.1 0 0 0-.623.242c-.17.104-.3.229-.393.374a.888.888 0 0 0-.14.49c0 .196.053.373.156.529.104.156.252.304.443.444s.423.276.696.41c.273.135.582.274.926.416.47.197.892.407 1.266.628.374.222.695.473.963.753.268.279.472.598.614.957.142.359.214.776.214 1.253 0 .657-.125 1.21-.373 1.656a3.033 3.033 0 0 1-1.012 1.085 4.38 4.38 0 0 1-1.487.596c-.566.12-1.163.18-1.79.18a9.916 9.916 0 0 1-1.84-.164 5.544 5.544 0 0 1-1.512-.493v-2.63a5.033 5.033 0 0 0 3.237 1.2c.333 0 .624-.03.872-.09.249-.06.456-.144.623-.25.166-.108.29-.234.373-.38a1.023 1.023 0 0 0-.074-1.089 2.12 2.12 0 0 0-.537-.5 5.597 5.597 0 0 0-.807-.444 27.72 27.72 0 0 0-1.007-.436c-.918-.383-1.602-.852-2.053-1.405-.45-.553-.676-1.222-.676-2.005 0-.614.123-1.141.369-1.582.246-.441.58-.804 1.004-1.089a4.494 4.494 0 0 1 1.47-.629 7.536 7.536 0 0 1 1.77-.201zm-15.113.188h9.563v2.166H9.506v9.646H6.789v-9.646H3.375z"/></svg><span class="lbl">JS/TS <small>(proposed)</small></span></button>
+    <button type="button" data-lang="swift" aria-pressed="false" aria-label="Swift (proposed)" title="Swift (proposed)"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M7.508 0c-.287 0-.573 0-.86.002-.241.002-.483.003-.724.01-.132.003-.263.009-.395.015A9.154 9.154 0 0 0 4.348.15 5.492 5.492 0 0 0 2.85.645 5.04 5.04 0 0 0 .645 2.848c-.245.48-.4.972-.495 1.5-.093.52-.122 1.05-.136 1.576a35.2 35.2 0 0 0-.012.724C0 6.935 0 7.221 0 7.508v8.984c0 .287 0 .575.002.862.002.24.005.481.012.722.014.526.043 1.057.136 1.576.095.528.25 1.02.495 1.5a5.03 5.03 0 0 0 2.205 2.203c.48.244.97.4 1.498.495.52.093 1.05.124 1.576.138.241.007.483.009.724.01.287.002.573.002.86.002h8.984c.287 0 .573 0 .86-.002.241-.001.483-.003.724-.01a10.523 10.523 0 0 0 1.578-.138 5.322 5.322 0 0 0 1.498-.495 5.035 5.035 0 0 0 2.203-2.203c.245-.48.4-.972.495-1.5.093-.52.124-1.05.138-1.576.007-.241.009-.481.01-.722.002-.287.002-.575.002-.862V7.508c0-.287 0-.573-.002-.86a33.662 33.662 0 0 0-.01-.724 10.5 10.5 0 0 0-.138-1.576 5.328 5.328 0 0 0-.495-1.5A5.039 5.039 0 0 0 21.152.645 5.32 5.32 0 0 0 19.654.15a10.493 10.493 0 0 0-1.578-.138 34.98 34.98 0 0 0-.722-.01C17.067 0 16.779 0 16.492 0H7.508zm6.035 3.41c4.114 2.47 6.545 7.162 5.549 11.131-.024.093-.05.181-.076.272l.002.001c2.062 2.538 1.5 5.258 1.236 4.745-1.072-2.086-3.066-1.568-4.088-1.043a6.803 6.803 0 0 1-.281.158l-.02.012-.002.002c-2.115 1.123-4.957 1.205-7.812-.022a12.568 12.568 0 0 1-5.64-4.838c.649.48 1.35.902 2.097 1.252 3.019 1.414 6.051 1.311 8.197-.002C9.651 12.73 7.101 9.67 5.146 7.191a10.628 10.628 0 0 1-1.005-1.384c2.34 2.142 6.038 4.83 7.365 5.576C8.69 8.408 6.208 4.743 6.324 4.86c4.436 4.47 8.528 6.996 8.528 6.996.154.085.27.154.36.213.085-.215.16-.437.224-.668.708-2.588-.09-5.548-1.893-7.992z"/></svg><span class="lbl">Swift <small>(proposed)</small></span></button>
   </div>
   <a class="starbtn" id="starBtn" href="https://github.com/Coolhand-Labs/squishling" rel="noopener" aria-label="Star Squishling on GitHub"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 .25l2.3 4.66 5.14.75-3.72 3.62.88 5.12L8 12.99l-4.6 2.41.88-5.12L.56 5.66l5.14-.75z"/></svg><span>Star</span><b id="starCount" hidden></b></a>
 </nav>
@@ -1402,7 +1411,12 @@ gem "squishling"</code></pre>
   var kicker = document.querySelector('#latest-release .kicker');
   var ver = kicker && kicker.textContent.match(/v\d+\.\d+\.\d+/);
   var rubySmall = document.querySelector('.langbtns button[data-lang="ruby"] small');
-  if (ver && rubySmall) rubySmall.textContent = ver[0];
+  if (ver && rubySmall) {
+    rubySmall.textContent = ver[0];
+    var rubyBtn = rubySmall.closest('button');
+    rubyBtn.setAttribute('aria-label', 'Ruby ' + ver[0]);
+    rubyBtn.title = 'Ruby ' + ver[0];
+  }
 
   var ORIG_TITLE = document.title;
   var ogTitle = document.querySelector('meta[property="og:title"]');
@@ -1468,6 +1482,17 @@ gem "squishling"</code></pre>
   var wanted = new URL(window.location.href).searchParams.get('lang');
   if (!wanted) { try { wanted = localStorage.getItem('sq_lang'); } catch (e) { wanted = null; } }
   if (wanted && wanted !== 'ruby' && has(META, wanted)) apply(wanted);
+})();
+
+(function () {
+  // Squish the button that was clicked: the language buttons and any .cta that jumps to an #anchor (not the GitHub links).
+  var SQUISHABLE = '.langbtns button, a.cta[href^="#"]';
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest(SQUISHABLE);
+    if (!el) return;
+    el.classList.remove('squish'); void el.offsetWidth; el.classList.add('squish'); // restart the animation on every click
+  });
+  document.addEventListener('animationend', function (e) { if (e.animationName === 'squish') e.target.classList.remove('squish'); });
 })();
 
 (function () {
