@@ -480,6 +480,42 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   `config.apprentice_enabled`, and `with_apprentice` listens through `config.apprentice_listener` (Testing only),
   told after the class's own report hook, never instead of it.
 
+## Input handling (LangSec)
+
+Squishling follows [language-theoretic security](https://langsec.org) (LangSec) wherever it reads text it doesn't
+control: a model's reply, a provider's response or error body, and configuration. The rationale, what is
+enforced where, and the known exceptions are in [`docs/security.md`](docs/security.md). Flag any change that breaks one
+of these, same as a design invariant. Where the code doesn't meet a rule yet, the gap is a tracked issue in that doc's
+"Limits and known exceptions" table, and closing it is a welcome change, not a violation:
+
+- **Recognize fully, then process.** Text is parsed, validated against the schema, and typed (`OutputCheck`, `Schema`)
+  before any developer code (`squish_validate`, field `validate:` rules, a hardened-path comparison) sees it. No
+  shotgun parsers: never validate and act in one pass, and never act on a partly checked value.
+- **Model text is data, never code.** No `eval`, `instance_eval`, `class_eval`, `constantize`/`const_get`,
+  `Marshal.load`, or `YAML.load` on text from a reply, a provider, or the environment. The only dynamic evaluation in
+  `lib/` is the developer's own DSL blocks and procs, named in `docs/security.md`.
+- **Reject, don't repair.** Anything outside the documented grammar is invalid output, not fixed up. A leniency (for
+  example tolerating a markdown code fence) is opt-in, off by default, visible when used, and listed under
+  "Limits and known exceptions" in `docs/security.md`.
+- **One reading of the bytes.** No parser differentials: between the hardened and LLM paths, between `json` versions
+  (a behavior the schema relies on is pinned by the gemspec and a spec), or between the schema sent to a provider and
+  the one checked locally. A new parser, normalizer, or schema keyword gets a spec showing both readers agree.
+- **Bound every recognizer.** Size, nesting depth, and time (a regexp that runs on untrusted text carries a timeout);
+  when a bound is hit the call fails closed, as invalid output or a non-retried error that names the limit.
+- **Least power.** Use the weakest grammar that says what is needed (strict JSON Schema, not free text or a
+  programmable format). A keyword, option, or hook that would widen what can be accepted needs a reason.
+- **Errors carry positions and schema paths, never values** (see the output invariant above). A new message,
+  log line, or error `cause` from text we read follows the same rule.
+- **Say where new input is recognized.** A change that accepts untrusted text somewhere new (an adapter, a
+  `to_squishling` hook, an environment variable) states the grammar it accepts and where it is recognized, in the PR
+  description.
+- **Keep the doc true.** A change to what is recognized, tolerated, or bounded updates `docs/security.md` in the same PR,
+  and a known gap is tracked as a GitHub issue that the doc links.
+
+The limit is stated, not hidden: a reply can satisfy the schema and still carry an injected instruction in a free-text
+field, and the provider's model is the consumer of everything Squishling sends. Don't claim the output schema makes
+either safe.
+
 ## Public API
 
 The public surface is `Squishling.configure`/`config`/`reset_config!`, the adapter plugin point (`config.adapter` (an adapter, or a list of candidates), the `SQUISHLING_ADAPTER` environment variable,

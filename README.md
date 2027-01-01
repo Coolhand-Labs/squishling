@@ -268,6 +268,8 @@ sees it right where the value goes, and the purpose stays short and about the go
   the `squawk` hook, your own outer-loop agent, or OpenTelemetry
 - [Outer-loop agents](docs/outer-loop-agents.md): wrap every provider request, and the built-in [Coolhand Labs](docs/coolhand.md) outer-loop agent
   that files each call under its workload and template
+- [Security](docs/security.md): how Squishling recognizes model output before using it (LangSec), what it bounds, and
+  what it can't promise
 - [Testing](docs/testing.md): `require "squishling/testing"`: a scripted adapter, call assertions, result and error
   stubs, and schema-driven fixtures, for Minitest and RSpec
 - [Language specs (proposed)](docs/spec/README.md): the Ruby DSL as a reference spec, and design specs for Java, C#, Python,

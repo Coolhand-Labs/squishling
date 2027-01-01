@@ -18,3 +18,7 @@ Instead, report vulnerabilities privately using one of the following:
 Please include a description of the vulnerability, steps to reproduce, and the impact you believe
 it has. We aim to acknowledge reports within 3 business days and to provide a fix or mitigation
 plan within 30 days, depending on severity.
+
+## Design
+
+How Squishling handles untrusted input and output, and its known limits, is in [docs/security.md](docs/security.md).

@@ -824,6 +824,28 @@ ChartReader.call(chart: params[:upload]) # a PDF, a photo, an HL7 file</code></p
   <div class="lang-note" data-note="note_files" hidden></div>
 </section>
 
+<section id="security" data-toc="Security">
+  <p class="kicker">Trust the type, not the model</p>
+  <h2>Read the reply like untrusted input. Because it is.</h2>
+  <p>A model's answer is text from outside your process. Squishling follows
+  <a href="https://langsec.org" rel="noopener">language-theoretic security</a>: say exactly what an acceptable answer
+  looks like, check the whole reply against that before anything uses it, and turn away the rest. Your code only ever
+  sees a value that already passed.</p>
+  <div class="cols three">
+    <div class="card"><h3>Recognized before used</h3><p>Parse, validate against a strict schema, then build the typed result.
+    Only then do your <code data-n="squish_validate">squish_validate</code> rules run. A reply that doesn't fit is
+    retried or escalated, not patched up (one documented exception: a code fence).</p></div>
+    <div class="card"><h3>Data, never code</h3><p>Nothing a model or provider sends back is evaluated. It is checked as data against a schema where every key is
+    required and no extra keys are allowed.</p></div>
+    <div class="card"><h3>Bounded and fail-closed</h3><p>Response size and time (on the built-in adapter), nesting, guard patterns and token budgets can all be
+    limited. Hit one and the call stops or goes to the model. Errors name a position, not the value.</p></div>
+  </div>
+  <p class="note">The honest limit: a reply can fit the schema and still carry a hostile string in a free-text field, and the
+  model reading your input has no grammar to enforce. Squishling narrows prompt injection; it can't prevent it. The
+  <a href="https://github.com/Coolhand-Labs/squishling/blob/main/docs/security.md" rel="noopener">security guide</a>
+  lists every known exception and maps Squishling to the OWASP Top 10 for LLM Applications.</p>
+</section>
+
 <section id="apprentice" data-toc="Prove it first">
   <p class="kicker">Before you switch</p>
   <h2>Let the model shadow your <span data-w="lang">Ruby</span> first</h2>
