@@ -261,4 +261,12 @@ lookbehind, and named groups are fine.) A schema that uses one raises a
 `ConfigurationError` that names the pattern and, almost always, its place in the schema (for example
 `#/properties/slug/pattern`) when it is built, so it also shows up in `Squishling.verify`, never on a call. Write the
 ECMA-262 form instead: `^`/`$` for `\A`/`\z`, `[0-9a-fA-F]` for `\h`, `\p{L}` or `[A-Za-z]` for `[[:alpha:]]`.
-Squishling applies no timeout to a pattern, so write ones that can't backtrack without bound.
+
+Every pattern also has a timeout. Ruby matches most patterns in linear time, but a backreference (`\1`) can make it
+exponential on a hostile reply, so a model (or text injected into its prompt) could otherwise hang your thread. A match
+gets `Squishling::Guards::MATCH_TIMEOUT` (1 second), or the app's `Regexp.timeout` when that is shorter (set it before
+the schema is first used), per pattern and string. One that runs out fails closed: the reply is invalid output (one
+error that says a pattern took too long, naming neither the pattern nor the reply), so it is retried or escalated like
+any other, never raised to your code and never accepted. It applies to `patternProperties` keys, to a `$ref`'d pattern,
+and to the local-only conditionals too. Still write patterns that can't backtrack without bound: the timeout limits the
+damage, it doesn't make a slow pattern fast.

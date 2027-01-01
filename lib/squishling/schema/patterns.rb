@@ -3,7 +3,7 @@
 module Squishling
   class Schema
     # Checks every `pattern` and `patternProperties` key of a JSON Schema against ECMA-262 syntax, the one JSON Schema
-    # specifies, which json_schemer applies when it is given `regexp_resolver: "ecma"` (see Schema::REGEXP_RESOLVER).
+    # specifies, which json_schemer applies through Schema::REGEXP_RESOLVER (its "ecma" resolver, with a timeout).
     # json_schemer compiles a pattern only when it parses that subschema (and one under $defs or a union can wait for
     # the first reply), so the schemas of the tree are walked here: an unsupported pattern fails when the schema is
     # built, and in Squishling.verify, never on a call.
@@ -18,7 +18,24 @@ module Squishling
       # What a pattern json_schemer can't compile raises.
       ERRORS = [JSONSchemer::InvalidEcmaRegexp, RegexpError].freeze
 
+      RESOLVED = Hash.new # rubocop:disable Style/EmptyLiteral
+      RESOLVED_LOCK = Mutex.new
+      private_constant :RESOLVED, :RESOLVED_LOCK
+
       module_function
+
+      # The Regexp json_schemer matches a `pattern` (or a `patternProperties` key) with: its ECMA-262 resolver's,
+      # copied with a timeout (Guards.with_timeout: Guards::MATCH_TIMEOUT, or the app's `Regexp.timeout` when that is
+      # shorter). Ruby matches most patterns in linear time, but a backreference defeats that, so a hostile reply
+      # could otherwise hang the caller; a match that runs out of time raises Regexp::TimeoutError, which
+      # Schema#validate turns into invalid output. json_schemer resolves a patternProperties key on every validation,
+      # so a resolved pattern is kept (per timeout, so a changed one takes effect).
+      def resolve(pattern)
+        timeout = Guards.match_timeout
+        RESOLVED_LOCK.synchronize do
+          RESOLVED[[pattern, timeout]] ||= Guards.with_timeout(JSONSchemer::Schema::ECMA_REGEXP_RESOLVER.call(pattern))
+        end
+      end
 
       # Raises ConfigurationError for the first pattern that isn't supported ECMA-262 syntax, naming where it is.
       # The message holds only the pattern the developer wrote, never data. Only keywords that hold schemas are

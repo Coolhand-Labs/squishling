@@ -250,8 +250,11 @@ module Squishling
     def with_timeout(pattern)
       return pattern if pattern.timeout
 
-      Regexp.new(pattern, timeout: [Regexp.timeout, MATCH_TIMEOUT].compact.min).freeze
+      Regexp.new(pattern, timeout: match_timeout).freeze
     end
+
+    # Seconds a pattern may spend on one string: MATCH_TIMEOUT, or the app's `Regexp.timeout` when that is shorter.
+    def match_timeout = [Regexp.timeout, MATCH_TIMEOUT].compact.min
 
     # The key names a known: gives (an Array, a Set, or a Hash, whose keys are used, so a parser's own table of fields
     # can be passed as it is), as frozen Strings.
