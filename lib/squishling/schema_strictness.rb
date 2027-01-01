@@ -82,30 +82,10 @@ module Squishling
     # A local reference's target is checked wherever it sits in the document, even outside the keywords walked above.
     # It is visited under its canonical path, so a reference spelled with escapes and the walk reach it as one place.
     def follow(ref)
-      return unless ref.is_a?(String) && ref.start_with?("#/")
+      tokens = Schema::Pointer.tokens(ref) or return
 
-      decoded = decode(ref.delete_prefix("#/")) or return
-      tokens = decoded.split("/", -1).map { |token| unescape(token) }
-      target = tokens.reduce(@root) { |node, token| node && step(node, token) }
-      visit(target, join("#", *tokens))
+      visit(Schema::Pointer.dig(@root, tokens), join("#", *tokens))
     end
-
-    # Decoded as json_schemer does, form decoding included (a "+" is a space), so the target checked here is the one the
-    # validator finds. A malformed escape is the validator's to refuse when the schema is built.
-    def decode(text)
-      URI.decode_www_form_component(text)
-    rescue ArgumentError
-      nil
-    end
-
-    def step(node, token)
-      case node
-      when Hash then node[token]
-      when Array then token.match?(/\A\d+\z/) ? node[token.to_i] : nil
-      end
-    end
-
-    def unescape(token) = token.gsub("~1", "/").gsub("~0", "~")
 
     # The JSON pointer (with its leading #) of a child, escaped the way a $ref writes it, so a followed reference and a
     # walk that reach the same schema are one place.

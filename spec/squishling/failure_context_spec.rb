@@ -301,4 +301,219 @@ RSpec.describe Squishling::FailureContext do
       expect(body(chats.first)).not_to have_key("hardened_failure_result")
     end
   end
+
+  describe "masking the result's keys" do
+    # A class whose hardened path keys its result on the input: what a sanitizer is never offered.
+    def keyed(&)
+      Class.new do
+        include Squishling
+
+        purpose "Count the rows."
+        output_schema do
+          string :label
+          object(:detail) { string :city }
+          array(:lines) { object { string :sku } }
+        end
+        squish_validate(both_paths: true)
+        def self.to_s = "Counter"
+
+        def call(row:)
+          { "label" => "x", "detail" => { "city" => "Oslo", row => 1 }, "lines" => [{ "sku" => "a", row => 2 }],
+            row => 3 }
+        end
+
+        class_eval(&) if block_given?
+      end
+    end
+
+    let(:reply) { { "label" => "x", "detail" => { "city" => "Oslo" }, "lines" => [{ "sku" => "a" }] } }
+    let(:masked) do
+      { "label" => "x", "detail" => { "city" => "Oslo", "[key]" => 1 }, "lines" => [{ "sku" => "a", "[key]" => 2 }],
+        "[key]" => 3 }
+    end
+
+    it "is off by default: the keys the schema doesn't declare are sent as they are" do
+      chats = stub_llm(reply)
+
+      keyed.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_result"]).to include("123-45-6789" => 3)
+    end
+
+    it "is turned on for every class by config.failure_context_mask_keys" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply)
+
+      keyed.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq(masked)
+      expect(JSON.generate(body(chats.first)["hardened_failure_result"])).not_to include("123-45-6789")
+    end
+
+    it "is turned on for a class with squish_failure_context mask_keys: true, declared keys and values kept" do
+      chats = stub_llm(reply)
+
+      keyed { squish_failure_context mask_keys: true }.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq(masked)
+    end
+
+    it "lets a class override the config either way, and a bare mask_keys: leaves the failure context on" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply, reply)
+
+      keyed { squish_failure_context mask_keys: false }.call(row: "a-1")
+      Squishling.config.failure_context_mask_keys = false
+      keyed { squish_failure_context mask_keys: true }.call(row: "a-1")
+
+      expect(body(chats.first)["hardened_failure_result"]).to include("a-1" => 3)
+      expect(body(chats.last)["hardened_failure_result"]).to eq(masked)
+    end
+
+    it "is inherited, and a subclass may decide otherwise" do
+      chats = stub_llm(reply, reply)
+      parent = keyed { squish_failure_context mask_keys: true }
+
+      Class.new(parent).call(row: "a-1")
+      Class.new(parent) { squish_failure_context mask_keys: false }.call(row: "a-1")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq(masked)
+      expect(body(chats.last)["hardened_failure_result"]).to include("a-1" => 3)
+    end
+
+    it "sits beside the failure context's own switch: false still sends none, true still turns it on" do
+      Squishling.config.failure_context = false
+      chats = stub_llm(reply)
+
+      keyed { squish_failure_context true, mask_keys: true }.call(row: "a-1")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq(masked)
+    end
+
+    it "masks before the result is cut, so a cut result never shows a key" do
+      Squishling.config.failure_context_mask_keys = true
+      Squishling.config.failure_context_max_result_chars = 60
+      chats = stub_llm(reply)
+
+      keyed.call(row: "123-45-6789")
+
+      cut = body(chats.first)["hardened_failure_result"]
+      expect(cut).to end_with("...")
+      expect(cut).to include("[key]")
+      expect(cut).not_to include("123-45-6789")
+    end
+
+    it "masks the keys the schema's messages quote, so none is sent anywhere but in the arguments" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply)
+
+      keyed.call(row: "123-45-6789")
+
+      sent = body(chats.first)
+      expect(sent["hardened_failure_messages"].join).to include("[key]").and(satisfy { |text| !text.include?("123") })
+      expect(JSON.generate(sent.except("arguments"))).not_to include("123-45-6789")
+      expect(sent["arguments"]).to eq("row" => "123-45-6789")
+    end
+
+    it "says what the schema said for an error that isn't about a key: a pattern's value, a condition" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm({ "a" => "x", "t" => 1 }, { "x_1" => 1 })
+      object = { "type" => "object", "properties" => { "a" => { "type" => "string" }, "t" => { "type" => "integer" } },
+                 "required" => %w[a t], "additionalProperties" => false }
+      conditional = object.merge("if" => { "required" => ["a"] },
+        "then" => { "properties" => { "t" => { "type" => "integer" } } })
+      pattern = { "type" => "object", "patternProperties" => { "^x_" => { "type" => "integer" } },
+                  "additionalProperties" => false }
+      with = lambda do |schema, result|
+        Class.new do
+          include Squishling
+
+          purpose "Parse."
+          output_schema schema
+          squish_validate(both_paths: true)
+          define_method(:call) { |**| result }
+        end.call(row: "x")
+      end
+
+      with.call(conditional, { "a" => "x", "t" => "s" })
+      with.call(pattern, { "x_SECRET" => "str" })
+
+      texts = chats.map { |chat| body(chat)["hardened_failure_messages"].join("; ") }
+      expect(texts.first).to include("`/t`").and(include("integer"))
+      expect(texts.last).to include("`/[key]`").and(satisfy { |text| !text.include?("SECRET") })
+    end
+
+    it "sends the schema's messages as they were when the keys are not masked" do
+      chats = stub_llm(reply)
+
+      keyed.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_messages"].join).to include("123-45-6789")
+    end
+
+    it "names no key in the schema's message for a result that is not plain data, which is left out" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply)
+
+      keyed { define_method(:call) { |row:| { row => Object.new } } }.call(row: "123-45-6789")
+
+      sent = body(chats.first)
+      expect(sent).not_to have_key("hardened_failure_result")
+      expect(sent["hardened_failure_messages"]).to eq([described_class::KeyMask::UNREADABLE])
+    end
+
+    it "sends what it can for a result JSON can't write (a NaN, keys that collide), and names no key" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply, reply)
+
+      keyed { define_method(:call) { |row:| { row => Float::NAN } } }.call(row: "123-45-6789")
+      keyed { define_method(:call) { |row:| { row.to_sym => 1, row => 2 } } }.call(row: "123-45-6789")
+
+      chats.each do |chat|
+        sent = body(chat)
+        expect(sent).not_to have_key("hardened_failure_result")
+        expect(JSON.generate(sent.except("arguments"))).not_to include("123-45-6789")
+      end
+    end
+
+    it "masks a result that is a list" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply)
+
+      keyed { define_method(:call) { |row:| [{ row => 1 }] } }.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_result"]).to eq([{ "[key]" => 1 }])
+    end
+
+    it "keeps the messages of a return that holds no keys to quote" do
+      Squishling.config.failure_context_mask_keys = true
+      chats = stub_llm(reply)
+
+      keyed { define_method(:call) { |row:| row } }.call(row: "123-45-6789")
+
+      expect(body(chats.first)["hardened_failure_messages"].join).to include("object")
+    end
+
+    it "shows a test the masked result" do
+      Squishling.config.failure_context_mask_keys = true
+      llm = fake_squishling { |script| script.step.reply(reply) }
+
+      keyed.call(row: "123-45-6789")
+
+      expect(llm.requests.first.hardened_failure_result).to eq(masked)
+    end
+
+    it "refuses a setting that isn't true or false, and a macro with nothing to say" do
+      expect { Squishling.config.failure_context_mask_keys = nil }
+        .to raise_error(Squishling::ConfigurationError, /failure_context_mask_keys must be true or false/)
+      expect { keyed { squish_failure_context mask_keys: :yes } }
+        .to raise_error(Squishling::ConfigurationError, /squish_failure_context mask_keys: must be true or false/)
+      expect { keyed { squish_failure_context } }
+        .to raise_error(Squishling::ConfigurationError, /squish_failure_context needs true, false, or mask_keys:/)
+    end
+
+    it "defaults to off" do
+      expect(Squishling.config.failure_context_mask_keys).to be(false)
+    end
+  end
 end

@@ -359,10 +359,20 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   its own description (the input's name, never its value; no result, the hardened path never ran). These go as the
   top-level keys `hardened_failure_messages` and `hardened_failure_result` of the first user message's JSON body, under a
   short note, never in the system prompt (so prompt caching holds), and through the sanitizers like any input. The
-  note says the class's source is in the system prompt only if the developer appended it. A judged harness sends the
-  judge's provider the purpose, the call's full input, and both candidate outputs, uncapped and with no opt-out, so a
-  judge on another provider sees the input too (see
-  `docs/harnesses.md`, "The judge").
+  note says the class's source is in the system prompt only if the developer appended it. The same keys are in the
+  sanitized `input` that `squawk` and an outer-loop agent's `report` are sent, so `report_baseline_output: false` (which
+  gates only an apprentice's hardened result) does not keep them out; `squawk: false` does. A sanitizer is offered the
+  result's values and the messages, not their paths, so one keyed on `arguments.<name>` does not match inside
+  `hardened_failure_result`, and a Hash key in the result is never offered (keys are schema, not data).
+  `failure_context_mask_keys` (off by default; or `squish_failure_context mask_keys: true`, the class over the config,
+  inherited) replaces every key the result's schema does not declare with `[key]` (`[key 2]`, ... when a level holds
+  several), for a class whose hardened path can key a result on input data. `FailureContext::KeyMask` follows
+  `properties`, `items`, `$ref`s and union branches, and masks every key where the schema says nothing. The schema's
+  messages quote a key's JSON pointer, so each keeps what the schema said with the pointer of the masked result in it
+  (`KeyMask#message`; one that doesn't quote a pointer the mask knows, or about a result that isn't plain data, becomes
+  one message that names no key); the developer's own `squish_validate` and `validate:` messages are theirs. A judged
+  harness sends the judge's provider the purpose, the call's full input, and both candidate outputs, uncapped and with
+  no opt-out, so a judge on another provider sees the input too (see `docs/harnesses.md`, "The judge").
 - **Prompt caching stops at the system prompt by default.** `config.default_cache` is `:system` (`{ scope: :system }`):
   the cache point goes at the end of the system prompt (the stable purpose and input note), so a call's own data is
   never written to the cache; `true` (the request-wide point) is opt-in. `scope:` is Squishling's key and never reaches
@@ -507,7 +517,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `model:`/`escalation:`/`cache:`/`harness:`), and the `max_total_output_tokens:`/`max_total_input_tokens:` options of
 `squishling`, `squish`, and `squish!`, and the `apprentice_mode:` option (`when:`, `compare:`, `key:`, `report:`,
 `report_baseline_output:`, `goal:`) of `squishling` and `squish`), `Squishling::Configuration` options (including `adapters`, `default_harness`, `validate_both_paths`, `failure_context`, `failure_context_max_result_chars`,
-`failure_context_max_messages`, `apprentice_report`,
+`failure_context_max_messages`, `failure_context_mask_keys`, `apprentice_report`,
 `apprentice_runner`, `apprentice_report_baseline_output`, `apprentice_enabled`, `experiments_enabled`, `coolhand_rejection_feedback`,
 `default_cache`, `budget_counts_cache_reads`, `sanitizer`, `max_files`, `max_file_bytes`, `max_total_file_bytes`,
 `default_max_total_output_tokens`/`default_max_total_input_tokens`, `outer_loop_agent` (`nil`, `false`, `:coolhand` for
@@ -515,7 +525,7 @@ options of `squish!`), `result`/`squishling_result`, the `to_squishling` hook an
 `output:`/`metadata:`/`error:` keywords are public), `Squishling::OuterLoopAgent::Call` (with `adapter`, `call_id`, `request_id`, `apprentice`, `experiment`, `arm`, `fingerprint`)/`Usage`
 (with `cache_read_tokens`/`cache_write_tokens`)/`Rejection` (for an outer-loop agent's optional `invalid_output`), an outer-loop agent's optional `report` (with `squawk`'s
 `output:`/`metadata:`/`error:` keywords),
-`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `squish_failure_context` with `Squishling::FailureContext::NOTE`/`GUARD_NOTE`
+`Squishling::Harness::DEFAULT_JUDGE_INSTRUCTIONS`, `squish_failure_context` (with `mask_keys:`) with `Squishling::FailureContext::NOTE`/`GUARD_NOTE`
 (and `Testing::Request#hardened_failure_messages`/`hardened_failure_result`), result objects (`squished?`, `to_h`, `[]`), and the error classes
 (including `InvalidOutputError#error_details` (`InvalidOutputError::Detail`: `message`, `source`,
 `model_derived?`), `InvalidOutputError#models`, `DisagreementError#candidates`/`verdict`/`reason`,

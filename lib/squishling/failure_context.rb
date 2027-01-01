@@ -9,6 +9,12 @@ module Squishling
   #
   # On by default. `squish_failure_context false` in a class (or `config.failure_context = false`) sends none of it, and
   # a class's setting wins over the configuration's.
+  #
+  # The result's keys are sent as they are, off by default: a sanitizer is offered the values, never the keys (keys are
+  # schema, not data), and a rejected draft's unknown keys are often what the model most needs to see. A class whose
+  # hardened path can key a result on its input (`{ row => 1 }`) says `squish_failure_context mask_keys: true` (or
+  # `config.failure_context_mask_keys = true`), and every key its result's schema doesn't declare is sent as `[key]`
+  # (see KeyMask).
   module FailureContext
     DEFAULT_MAX_RESULT_CHARS = 4_000
     DEFAULT_MAX_MESSAGES = 20
@@ -55,13 +61,35 @@ module Squishling
       # and what was wrong with it, or which guard kept the call from it. On unless config.failure_context says
       # otherwise; `false` sends none of it from this class, and `true` sends it whatever the config says:
       #   squish_failure_context false
-      def squish_failure_context(enabled)
-        @squishling_failure_context = Configuration.boolean!("#{self} squish_failure_context", enabled)
+      #
+      # `mask_keys: true` also replaces each key of the hardened path's result that the output schema doesn't declare
+      # with `[key]` (`[key 2]`, ... when a level holds several), for a class whose hardened path can build a key from
+      # its input; `false` sends them as they are whatever the config says:
+      #   squish_failure_context mask_keys: true
+      def squish_failure_context(enabled = nil, mask_keys: nil)
+        if enabled.nil? && mask_keys.nil?
+          raise ConfigurationError, "#{self} squish_failure_context needs true, false, or mask_keys:"
+        end
+
+        squishling_set_failure_context(:@squishling_failure_context, "squish_failure_context", enabled)
+        squishling_set_failure_context(:@squishling_failure_context_mask_keys, "squish_failure_context mask_keys:",
+          mask_keys)
       end
 
       # true, false, or nil (defer to config.failure_context), from the class or its nearest ancestor.
       def squishling_failure_context
         squishling_lookup(:@squishling_failure_context)
+      end
+
+      # true, false, or nil (defer to config.failure_context_mask_keys), from the class or its nearest ancestor.
+      def squishling_failure_context_mask_keys
+        squishling_lookup(:@squishling_failure_context_mask_keys)
+      end
+
+      private
+
+      def squishling_set_failure_context(ivar, name, value)
+        instance_variable_set(ivar, Configuration.boolean!("#{self} #{name}", value)) unless value.nil?
       end
     end
 
@@ -92,11 +120,19 @@ module Squishling
       # The most of the hardened path's result sent, as JSON text; a longer one is cut. nil resets the default.
       def failure_context_max_result_chars = @failure_context_max_result_chars || DEFAULT_MAX_RESULT_CHARS
 
+      # Whether the hardened path's result is sent with the keys its output schema doesn't declare replaced by `[key]`
+      # (see KeyMask). false by default; a class decides for itself with `squish_failure_context mask_keys:`.
+      def failure_context_mask_keys = @failure_context_mask_keys || false
+
       # The most messages sent; the rest are summarized in one line.
       def failure_context_max_messages = @failure_context_max_messages || DEFAULT_MAX_MESSAGES
 
       def failure_context=(enabled)
         @failure_context = boolean!(:failure_context, enabled)
+      end
+
+      def failure_context_mask_keys=(enabled)
+        @failure_context_mask_keys = boolean!(:failure_context_mask_keys, enabled)
       end
 
       def failure_context_max_result_chars=(limit)
@@ -114,11 +150,20 @@ module Squishling
         [klass.squishling_failure_context, Squishling.config.failure_context].find { |on| !on.nil? }
       end
 
-      # The failure of a hardened return an InvalidOutputError rejected, or nil when the class sends none.
-      def rejected(klass, error)
-        return unless sends?(klass)
+      # Whether this class masks the keys of the result it sends: its own setting (or its nearest ancestor's), else the
+      # configuration's.
+      def masks_keys?(klass)
+        [klass.squishling_failure_context_mask_keys, Squishling.config.failure_context_mask_keys].find { |on| !on.nil? }
+      end
 
-        Failure.new(messages: messages(error.error_details.map(&:message)), result: result(error.raw), ran: true)
+      # The failure of a hardened return an InvalidOutputError rejected, or nil when the definition's class sends none.
+      def rejected(definition, error)
+        return unless sends?(definition.klass)
+
+        data = plain(error.raw)
+        return masked(definition.result_schema, error, data) if masks_keys?(definition.klass)
+
+        Failure.new(messages: messages(error.error_details.map(&:message)), result: result(data), ran: true)
       end
 
       # The failure of a guard that sent the call to the LLM, or nil when the class sends none or the guard has nothing
@@ -153,12 +198,18 @@ module Squishling
         all.first(max) + ["... and #{all.size - max} more messages"]
       end
 
-      # The result as JSON data, or its first characters when it is large. Only plain data is sent, all the way down: an
-      # arbitrary object would be serialized by its own to_json, which the developer never named. nil otherwise, and
-      # when it can't be represented.
-      def result(raw)
+      # The result's own plain data (a typed result by its to_h), or nil when it is not a Hash or an Array made of plain
+      # data all the way down: an arbitrary object would be serialized by its own to_json, which the developer never
+      # named.
+      def plain(raw)
         data = raw.is_a?(Result::Instance) ? raw.to_h : raw
-        return unless (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data, 0)
+        data if (data.is_a?(Hash) || data.is_a?(Array)) && plain?(data, 0)
+      end
+
+      # The result as JSON data, or its first characters when it is large. nil when it isn't plain data, and when it
+      # can't be represented.
+      def result(data)
+        return unless data
 
         json = JSON.generate(data)
         limit = Squishling.config.failure_context_max_result_chars
@@ -166,6 +217,40 @@ module Squishling
       rescue StandardError # best-effort context: a result that can't be serialized is left out, not raised from here
         nil
       end
+
+      # The failure with the keys the schema doesn't declare masked (see KeyMask), in the result and in the schema's
+      # messages, which quote the JSON pointer of a key (an undeclared one, say): each is read again from the return as
+      # it was, and says where in the masked result it sits instead, and what it says is what the schema said. A return
+      # that isn't plain data can't be masked, so its schema messages become one that names no key. The developer's own
+      # messages are theirs.
+      def masked(schema, error, data)
+        mask = KeyMask.new(schema.json_schema)
+        json = jsonified(data)
+        shown = json && mask.call(json)
+        Failure.new(messages: messages(masked_messages(error, schema, json, mask)), result: result(shown), ran: true)
+      end
+
+      # data with string keys, as JSON reads it, or nil when it can't be written as JSON (a NaN, or keys that collide).
+      def jsonified(data)
+        JSON.parse(JSON.generate(data)) if data
+      rescue StandardError # best-effort context, like #result
+        nil
+      end
+
+      def masked_messages(error, schema, json, mask)
+        from_schema, others = error.error_details.partition(&:model_derived?)
+        kept = others.map(&:message)
+        return from_schema.map(&:message) + kept unless from_schema.any? && (json || keyed?(error.raw))
+
+        pointed(schema, json, mask) + kept
+      end
+
+      def pointed(schema, json, mask)
+        texts = json ? schema.validation_errors(json).map { |text, pointer| mask.message(text, pointer) } : []
+        texts.empty? ? [KeyMask::UNREADABLE] : texts.uniq
+      end
+
+      def keyed?(raw) = raw.is_a?(Hash) || raw.is_a?(Array) || raw.is_a?(Result::Instance)
 
       # Whether value is JSON data all the way down, within MAX_DEPTH containers.
       def plain?(value, depth)
