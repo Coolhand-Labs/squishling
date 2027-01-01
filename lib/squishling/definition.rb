@@ -220,6 +220,7 @@ module Squishling
     # Runs the LLM path. When the LLM fails (InvalidOutputError or LLMError) and a fallback is
     # declared, the fallback's return value is used instead, coerced like a hardened return.
     # supplied is the CallId::Handle that gave the call its id (Squishling.with_call_id), told the accepted request.
+    # The block, when given, is called just before the fallback runs.
     def invoke_llm(receiver, inputs, call_id: nil, supplied: nil)
       Invoker.new(self, receiver, inputs, call_id: call_id_for(receiver, inputs, call_id), supplied:).call
     rescue InvalidOutputError, LLMError => e
@@ -227,6 +228,7 @@ module Squishling
       raise unless handler
 
       Squishling.config.logger&.warn("[Squishling] #{label} LLM failed, using fallback: #{e.message}")
+      yield if block_given?
       coerce(receiver.instance_exec(e, **inputs, &handler)).tap { @trial&.fallback_answered! }
     end
 

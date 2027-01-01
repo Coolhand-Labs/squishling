@@ -15,11 +15,16 @@ module Squishling
     # rule, or squish_validate rejects is handed to the LLM: the block is yielded the reason for the log and the
     # FailureContext::Failure to tell the LLM (nil when the class sends none), and what it returns is the result.
     # Otherwise a rejected return raises. Exceptions from the developer's own squish_validate propagate as they are.
+    #
+    # After squish! the LLM has answered (the handed-off call is never handed off twice): its answer, returned as it
+    # came, has been through every check already, and a squish_fallback's answer is the last resort, held to the schema
+    # only. Anything else the method returns (the answer reshaped, or a value of its own) is its own work and is held to
+    # the rules under both_paths; a rejection of it raises.
     def accept(value, &)
       typed, rejection = coerce(value)
       return reject(rejection, &) if rejection
 
-      both_paths? && @definition.schema ? check(typed, &) : typed
+      check_rules?(value) ? check(typed, &) : typed
     end
 
     # A rejected hardened return: handed off under both_paths, raised otherwise. The hand-off happens in the rescue, so
@@ -50,6 +55,19 @@ module Squishling
 
       details = InvalidOutputError::Detail.from(problems, :validator)
       reject(InvalidOutputError.new(errors: details, raw: typed, source: "Deterministic"), &)
+    end
+
+    # Whether the field rules and squish_validate judge this return: both_paths is on and there is a typed result, and
+    # it is not the answer squish! gave back untouched (the LLM's own, already judged). After a squish_fallback's answer
+    # nothing is judged, the method's own return included: the fallback was the last resort. A squish! that raised left
+    # no answer, so what the method returns then is its own work and is judged.
+    def check_rules?(value)
+      return false unless both_paths? && @definition.schema
+
+      return true unless @frame.handed_off
+
+      answer = @frame.answer
+      answer.nil? || !(answer.fallback || value.equal?(answer.value))
     end
 
     def handoff?

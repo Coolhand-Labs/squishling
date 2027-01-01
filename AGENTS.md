@@ -147,7 +147,13 @@ Flag any change that breaks one of these; they are behavior contracts, not style
 - **Same type from both paths.** Hardened returns (and fallback returns) are validated against the
   schema and typed exactly like LLM results. With `validate_both_paths` (or `squish_validate both_paths: true`) the
   hardened path's return also goes through the field rules and `squish_validate`, and a rejected one is handed to the
-  LLM; a fallback return never is.
+  LLM; a fallback return never is (it is the last resort: a rule that could reject it would replace a working answer
+  with an error, with nowhere left to hand off to). After `squish!` the call is never handed off twice: the answer it
+  returned, as that very object (`Frame#answer`, `equal?`; results are immutable `Data`), is not judged again, but any
+  other return the method makes (reshaped, or its own) is held to the same rules, and a rejection raises
+  `InvalidOutputError` (source "Deterministic"; `squish_fallback` doesn't absorb it, as it doesn't for a schema-invalid
+  return from the implementation phase). A call whose `squish!` was answered by the fallback stays schema-only,
+  whatever the method returns.
 - **Validate everything that comes back.** Adapters do not validate structured output and some providers
   don't enforce strict mode; Squishling's own `json_schemer` validation is the guarantee. Conditional keywords
   (`if`/`then`/`else`, `dependentRequired`, `dependentSchemas`) are enforced locally and never sent to the
@@ -185,7 +191,8 @@ Flag any change that breaks one of these; they are behavior contracts, not style
   subclass for an HTTP 429, with `retry_after`, the provider's `Retry-After` in seconds or nil), `InputRejectedError`
   (an input refused before any request; see the pipeline invariant below). Never wrap or swallow
   exceptions raised by the user's own Ruby code. Two deliberate hand-offs to the LLM exist: an error the class names
-  with `squish_rescue`, and a hardened return rejected under `both_paths` (`HardenedPath`). Neither takes a
+  with `squish_rescue`, and a hardened return rejected under `both_paths` (`HardenedPath`; a return rejected after the
+  call already handed off, a `squish!` answer reshaped, raises instead, never a second hand-off). Neither takes a
   `ConfigurationError` or an exception from the user's own `squish_validate` or field `validate:` rule, and the
   rejection stays on as the `cause` if the LLM fails too. Nothing is rescued unless the developer names it.
 - **Model output leaves the process only through `InvalidOutputError#raw`, the opt-in `squawk` hook, an
