@@ -435,6 +435,220 @@ RSpec.describe Squishling::HardenedPath do
     end
   end
 
+  describe "a squish! in the method's own code" do
+    # Calls squish!, then returns what the block makes of its answer; the check wants a capitalized name.
+    def reshaping(both_paths: true, checks: nil, &reshape)
+      Class.new do
+        include Squishling
+
+        purpose "Parse the record."
+        output_schema { string :name }
+        squish_validate(both_paths:) do |result, **|
+          checks&.push(result.name)
+          "must be capitalized" unless result.name.match?(/\A[A-Z]/)
+        end
+        define_method(:call) { |record:| yield(squish!, record) }
+      end
+    end
+
+    it "does not judge again what squish! returned untouched" do
+      checks = []
+      chats = stub_llm({ "name" => "Ada" })
+
+      result = reshaping(checks:) { |answer, _| answer }.call(record: "x")
+
+      expect(result.squished?).to be(true)
+      expect(chats.size).to eq(1)
+      expect(checks).to eq(["Ada"]) # the LLM's output, once
+    end
+
+    it "raises a changed return the rules reject, without a second request" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = reshaping { |answer, _| { name: answer.name.downcase } }
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/) { |error|
+        expect(error.errors).to eq(["must be capitalized"])
+        expect(error.raw.name).to eq("ada")
+      }
+      expect(chats.size).to eq(1)
+    end
+
+    it "judges a value the method makes of its own after squish!" do
+      chats = stub_llm({ "name" => "Ada" })
+      klass = reshaping { |_answer, record| { name: record } }
+
+      expect { klass.call(record: "bad") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(chats.size).to eq(1)
+    end
+
+    it "accepts a changed return the rules accept" do
+      stub_llm({ "name" => "Ada" })
+
+      result = reshaping { |answer, _| { name: "#{answer.name} Lovelace" } }.call(record: "x")
+
+      expect(result.name).to eq("Ada Lovelace")
+    end
+
+    it "judges the answer copied out as a Hash, since it is no longer the answer itself" do
+      stub_llm({ "name" => "Ada" })
+      checks = []
+
+      expect(reshaping(checks:) { |answer, _| answer.to_h }.call(record: "x").name).to eq("Ada")
+      expect(checks).to eq(%w[Ada Ada])
+    end
+
+    it "holds a changed return to a field's validate: rule too" do
+      stub_llm({ "name" => "Ada" })
+      klass = Class.new do
+        include Squishling
+
+        purpose "Parse the record."
+        output_schema { string :name, validate: ->(value, **) { "not short" if value.size > 3 } }
+        squish_validate(both_paths: true)
+        def call(*) = { **squish!.to_h, name: "Adalovelace" }
+      end
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/) { |error|
+        expect(error.errors).to eq(["name: not short"])
+      }
+    end
+
+    it "holds only the schema to a changed return when both_paths is off" do
+      stub_llm({ "name" => "Ada" })
+      klass = reshaping(both_paths: false) { |answer, _| { name: answer.name.downcase } }
+
+      expect(klass.call(record: "x").name).to eq("ada")
+
+      stub_llm({ "name" => "Ada" })
+      expect { reshaping(both_paths: false) { |_, _| { nope: 1 } }.call(record: "x") }
+        .to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+    end
+
+    it "is switched on by config.validate_both_paths" do
+      Squishling.config.validate_both_paths = true
+      stub_llm({ "name" => "Ada" })
+      klass = reshaping(both_paths: nil) { |answer, _| { name: answer.name.downcase } }
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+    end
+
+    it "does not give the rejection to squish_fallback, which covers the LLM path only" do
+      stub_llm({ "name" => "Ada" })
+      fallbacks = []
+      klass = reshaping { |answer, _| { name: answer.name.downcase } }
+      klass.squish_fallback { |error, **| (fallbacks << error) && { name: "Fallback" } }
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(fallbacks).to be_empty
+    end
+
+    it "treats the same way a schema-invalid changed return, which raised before" do
+      stub_llm({ "name" => "Ada" })
+      fallbacks = []
+      klass = reshaping(both_paths: false) { |_, _| { nope: 1 } }
+      klass.squish_fallback { |error, **| (fallbacks << error) && { name: "Fallback" } }
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(fallbacks).to be_empty
+    end
+
+    it "keeps a squish_fallback's return schema-only, returned as it came or reshaped" do
+      stub_llm("not json")
+      klass = reshaping { |answer, _| answer }
+      klass.squish_fallback { |_error, **| { name: "fallback" } }
+
+      result = klass.call(record: "x")
+      expect(result.name).to eq("fallback")
+      expect(result.squished?).to be(false)
+
+      stub_llm("not json")
+      reshaped = reshaping { |answer, _| { name: answer.name } } # "fallback" would fail the capitalization rule
+      reshaped.squish_fallback { |_error, **| { name: "fallback" } }
+      expect(reshaped.call(record: "x").name).to eq("fallback")
+    end
+
+    it "lets exceptions from the rules propagate unwrapped" do
+      stub_llm({ "name" => "Ada" })
+      klass = reshaping { |answer, _| { name: answer.name } }
+      klass.squish_validate(both_paths: true) { |_result, **| raise IOError, "lookup down" }
+
+      expect { klass.call(record: "x") }.to raise_error(IOError, "lookup down")
+    end
+
+    it "leaves what a squish_rescue handed off alone" do
+      checks = []
+      chats = stub_llm({ "name" => "Ada" })
+      klass = parser do
+        squish_validate(both_paths: true) { |result, **| (checks << result.name) && nil }
+        squish_rescue ArgumentError
+        def call(*) = raise(ArgumentError, "no")
+      end
+
+      expect(klass.call(record: "x").squished?).to be(true)
+      expect(chats.size).to eq(1)
+      expect(checks).to eq(["Ada"])
+    end
+
+    it "does not shadow a call squish! answered" do
+      reports = []
+      klass = Class.new do
+        include Squishling
+
+        squishling model: "test-model", apprentice_mode: { report: ->(**report) { reports << report } }
+        purpose "Parse the record."
+        output_schema { string :name }
+        squish_validate(both_paths: true)
+        def call(record:) = record == "own" ? { name: "Ada" } : { name: squish!.name }
+      end
+      stub_llm({ "name" => "Ada" }, { "name" => "Ada" })
+
+      expect(klass.call(record: "own").name).to eq("Ada") # control: the hardened path is shadowed
+      expect(reports.size).to eq(1)
+
+      expect(klass.call(record: "x").name).to eq("Ada")
+      expect(reports.size).to eq(1)
+    end
+
+    it "judges what the method returns after a squish! that raised and it rescued" do
+      stub_llm("not json")
+      klass = reshaping { |_, _| { name: "own" } }
+      klass.define_method(:call) do |record:|
+        squish!
+      rescue Squishling::InvalidOutputError
+        { name: record }
+      end
+
+      expect { klass.call(record: "lower") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(klass.call(record: "Upper").name).to eq("Upper")
+    end
+
+    it "judges nothing after a squish! the squish_fallback answered, whatever the method returns" do
+      stub_llm("not json")
+      klass = reshaping { |_, _| { name: "lower" } }
+      klass.squish_fallback { |_error, **| { name: "fallback" } }
+
+      expect(klass.call(record: "x").name).to eq("lower")
+    end
+
+    it "does not judge again an answer a parent returned untouched through super" do
+      checks = []
+      stub_llm({ "name" => "Ada" })
+      parent = reshaping(checks:) { |answer, _| answer }
+      child = Class.new(parent) { def call(**) = super }
+
+      expect(child.call(record: "x").name).to eq("Ada")
+      expect(checks).to eq(["Ada"])
+    end
+
+    it "judges a return reshaped through a parent that called squish!" do
+      stub_llm({ "name" => "Ada" })
+      parent = reshaping { |answer, _| { name: answer.name.downcase } }
+      child = Class.new(parent) { def call(**) = super }
+
+      expect { child.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+    end
+  end
+
   describe "through a parent implementation (super)" do
     let(:base) do
       parser do

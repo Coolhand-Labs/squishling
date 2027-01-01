@@ -282,7 +282,9 @@ end
   `squish_validate(both_paths: true) { ... }` (`both_paths: false` keeps a class to the LLM whatever the config
   says; `both_paths:` alone, with no block, changes only the scope and keeps the check declared above). A hardened
   return it rejects is [handed to the LLM](#when-the-hardened-path-fails).
-- It never runs on a `squish_fallback` return: that is the last resort.
+- It never runs on a `squish_fallback` return, which is held to the schema only: the fallback is the last resort, so a
+  rule that could reject its answer would replace a working answer with an error, and there is nowhere left to hand
+  off to.
 - Exceptions raised inside it propagate unwrapped, like any of your own code, and are never handed to the LLM.
 - Its messages reach logs, error trackers and the next prompt, so name examples by position ("the 2nd positive
   example") rather than by content.
@@ -334,6 +336,16 @@ all of them (`both_paths: false` keeps a class to the LLM whatever the config sa
 changes only the scope and keeps the check declared above). With it off, a return the schema rejects raises
 `InvalidOutputError` (source "Deterministic") and neither `squish_validate` nor a field's `validate:` rule runs on the
 hardened path.
+
+A `squish!` in your own code is held to the same rules, with one difference: the call was already handed off, so it is
+never handed off twice. The answer `squish!` returns has been through the schema, the field rules, and `squish_validate`
+once, so returning it as it came (`squish!` as the last expression, or `result = squish!; ...; result`) is not judged
+again. Anything else the method returns (the answer reshaped, say `squish!.to_h.merge(...)`, or a value of your own
+after `squish!`) is your code's work: under `both_paths` the field rules and `squish_validate` judge it like a hardened
+return, and a rejection raises `InvalidOutputError` (source "Deterministic", with the messages as its `errors`).
+`squish_fallback` doesn't absorb that error, as it doesn't absorb a schema-invalid return from the same method: a
+fallback answers for a failed LLM path, and here the LLM answered. The exception is a call whose `squish!` was
+answered by the `squish_fallback` (`squished?` is `false`): nothing it returns is judged, only typed by the schema.
 
 The LLM's answer goes through the schema, `squish_validate`, escalation, and `squish_fallback` like any other, and
 `squished?` is `true`. If it fails too, the error is raised with the rejection as its `cause`. With a `logger`, each

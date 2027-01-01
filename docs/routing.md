@@ -240,7 +240,10 @@ return rejected under [`both_paths`](failures.md#when-the-hardened-path-fails), 
 to choose the context, or the model, for one specific failure. A `squish!` in your own `rescue` runs first, and the
 call isn't handed off twice.) It sends the call's arguments, as any LLM call would, and returns the
 typed result (`squished?` is `true`, or `false` if the declared `squish_fallback` supplied it). Return that result
-from the method.
+from the method. If the method returns something else instead (the result reshaped, or a value of its own), that value
+is validated against the schema like any return, and under [`both_paths`](failures.md#when-the-hardened-path-fails) the
+field rules and `squish_validate` judge it too, raising `InvalidOutputError` on a rejection rather than handing off
+again.
 
 ```ruby
 class InvoiceParser
