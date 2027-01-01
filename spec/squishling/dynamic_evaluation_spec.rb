@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "tmpdir"
 require_relative "../support/dynamic_evaluation"
 
 # Squishling's central LangSec guarantee is that model and provider output is recognized as data and never executed.
@@ -56,10 +57,19 @@ RSpec.describe DynamicEvaluation do
         Psych.unsafe_load(text)
         Foo::YAML.load_file(path)
         obj.send(:instance_eval, code)
+        obj.send(:"class_eval", code)
+        obj.eval do
+        end
+        obj::module_eval(code)
+        list.each(&:eval)
+        binding.eval(code)
+        JSON.load(text)
+        "\#{eval(code)}"
       RUBY
 
       expect(names(source)).to eq(%w[eval eval eval instance_eval class_eval module_eval constantize safe_constantize
-                                     const_get const_get load restore load unsafe_load load_file instance_eval])
+                                     const_get const_get load restore load unsafe_load load_file instance_eval
+                                     class_eval eval module_eval eval eval load eval])
     end
 
     it "reports the line of the call" do
@@ -85,7 +95,7 @@ RSpec.describe DynamicEvaluation do
       source = <<~RUBY
         YAML.safe_load(text)
         Psych.safe_load_file(path)
-        JSON.load(text) if false
+        JSON.parse(text)
         Marshal.dump(data)
         cache.load(key)
         def eval(input) = input
@@ -98,6 +108,31 @@ RSpec.describe DynamicEvaluation do
 
     it "refuses source it can't parse, rather than reading nothing" do
       expect { described_class.scan("def (") }.to raise_error(ArgumentError, /does not parse/)
+    end
+  end
+
+  describe ".scan_files" do
+    it "reads .rb and .rake files under the directories, by relative path, leaving out files with no calls" do
+      Dir.mktmpdir do |root|
+        FileUtils.mkdir_p(File.join(root, "lib", "nested"))
+        File.write(File.join(root, "lib", "nested", "a.rb"), "x.instance_eval { }\n")
+        File.write(File.join(root, "lib", "b.rake"), "# ünïcode\nMarshal.load(y)\n")
+        File.write(File.join(root, "lib", "clean.rb"), "1 + 1\n")
+        File.write(File.join(root, "other.rb"), "eval 'x'\n")
+
+        found = described_class.scan_files(root, ["lib"])
+
+        expect(found.transform_values { |calls| calls.map(&:name) })
+          .to eq("lib/b.rake" => ["load"], "lib/nested/a.rb" => ["instance_eval"])
+      end
+    end
+
+    it "names the file it can't parse" do
+      Dir.mktmpdir do |root|
+        File.write(File.join(root, "bad.rb"), "def (")
+
+        expect { described_class.scan_files(root, ["."]) }.to raise_error(ArgumentError, %r{\A./bad\.rb: })
+      end
     end
   end
 

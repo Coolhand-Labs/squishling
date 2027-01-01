@@ -5,7 +5,9 @@ require "ripper"
 # Finds the calls that turn text into running code, a constant, or an object: eval and its instance/class/module
 # forms, constantize and const_get, and Marshal, YAML and Psych loading. It reads Ruby with Ripper, so a comment, a
 # string, or a heredoc that mentions one is not a call, while a call is found however it is spelled (bare, with a
-# receiver, with `&.`, with or without parentheses), and so is the method's name as a Symbol (`send(:eval, ...)`).
+# receiver, with `&.`, with or without parentheses), and so is the method's name as a Symbol literal
+# (`send(:eval, ...)`, `&:eval`). It does not follow a name built or held elsewhere (a String passed to `send`, a
+# constant aliased to `Marshal`), which is for review.
 # `safe_load` and a method that is merely named `eval` (a `def`) are not calls to these.
 module DynamicEvaluation
   Finding = Struct.new(:name, :line)
@@ -15,7 +17,7 @@ module DynamicEvaluation
 
   # Flagged only on these constants; `safe_load` (and `YAML.safe_load_file`) is the safe spelling and is not here.
   LOADERS = %w[load restore load_file load_stream unsafe_load unsafe_load_file].freeze
-  LOADER_RECEIVERS = %w[Marshal YAML Psych].freeze
+  LOADER_RECEIVERS = %w[Marshal YAML Psych JSON].freeze
 
   RULE = <<~TEXT
     Model and provider output is data: Squishling never evaluates it, turns it into a constant, or deserializes it
@@ -40,9 +42,16 @@ module DynamicEvaluation
   # { relative path => [Finding, ...] } for every Ruby file under the directories, calls only (a file with none is
   # left out).
   def scan_files(root, directories)
-    paths = directories.flat_map { |directory| Dir.glob(File.join(root, directory, "**", "*.{rb,rake}")) }
-    found = paths.sort.to_h { |path| [path.delete_prefix("#{root}/"), scan(File.read(path))] }
+    paths = directories.flat_map { |directory| Dir.glob("#{directory}/**/*.{rb,rake}", base: root) }
+    found = paths.sort.to_h { |path| [path, scan_file(File.join(root, path), path)] }
     found.reject { |_, calls| calls.empty? }
+  end
+
+  # scan, naming the file when it does not parse. The encoding is explicit: Ruby source is UTF-8 whatever the locale.
+  def scan_file(full_path, name)
+    scan(File.read(full_path, encoding: "UTF-8"))
+  rescue ArgumentError => e
+    raise ArgumentError, "#{name}: #{e.message}"
   end
 
   # What the findings say beyond `allowed` ({ path => { name => count } }): the calls in a file that has more of a name
@@ -79,8 +88,22 @@ module DynamicEvaluation
     case node
     in [:call | :command_call, receiver, _, [:@ident, name, [line, _]], *]
       Finding.new(name, line) if flagged?(name, receiver)
-    in [:fcall | :vcall | :command | :symbol, [:@ident, name, [line, _]], *]
-      Finding.new(name, line) if METHODS.include?(name)
+    else bare_finding(node)
+    end
+  end
+
+  # A call with no receiver (`eval x`), or a Symbol literal naming the method (`:eval`, `:"eval"`).
+  def bare_finding(node)
+    case bare_token(node)
+    in [:@ident | :@tstring_content, name, [line, _]] then Finding.new(name, line) if METHODS.include?(name)
+    else nil
+    end
+  end
+
+  def bare_token(node)
+    case node
+    in [:fcall | :vcall | :command | :symbol, token, *] then token
+    in [:dyna_symbol, [:string_content, _]] then node.dig(1, 1)
     else nil
     end
   end
