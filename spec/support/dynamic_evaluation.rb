@@ -7,7 +7,7 @@ require "ripper"
 # string, or a heredoc that mentions one is not a call, while a call is found however it is spelled (bare, with a
 # receiver, with `&.`, with or without parentheses), and so is the method's name as a Symbol literal
 # (`send(:eval, ...)`, `&:eval`). It does not follow a name built or held elsewhere (a String passed to `send`, a
-# constant aliased to `Marshal`, `Marshal.method(:load)`), nor `ERB#result` or `JSON.parse` with `create_additions`,
+# constant aliased to `Marshal`, `Marshal.method(:load)`, `%i[eval]`), nor `ERB#result` or `JSON.parse` with `create_additions`,
 # which are for review.
 # `safe_load` and a method that is merely named `eval` (a `def`) are not calls to these.
 module DynamicEvaluation
