@@ -393,6 +393,51 @@ class ClaimsParser
 end
 ```
 
+#### Masking the result's keys
+
+Sanitizers are offered the values of `hardened_failure_result`, never its Hash keys (keys are schema, not data), so a
+hardened path that builds a key from its input sends that input to the provider as it is: `{ row => 1 }` with a `row` of
+`"123-45-6789"` arrives with the number in it. Keys stay visible by default, because a rejected draft's unknown keys
+are often what the model most needs to see. **Turn masking on whenever a hardened path can build keys from its input:**
+
+```ruby
+class CodeCounter
+  include Squishling
+
+  purpose "Count the claim lines by diagnosis code."
+  output_schema { integer :lines }
+  squish_validate(both_paths: true)
+  squish_failure_context mask_keys: true   # the LLM sees `{"[key]":1}`, not `{"J45.909":1}`
+
+  def call(code:) = { code => 1 }   # a draft keyed on its input: the schema has no such field
+end
+```
+
+With `mask_keys: true` (or `config.failure_context_mask_keys = true` for every class), every key of the result that its
+output schema doesn't declare at that position is sent as `[key]`: at any depth, inside arrays of objects, through
+`$ref`s into the schema and across `anyOf`/`oneOf`/`allOf` branches (a key any branch declares is kept). Where the schema
+says nothing (a free-form object with no `properties`, a `$ref` that leaves the schema, a `patternProperties` map) every
+key is masked. Declared names and every value are left as they are, and the values still go through your sanitizers.
+The schema's own messages quote a key's JSON pointer (``object property at `/J45.909` is a disallowed additional
+property``), so each says what the schema said with the pointer of the masked result instead (``/[key]``). A message that
+doesn't quote a pointer the mask knows, and every schema message about a result that isn't plain data (which is left
+out), becomes "the result does not match the output schema". Your own `squish_validate` and field `validate:` messages
+are yours: they are sent as you wrote them.
+
+When one level holds several undeclared keys they are numbered in the order they came, `[key]`, `[key 2]`, `[key 3]`,
+..., so none collapses into another (a name the schema declares is skipped). The number says how many there were and
+nothing about what they were. The result is masked before it is cut at `failure_context_max_result_chars`. A class's
+`squish_failure_context mask_keys: false` keeps the keys whatever the config says, and a subclass may decide again.
+
+Two more things to know when the result carries input:
+
+- A sanitizer is offered the value and its `path:` *inside the body*, not the path your rule knows the input by, so a
+  rule keyed on `arguments.ssn` does not match that value inside `hardened_failure_result`. Write such a rule on the value
+  itself, or keep the result from being built from the input.
+- The same keys are in the sanitized `input` that [`squawk`](#observing-every-attempt-squawk) and an outer-loop agent's `report` are sent,
+  so `report_baseline_output: false` (which gates only an apprentice's hardened result) does not keep them out;
+  `squawk: false` does.
+
 ## Rate limits
 
 A 429 raises `Squishling::RateLimitError`, an `LLMError` that carries `retry_after`: the provider's `Retry-After`

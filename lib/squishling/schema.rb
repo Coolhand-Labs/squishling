@@ -115,6 +115,10 @@ module Squishling
       errors.empty? && result_class && !data.is_a?(Hash) ? ["root must be an object"] : errors
     end
 
+    # What #validate reads, unedited: each error's message and the JSON pointer into data that it quotes (a String,
+    # "" for the root).
+    def validation_errors(data) = @validator.validate(data).map { |error| [error["error"], error["data_pointer"].to_s] }
+
     # The typed result of data that passed #validate, from either path. An integral Float where the schema says
     # `integer` (which JSON Schema accepts) becomes an Integer first, so both paths type a field the same.
     def build(data, squished:)

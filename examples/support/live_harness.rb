@@ -44,6 +44,10 @@ module LiveHarness
       config.failure_context = true
       config.failure_context_max_result_chars = 4_000
       config.failure_context_max_messages = 20
+      # The keys of that result are sent as they are (off by default: what a rejected draft added is often what the
+      # LLM most needs to see). true sends every key its output schema doesn't declare as `[key]`, for a class whose
+      # hardened path can key a result on its input (a class turns it on with `squish_failure_context mask_keys: true`).
+      config.failure_context_mask_keys = false
     end
     @rejected_params = rejected_params
     @ruby_llm = adapter == :ruby_llm
