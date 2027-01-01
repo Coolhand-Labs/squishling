@@ -7,9 +7,12 @@ require "ripper"
 # string, or a heredoc that mentions one is not a call, while a call is found however it is spelled (bare, with a
 # receiver, with `&.`, with or without parentheses), and so is the method's name as a Symbol literal
 # (`send(:eval, ...)`, `&:eval`). It does not follow a name built or held elsewhere (a String passed to `send`, a
-# constant aliased to `Marshal`), which is for review.
+# constant aliased to `Marshal`, `Marshal.method(:load)`), nor `ERB#result` or `JSON.parse` with `create_additions`,
+# which are for review.
 # `safe_load` and a method that is merely named `eval` (a `def`) are not calls to these.
 module DynamicEvaluation
+  class ParseError < ArgumentError
+  end
   Finding = Struct.new(:name, :line)
 
   # Flagged on any receiver, as a call or as a Symbol.
@@ -30,10 +33,10 @@ module DynamicEvaluation
 
   module_function
 
-  # The Findings in Ruby source, in order. Raises ArgumentError for source Ripper can't parse, so a syntax error
+  # The Findings in Ruby source, in order. Raises ParseError for source Ripper can't parse, so a syntax error
   # can't hide a call.
   def scan(source)
-    tree = Ripper.sexp(source) or raise ArgumentError, "source does not parse"
+    tree = Ripper.sexp(source) or raise ParseError, "source does not parse"
     found = []
     walk(tree, found)
     found
@@ -50,8 +53,8 @@ module DynamicEvaluation
   # scan, naming the file when it does not parse. The encoding is explicit: Ruby source is UTF-8 whatever the locale.
   def scan_file(full_path, name)
     scan(File.read(full_path, encoding: "UTF-8"))
-  rescue ArgumentError => e
-    raise ArgumentError, "#{name}: #{e.message}"
+  rescue ParseError => e
+    raise ParseError, "#{name}: #{e.message}"
   end
 
   # What the findings say beyond `allowed` ({ path => { name => count } }): the calls in a file that has more of a name

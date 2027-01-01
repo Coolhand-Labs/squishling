@@ -106,8 +106,12 @@ RSpec.describe DynamicEvaluation do
       expect(names(source)).to be_empty
     end
 
+    it "ignores a keyword or hash key named like a call" do
+      expect(names("configure(eval: 1)\nsettings = { const_get: 2 }\n")).to be_empty
+    end
+
     it "refuses source it can't parse, rather than reading nothing" do
-      expect { described_class.scan("def (") }.to raise_error(ArgumentError, /does not parse/)
+      expect { described_class.scan("def (") }.to raise_error(described_class::ParseError, /does not parse/)
     end
   end
 
@@ -131,7 +135,9 @@ RSpec.describe DynamicEvaluation do
       Dir.mktmpdir do |root|
         File.write(File.join(root, "bad.rb"), "def (")
 
-        expect { described_class.scan_files(root, ["."]) }.to raise_error(ArgumentError, %r{\A./bad\.rb: })
+        expect do
+          described_class.scan_files(root, ["."])
+        end.to raise_error(described_class::ParseError, %r{\A./bad\.rb: })
       end
     end
   end
