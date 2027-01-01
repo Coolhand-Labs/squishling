@@ -64,6 +64,7 @@ RSpec.describe "Squishling failure handling" do
 
           expect(klass.call(text: "x").label).to eq("ok")
           expect(chats.size).to eq(1)
+          expect(chats.first.messages.size).to eq(2) # the same chat was asked again, not a new one
           expect(chats.first.messages.last).to match(/not valid JSON \(at line 1 column \d+\)/)
           expect(chats.first.messages.last).not_to include("SECRET_KEY", "SECRET_VALUE")
         end
@@ -79,16 +80,12 @@ RSpec.describe "Squishling failure handling" do
       end
 
       it "escalates to the next step like any other invalid output" do
-        two_steps = Class.new do
-          include Squishling
+        klass.squishling escalation: %w[model-a model-b]
+        chats = stub_llm('{"label": "a", "label": "b"}', { "label" => "ok" })
 
-          squishling escalation: [{ model: "model-a", attempts: 1 }, { model: "model-b", attempts: 1 }]
-          purpose "Classify."
-          output_schema { string :label }
-        end
-        stub_llm('{"label": "a", "label": "b"}', { "label" => "ok" })
-
-        expect(two_steps.call(text: "x").label).to eq("ok")
+        expect(klass.call(text: "x").label).to eq("ok")
+        expect(chats.size).to eq(2)
+        expect(chats.last.messages.first).to include("A previous attempt at this request returned")
       end
     end
 

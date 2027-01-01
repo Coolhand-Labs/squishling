@@ -141,8 +141,8 @@ language is in each spec.
 
 ## 7. Dependency policy (P10)
 
-Ruby's runtime depends on two libraries, `schematist` (schema DSL) and `json_schemer` (validation), and nothing
-provider-specific. `ruby_llm` is optional. Ports follow the same shape.
+Ruby's runtime depends on `schematist` (schema DSL), `json_schemer` (validation), and `json` (a parser that rejects
+duplicate keys, `>= 3.0`), and nothing provider-specific. `ruby_llm` is optional. Ports follow the same shape.
 
 **Order of preference for anything the port needs:**
 
