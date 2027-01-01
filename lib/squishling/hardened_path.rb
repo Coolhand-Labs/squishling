@@ -67,7 +67,7 @@ module Squishling
       return true unless @frame.handed_off
 
       answer = @frame.answer
-      answer.nil? || (answer.squished? && !value.equal?(answer))
+      answer.nil? || !(answer.fallback || value.equal?(answer.value))
     end
 
     def handoff?

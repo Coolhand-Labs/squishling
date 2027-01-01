@@ -640,6 +640,81 @@ RSpec.describe Squishling::HardenedPath do
       expect(checks).to eq(["Ada"])
     end
 
+    it "forgets an earlier squish!'s answer when a later one raises, so a changed return is judged" do
+      stub_llm("not json", "not json")
+      fallbacks = 0
+      klass = Class.new do
+        include Squishling
+
+        purpose "Parse the record."
+        output_schema { string :name }
+        squish_validate(both_paths: true) { |result, **| "must be capitalized" unless result.name.match?(/\A[A-Z]/) }
+        squish_fallback do |_error, **|
+          (fallbacks += 1) == 1 ? { name: "Fallback" } : raise(IOError, "fallback down")
+        end
+
+        def call(*)
+          squish! # answered by the fallback
+          begin
+            squish!
+          rescue IOError
+            nil
+          end
+          { name: "lower" }
+        end
+      end
+
+      expect { klass.call(record: "x") }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      expect(fallbacks).to eq(2)
+    end
+
+    describe "with a non-object root schema, whose answers are bare values" do
+      let(:checks) { [] }
+      let(:tagger) do
+        seen = checks
+        Class.new do
+          include Squishling
+
+          squish(:names, purpose: "Name them.") { array(of: :string) }
+          squish_validate(both_paths: true) do |names, **|
+            seen << names
+            "too many" if names.size > 2
+          end
+
+          def names(trim:) = trim ? squish!.first(1) : squish!
+        end
+      end
+
+      it "does not judge again an answer squish! returned untouched" do
+        stub_llm(%w[a b])
+
+        expect(tagger.new.names(trim: false)).to eq(%w[a b])
+        expect(checks).to eq([%w[a b]])
+      end
+
+      it "judges a return the method reshaped" do
+        stub_llm(%w[a b])
+
+        expect(tagger.new.names(trim: true)).to eq(%w[a])
+        expect(checks).to eq([%w[a b], %w[a]])
+      end
+
+      it "judges a return of its own that the rules reject" do
+        stub_llm(%w[a b])
+        tagger.define_method(:names) { |**| squish! && %w[x y z] }
+
+        expect { tagger.new.names(trim: false) }.to raise_error(Squishling::InvalidOutputError, /Deterministic/)
+      end
+
+      it "judges nothing after the fallback answered, even for a bare value" do
+        stub_llm("not json")
+        klass = Class.new(tagger) { squish_fallback { |_error, **| %w[a b c] } }
+        klass.define_method(:names) { |**| squish! && %w[x y z] }
+
+        expect(klass.new.names(trim: false)).to eq(%w[x y z])
+      end
+    end
+
     it "judges a return reshaped through a parent that called squish!" do
       stub_llm({ "name" => "Ada" })
       parent = reshaping { |answer, _| { name: answer.name.downcase } }

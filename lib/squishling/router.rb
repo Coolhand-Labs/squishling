@@ -9,13 +9,18 @@ module Squishling
     # is the call's Experiment::Trial when an experiment assigned it, which gives it its id. rejected is the
     # InvalidOutputError an inner call (a parent's implementation, reached through super) raised for a Hash the schema
     # rejected, which is this call's own rejected return when it comes out of the hardened path (see HardenedPath). The
-    # first one is kept: a second inner rejection propagates as an ordinary error. answer is what the latest squish!
-    # returned (a result object, never mutated), so a return that is not that very object is the method's own work (see
-    # HardenedPath#accept).
+    # first one is kept: a second inner rejection propagates as an ordinary error. answer is the Answer the latest
+    # squish! gave back, nil when none did (see HardenedPath#accept).
     Frame = Struct.new(:receiver, :definition, :wrapper, :inputs, :phase, :handed_off, :supplied, :trial,
       :rejected, :answer) do
       def call_id = trial&.call_id || supplied&.call_id
     end
+
+    # What squish! returned, and whether the squish_fallback supplied it. A return that is not that very object (results
+    # are immutable, so the same object is the same answer) is the method's own work; a bare value of a non-object root
+    # schema is compared the same way: a separate String, Array or Hash with equal contents counts as the method's own,
+    # while an immediate (an Integer, true, nil) is the same object whenever it is equal.
+    Answer = Struct.new(:value, :fallback)
 
     FRAMES_KEY = :__squishling_frames__
 
@@ -67,7 +72,10 @@ module Squishling
         frame.trial&.handing_off(overrides)
         definition = frame.definition.for_call(**overrides).with_hardened_failure(failure)
         frame.answer = nil # a squish! that raises leaves no answer, not the previous one
-        frame.answer = route_to_llm(frame, definition, reason)
+        fallback = false
+        value = route_to_llm(frame, definition, reason) { fallback = true }
+        frame.answer = Answer.new(value, fallback)
+        value
       end
 
       private
@@ -161,13 +169,13 @@ module Squishling
         HardenedPath.new(frame, definition).accept(value) { |reason, failure| hand_off(receiver, {}, reason, failure:) }
       end
 
-      def route_to_llm(frame, definition, reason)
+      def route_to_llm(frame, definition, reason, &)
         log(definition, reason)
         previous = frame.phase
         frame.phase = :llm
         frame.trial&.reached_llm!
         inputs = definition.resolved_inputs(frame.inputs, frame.receiver)
-        definition.invoke_llm(frame.receiver, inputs, call_id: frame.call_id, supplied: frame.supplied)
+        definition.invoke_llm(frame.receiver, inputs, call_id: frame.call_id, supplied: frame.supplied, &)
       ensure
         frame.phase = previous
       end
