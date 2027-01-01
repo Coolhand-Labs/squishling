@@ -85,6 +85,27 @@ the default is in line with what providers' request limits allow. `Squishling::I
 `max_file_bytes` as well, raising `InputRejectedError` before reading it. Text isn't capped by these: bound it in a
 sanitizer, or with a [token budget](failures.md#capping-a-calls-cost-token-budgets).
 
+## How arguments are named
+
+Each argument goes to the model, to `squish_when` guards, and to `squish_validate` under its parameter's name: a
+positional by the name it is bound to (`arg0`, `arg1`, ... for a destructuring parameter with none, `args` for an
+anonymous splat), a keyword by its own. A keyword that a positional already took the name of is refused, though Ruby
+itself would accept the call:
+
+```ruby
+def call(text, **opts) = ...
+
+call("hello", tone: "formal") # fine: text and tone
+call("hello", text: "bye")    # InputRejectedError: arguments.text: a keyword has the same name as this positional input
+```
+
+With a positional `text` and a keyword `text` sent under one name, one value would silently replace the other, and an
+options Hash forwarded as `**opts` could override a positional input. It is refused before the guards and the hardened path run (so
+the method's Ruby never sees it either), as `InputRejectedError`: never retried, escalated, or absorbed by
+`squish_fallback`. The message names the input, not the keyword or either value, and `Testing.preview`, `validate` and
+`fallback_for` raise the same. A keyword that matches a declared keyword parameter isn't a clash (Ruby binds it
+itself), and neither is a bare keyword Hash a method with no keyword parameters takes as its last positional.
+
 ## Sanitizing inputs
 
 `squish_sanitize` filters or rewrites everything a call would send, before any request: de-identify health data, convert

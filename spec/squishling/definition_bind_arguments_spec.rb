@@ -217,4 +217,130 @@ RSpec.describe Squishling::Definition, "#bind_arguments" do
     expect(klass.new.call(1, 2).value).to eq("ok")
     expect(JSON.parse(chats.first.messages.first)).to eq("arguments" => { "args" => [1, 2] })
   end
+
+  describe "a keyword named like a positionally bound input" do
+    def refusal(klass, *args, **kwargs)
+      klass.new.call(*args, **kwargs)
+    rescue Squishling::InputRejectedError => e
+      e
+    end
+
+    it "is refused for a Symbol key, naming the input and neither value" do
+      klass = klass_with { def call(text, **opts) = [text, opts] }
+
+      error = refusal(klass, "positional-secret", text: "keyword-secret")
+
+      expect(error).to be_a(Squishling::InputRejectedError)
+      expect(error.message).to eq(
+        "#{klass}#call: arguments.text: a keyword has the same name as this positional input"
+      )
+      expect(error.rejections.map(&:path)).to eq(["arguments.text"])
+      expect(error.message).not_to include("secret")
+    end
+
+    it "is refused for a String key, quoting only the developer's own parameter name" do
+      klass = klass_with { def call(text, **opts) = [text, opts] }
+
+      error = refusal(klass, "positional-secret", **{ "text" => "keyword-secret" })
+
+      expect(error.rejections.map(&:path)).to eq(["arguments.text"])
+      expect(error.message).not_to include("secret")
+    end
+
+    it "is refused for an optional positional that was given, and lists every clash" do
+      klass = klass_with { def call(first, second = nil, **opts) = [first, second, opts] }
+
+      error = refusal(klass, 1, 2, first: 3, "second" => 4)
+
+      expect(error.rejections.map(&:path)).to eq(%w[arguments.first arguments.second])
+    end
+
+    it "is refused for a splat's own name, and for an unnamed positional's arg0" do
+      splat = klass_with { def call(*items, **opts) = [items, opts] }
+      unnamed = klass_with { def call((a, b), **opts) = [a, b, opts] }
+      anonymous = klass_with { def call(*, **opts) = opts }
+
+      expect(refusal(splat, 1, items: 2).rejections.map(&:path)).to eq(["arguments.items"])
+      expect(refusal(unnamed, [1, 2], arg0: 3).rejections.map(&:path)).to eq(["arguments.arg0"])
+      expect(refusal(anonymous, 1, args: 2).rejections.map(&:path)).to eq(["arguments.args"])
+    end
+
+    it "is refused for a splat's name even when the splat got no values, once per input" do
+      klass = klass_with { def call(*items, **opts) = [items, opts] }
+
+      expect(refusal(klass, items: 2).rejections.map(&:path)).to eq(["arguments.items"])
+      expect(refusal(klass, 1, **{ "items" => 2, items: 3 }).rejections.map(&:path)).to eq(["arguments.items"])
+    end
+
+    it "is refused for a stub whose implementation is only NotImplementedError" do
+      klass = Class.new do
+        include Squishling
+
+        purpose "Echo."
+        output_schema { string :value }
+        def call(*, **) = raise(NotImplementedError)
+      end
+
+      expect(refusal(klass, 1, args: 2).rejections.map(&:path)).to eq(["arguments.args"])
+    end
+
+    it "does not refuse keys that aren't named like an input, whatever their type" do
+      klass = klass_with { def call(text, **opts) = [text, opts] }
+      inputs = klass.squishling_definition(:call).bind_arguments(["a"], { 1 => 2, nil => 3 })
+
+      expect(inputs).to eq(text: "a", 1 => 2, nil => 3)
+    end
+
+    it "is refused before the guard and the hardened path run, and squish_fallback does not absorb it" do
+      ran = []
+      klass = klass_with(route: false) do
+        squish_when do |**|
+          ran << :guard
+          false
+        end
+        squish_fallback { |_error, **| { value: "fallback" } }
+        define_method(:call) do |text, **|
+          ran << :hardened
+          { value: text }
+        end
+      end
+
+      expect { klass.new.call("a", text: "b") }.to raise_error(Squishling::InputRejectedError)
+      expect(ran).to eq([])
+      expect(klass.new.call("a", other: "b").value).to eq("a")
+      expect(ran).to eq(%i[guard hardened])
+    end
+
+    it "is reported by the testing helpers as it is by a call" do
+      klass = klass_with do
+        squish_fallback { |_error, **| { value: "fallback" } }
+        def call(text, **) = text
+      end
+      clash = { args: ["a"], text: "b" }
+
+      expect { Squishling::Testing.preview(klass, **clash) }.to raise_error(Squishling::InputRejectedError, /text/)
+      expect { Squishling::Testing.validate(klass, {}, **clash) }.to raise_error(Squishling::InputRejectedError, /text/)
+      expect { Squishling::Testing.fallback_for(klass, Squishling::LLMError.new("x"), **clash) }
+        .to raise_error(Squishling::InputRejectedError, /text/)
+    end
+
+    it "leaves every call that does not clash exactly as before" do
+      declared = klass_with { def call(text, tone: "plain", **opts) = [text, tone, opts] }
+      folded = klass_with { def call(text, opts = {}) = [text, opts] }
+      keywords_only = klass_with { def call(text:, **opts) = [text, opts] }
+
+      expect(sent_arguments(declared, "a", tone: "formal", extra: 1))
+        .to eq("text" => "a", "tone" => "formal", "extra" => 1)
+      expect(sent_arguments(declared, "a", tone: "formal")).to eq("text" => "a", "tone" => "formal")
+      expect(sent_arguments(folded, "a", text: 1)).to eq("text" => "a", "opts" => { "text" => 1 })
+      expect(sent_arguments(keywords_only, text: "a", other: 1)).to eq("text" => "a", "other" => 1)
+    end
+
+    it "does not refuse a **opts keyword named like a different keyword parameter" do
+      klass = klass_with { def call(text, tone: "plain", **opts) = [text, tone, opts] }
+      inputs = klass.squishling_definition(:call).bind_arguments(["a"], { tone: "formal" })
+
+      expect(inputs).to eq(text: "a", tone: "formal")
+    end
+  end
 end
