@@ -22,6 +22,21 @@ in parallel threads. That includes `no_llm_call` / `assert_no_llm_call`, which s
 (routing every name in `config.adapters` to the guard too) for the block: a request another thread makes meanwhile is
 forbidden too, and may be counted in the block's calls.
 
+## Rejecting a one-leaf mapping
+
+If labeled mapping samples have equal source values but different expected values, no deterministic transform
+of that source leaf alone can fit both. This opt-in diagnostic takes flattened sample rows:
+
+```ruby
+rows = [[{"/status" => "open"}, "x"], [{"/status" => "open"}, "y"]]
+Squishling::Testing::UnaryContradictions.find(rows, candidates: ["/status"])
+# => {"/status" => [0, 1]}
+```
+
+Pass an Array of complete rows of immutable JSON scalar values and explicit candidate pointers; comparison uses Ruby's strict
+`eql?` (including numeric types). Row indices identify contradictory samples without echoing their contents.
+An empty result means no contradiction was observed, not that a mapping is correct. No model call or automatic promotion.
+
 ## Scripting the model
 
 ```ruby
