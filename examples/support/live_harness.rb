@@ -44,6 +44,12 @@ module LiveHarness
       config.failure_context = true
       config.failure_context_max_result_chars = 4_000
       config.failure_context_max_messages = 20
+      # A reply wrapped in a markdown code fence (```json ... ```) is invalid output, retried or escalated like any
+      # other: a strict-schema model replies with the JSON alone. true accepts exactly that one wrapper, for a model or
+      # server with no native structured output, and can be declared per class (`squishling code_fence: true`), per
+      # method (`squish :name, code_fence: true`) or per escalation step (`{ model: "local-llama", code_fence: true }`).
+      # false is the default, so every scenario below runs strict unless its class says otherwise.
+      config.default_code_fence = false
     end
     @rejected_params = rejected_params
     @ruby_llm = adapter == :ruby_llm
@@ -366,6 +372,16 @@ module LiveHarness
     squish_fallback { |_error, **| { word: "fallback" } }
   end
 
+  # Accepts a model that wraps its reply in a markdown code fence, as a local model with no native structured output
+  # may: `code_fence: true` on the class lets that one wrapper through (text around it is still invalid output).
+  class FencedEcho
+    include Squishling
+
+    squishling code_fence: true
+    purpose "Reply with one word."
+    output_schema { string :word }
+  end
+
   # A conditional rule (`given`): reason is nullable, but required when the review is rejected. The rule is
   # kept out of the provider's strict schema and enforced locally.
   class ReviewModerator
@@ -592,6 +608,15 @@ module LiveHarness
         next "refused, pointing to cache:"
       end
       raise "expected ConfigurationError for cache_control"
+    }),
+    Scenario.new("code_fence: true answers, and squawk says whether the model fenced its reply", lambda {
+      calls = []
+      klass = Class.new(FencedEcho) { squishling squawk: ->(metadata:, **) { calls << metadata } }
+      result = klass.call
+      check(result.squished?, "expected an LLM result, got #{result.to_h.inspect}")
+      flags = calls.map { |metadata| metadata[:code_fence] }
+      check(!flags.empty? && (flags - [true, false]).empty?, "code_fence flags were #{flags.inspect}")
+      "answered; fenced replies: #{flags.count(true)} of #{flags.size}"
     }),
     Scenario.new("params the model rejects raise ConfigurationError, not the fallback", lambda {
       klass = Class.new(Echo) { squishling params: LiveHarness.rejected_params }

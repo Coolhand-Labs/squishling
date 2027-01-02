@@ -177,10 +177,18 @@ RSpec.describe "Squishling failure handling" do
       end
     end
 
-    it "parses JSON wrapped in a markdown code fence" do
+    it "parses JSON wrapped in a markdown code fence when the class accepts one" do
+      klass.squishling(code_fence: true)
       stub_llm("```json\n{\"label\": \"fenced\"}\n```")
 
       expect(klass.call(text: "x").label).to eq("fenced")
+    end
+
+    it "rejects JSON wrapped in a markdown code fence by default" do
+      chats = stub_llm("```json\n{\"label\": \"fenced\"}\n```", { "label" => "bare" })
+
+      expect(klass.call(text: "x").label).to eq("bare")
+      expect(chats.first.messages.last).to include("response was not valid JSON (at line 1 column 1)")
     end
 
     it "retries a refusal message returned as plain text" do

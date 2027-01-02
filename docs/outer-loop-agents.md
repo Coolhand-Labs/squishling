@@ -304,7 +304,7 @@ class TracingAgent
 end
 ```
 
-The keywords, and every `metadata` key (`attempt`, `final`, `repeated`, `role`, `sample`, `stopped`, `call_id`,
+The keywords, and every `metadata` key (`attempt`, `final`, `repeated`, `code_fence`, `role`, `sample`, `stopped`, `call_id`,
 `apprentice`, ...), are those of `squawk`: see its [table](failures.md#observing-every-attempt-squawk). `report` takes
 only the keywords it declares, or all of them with `**`; it is checked when you assign the agent, so a `report` that takes
 positional arguments, or requires an unknown keyword, raises `ConfigurationError` at setup.

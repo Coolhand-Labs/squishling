@@ -273,7 +273,7 @@ the harness is declared, before any request is made, and an unknown, missing, or
 
 | Type | Accepts | `call` receives |
 |---|---|---|
-| `:step` | A model name, or a Hash with `model:`, `provider:`, `params:`, `attempts:`, `forward_rejected:`, `retry_temperature:` | A normalized, frozen step; pass it to `run.escalate`, or in the Array given to `run.samples` |
+| `:step` | A model name, or a Hash with `model:`, `provider:`, `params:`, `attempts:`, `forward_rejected:`, `retry_temperature:`, `code_fence:` | A normalized, frozen step; pass it to `run.escalate`, or in the Array given to `run.samples` |
 | `:proc` | A Proc | The Proc |
 | `:string`, `:symbol`, `:integer`, `:boolean` | A String, a Symbol (or String, converted), an Integer, `true` or `false` | The value |
 

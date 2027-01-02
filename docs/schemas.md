@@ -216,6 +216,22 @@ JSON Schema, `type: ["array", "null"]` works too. A union with more than one non
 values come back as plain hashes. If you need the model to tell "none" apart from "not mentioned", say so in the field's
 `description:`, as `allergies` does above.
 
+## What a reply is allowed to be
+
+A reply is JSON, and nothing else: an object that matches the schema. A reply in a markdown code fence
+(```` ```json ... ``` ````), prose around the JSON, or a second document is **invalid output** (`response was not valid
+JSON`), retried or escalated like any other bad reply. The one tolerance, off by default, is a single code fence
+around the whole reply: `code_fence: true` on an escalation step, a class, a method, or `config.default_code_fence`.
+When it is on, the language accepted is the JSON plus exactly one wrapper (optional whitespace, a line of three
+backticks with an optional `json`, the JSON, a line of three backticks, optional whitespace); text around the fence is
+still rejected, and what is inside is validated as strictly as any reply. See
+[Code-fenced replies](configuration.md#code-fenced-replies-code_fence).
+
+A model or server with no native structured output (the [OpenAI-compatible adapter](adapters.md) with
+`structured_output: :json_object` or `:none`, where the schema is only in the prompt) is the case that may need the
+opt-in: such models often fence their JSON. A provider's strict structured output returns bare JSON, so leave it off there,
+and a model that fences anyway shows as rejections in `squawk` instead of hiding in it.
+
 ## Contracts beyond the schema
 
 Every response is validated against the full schema, so some contracts are already enforced:

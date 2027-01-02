@@ -148,7 +148,8 @@ module Squishling
       if (judge = @judge)
         return judgment_steps(judge) if judge[:type] == :judgment
 
-        return ModelPath.steps([judge], provider: nil, params: @definition.params, cache: @definition.cache)
+        return ModelPath.steps([judge], provider: nil, params: @definition.params, cache: @definition.cache,
+          code_fence: @definition.code_fence)
       end
 
       rest = path.drop_while { |step| step == path.first }

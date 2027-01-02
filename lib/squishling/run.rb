@@ -24,8 +24,8 @@ module Squishling
     SAMPLE_NAMES = ("a".."z").to_a.freeze
     # What a round found out about one sample, before anything is reported: the reply (nil when the request failed),
     # the error (a failed request, or the rejected reply's InvalidOutputError; nil when accepted), whether the reply
-    # repeated the rejected one, and whether no attempt follows it.
-    Check = Struct.new(:sample, :response, :error, :repeated, :terminal)
+    # repeated the rejected one, whether no attempt follows it, and whether it was let through in a code fence.
+    Check = Struct.new(:sample, :response, :error, :repeated, :terminal, :fenced)
     private_constant :Sample, :SAMPLE_NAMES, :Check
 
     attr_reader :receiver, :inputs, :steps, :call_id
@@ -73,8 +73,8 @@ module Squishling
     end
 
     # A stage from a model name or a step Hash (model:, provider:, params:, attempts:, forward_rejected:,
-    # retry_temperature:), the way a judge step is resolved: it keeps its own provider, and its params merge over
-    # the method's.
+    # retry_temperature:, code_fence:), the way a judge step is resolved: it keeps its own provider, and its params
+    # merge over the method's.
     # A stage (an Array of steps) is returned as is, and a single step is a stage of one attempt. A step's adapter
     # must be configured, which is checked here, before the stage makes a request.
     def stage(declaration)
@@ -91,7 +91,8 @@ module Squishling
       end
 
       step = Harness::OptionTypes.check(:step, declaration, label, :"harness step")
-      ModelPath.steps([step], provider: nil, params: @definition.params, cache: @definition.cache).freeze
+      ModelPath.steps([step], provider: nil, params: @definition.params, cache: @definition.cache,
+        code_fence: @definition.code_fence).freeze
     end
 
     # Makes each attempt of the stages in order (the escalation's steps when none are given) until an output
@@ -165,11 +166,16 @@ module Squishling
     end
 
     # Logs a warning, "[Squishling] Class#method message", to Squishling.config.logger, if there is one.
-    def log(message)
-      Squishling.config.logger&.warn("[Squishling] #{label} #{message}")
-    end
+    def log(message) = emit(:warn, message)
 
     private
+
+    # A debug line, like #log's, for what a team may want to count but that needs no attention.
+    def log_debug(message) = emit(:debug, message)
+
+    def emit(level, message)
+      Squishling.config.logger&.public_send(level, "[Squishling] #{label} #{message}")
+    end
 
     # Steps made or changed by hand get the params checks a declared step does (no reserved keys).
     def checked_stage(stage)
@@ -228,16 +234,16 @@ module Squishling
           next
         end
 
-        result, errors = @output_check.call(response.content, prompt)
+        result, errors, fenced = check_output(response, prompt, step)
         if errors.empty?
-          squawk(prompt, path, attempt, response, nil, reask:)
+          squawk(prompt, path, attempt, response, nil, reask:, fenced:)
           return produce(result, prompt, @client.origin_of(response))
         end
 
         repeated = reask && response.content == rejected.first
         following = next_attempt(path, attempt, repeated)
         error = invalid_output(response, errors, models.size, models.dup, prompt.role == :judge ? "Judge" : "LLM")
-        squawk(prompt, path, attempt, response, error, reask:, repeated:, final: following.nil?)
+        squawk(prompt, path, attempt, response, error, reask:, repeated:, fenced:, final: following.nil?)
         report_rejection(response, error, path, attempt, role: prompt.role)
         raise error unless following
 
@@ -245,6 +251,15 @@ module Squishling
         log_failure(prompt.role, attempt, path, rejection_reason(error.errors, response), following:, repeated:)
         attempt = following
       end
+    end
+
+    # The output check of one reply: [typed result, errors, fenced]. A reply in a code fence that the step let through
+    # is logged (debug, never the reply) and reported to squawk as code_fence: true, so a team can see how often a
+    # model fences its reply.
+    def check_output(response, prompt, step)
+      result, errors, fenced = @output_check.call(response.content, prompt, code_fence: step.code_fence)
+      log_debug("#{step.display_name} replied in a code fence, which code_fence: true accepts") if fenced
+      [result, errors, fenced]
     end
 
     # One round of #samples: the pending samples' requests, sent concurrently, then each outcome recorded.

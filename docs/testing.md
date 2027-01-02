@@ -47,7 +47,7 @@ A reply is one of:
 | Reply | The model… |
 |---|---|
 | a `Hash` | answered with this object |
-| a `String` | returned this text (malformed or fenced JSON, truncated output) |
+| a `String` | returned this text (malformed or fenced JSON, truncated output). It goes through the real output check, so fenced JSON is invalid output unless the class, method, or step sets `code_fence: true` |
 | `nil` | returned nothing (a refusal or a cut-off) |
 | `Squishling::Testing::Reply.new(content, model: "m", usage: { input_tokens: 10, output_tokens: 3 })` | answered, and the provider reported this model and these token counts (`squawk`'s `metadata[:usage]`, the outer-loop agent's `Usage`) |
 | an `Exception` | made the request raise it |

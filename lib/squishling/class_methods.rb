@@ -22,6 +22,9 @@ module Squishling
     # Cache); true caches up to the end of the whole request, false opts the class out, and a Hash such as
     # { scope: :system, ttl: "1h" } passes options through:
     #   squishling cache: false
+    # code_fence: true accepts a reply wrapped in a markdown code fence (see CodeFence); by default it is invalid
+    # output. A step's own code_fence: in an escalation wins, and false turns off an inherited true:
+    #   squishling model: "llama-3.3-70b", code_fence: true
     # append_to_purpose: adds sections after the purpose (see #append_to_purpose):
     #   squishling append_to_purpose: ["The Ruby that handles well-formed input:", self]
     # harness: chooses how the escalation is used (see Harness):
@@ -43,9 +46,9 @@ module Squishling
     # call_id: names an input whose value is each call's id (see Squishling.with_call_id, which wins for the call it
     # names), or is a Proc that gets the inputs as keywords and returns it; false turns off an inherited one:
     #   squishling call_id: :record_id
-    def squishling(model: nil, escalation: nil, provider: nil, params: nil, cache: nil, harness: nil, purpose: nil,
-      append_to_purpose: nil, output_schema: nil, squawk: nil, squawk_on: nil, max_total_output_tokens: nil,
-      max_total_input_tokens: nil, apprentice_mode: nil, call_id: nil)
+    def squishling(model: nil, escalation: nil, provider: nil, params: nil, cache: nil, code_fence: nil, harness: nil,
+      purpose: nil, append_to_purpose: nil, output_schema: nil, squawk: nil, squawk_on: nil,
+      max_total_output_tokens: nil, max_total_input_tokens: nil, apprentice_mode: nil, call_id: nil)
       path = ModelPath.declare(model, escalation, to_s)
       # A provider belongs to the model declared at the same level. Without a model here it would apply to
       # nothing (the model comes from the config or a parent class), so it is an error unless this class already
@@ -59,6 +62,7 @@ module Squishling
       @squishling_model_path = path if path
       @squishling_provider = provider if provider || path
       declare_generation(params, cache, harness)
+      declare_code_fence(code_fence)
       self.purpose(purpose) if purpose
       self.append_to_purpose(append_to_purpose) unless append_to_purpose.nil?
       self.output_schema(output_schema) if output_schema
@@ -240,6 +244,7 @@ module Squishling
 
     # Make methods elastic. Each may override the class-level settings:
     #   squish :triage, purpose: "...", escalation: %w[claude-haiku-4-5 claude-sonnet-5-5], when: ->(**) { true },
+    #                   code_fence: true,
     #                   fallback: ->(error, **) { { priority: "medium" } }, append_to_purpose: [...],
     #                   validate: ->(result, **) { "team is required" if result.team.empty? },
     #                   sanitize: ->(value:, **) { value.is_a?(String) ? value.strip : value },
@@ -249,7 +254,7 @@ module Squishling
     #     string :priority
     #   end
     def squish(*names, purpose: nil, append_to_purpose: nil, output_schema: nil, model: nil, escalation: nil,
-      provider: nil, params: nil, cache: nil, harness: nil, when: nil, fallback: nil, validate: nil,
+      provider: nil, params: nil, cache: nil, code_fence: nil, harness: nil, when: nil, fallback: nil, validate: nil,
       sanitize: nil, squawk: nil, squawk_on: nil, max_total_output_tokens: nil, max_total_input_tokens: nil,
       apprentice_mode: nil, call_id: nil, &schema_block)
       schema = schema_block ? FieldValidation.create(&schema_block) : output_schema
@@ -269,9 +274,9 @@ module Squishling
       apprentice = Apprentice.normalize(apprentice_mode, "#{self} squish")
       call_id = CallId.normalize_source(call_id, "#{self} squish")
       guards = Guards.normalize(binding.local_variable_get(:when), "#{self} squish when:")
-      options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:, harness:,
-                  guards:, fallback:, validator: validate,
-                  squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
+      options = { purpose:, append_to_purpose:, output_schema: schema, model:, provider:, params:, cache:,
+                  code_fence: CodeFence.normalize(code_fence, "#{self} squish"), harness:, guards:, fallback:,
+                  validator: validate, squawk:, squawk_on:, budget:, apprentice:, call_id: }.compact
 
       names.map(&:to_sym).each do |name|
         (@squishling_methods ||= {})[name] = options

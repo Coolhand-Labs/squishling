@@ -53,14 +53,17 @@ module Squishling
       # (Experiment.fingerprint), so it changes when the apprentice's configuration does: the escalation (or model),
       # provider, harness and its options, params, prompt caching, token budget, the declared purpose and
       # append_to_purpose (a section's source), the squish_context names and sanitizers, the output schema, its fields'
-      # validate: rules, and squish_validate. A Proc counts by where it is defined.
+      # validate: rules, and squish_validate, and code_fence: when on (left out when off, so a fingerprint changes only
+      # when the feature is turned on). A Proc counts by where it is defined.
       def apprentice_fingerprint
         path, provider = declared_path
         appended = append_to_purpose.map { |item| item.is_a?(Proc) ? item : Appendices.render_item(item) }
-        Experiment.fingerprint({ escalation: path, provider:, harness: harness.type, harness_options: harness.options,
-                                 params:, cache:, budget:, purpose: declared_purpose, append_to_purpose: appended,
-                                 context: context_names, sanitizers:, schema: schema&.json_schema,
-                                 field_validators: schema&.field_validators, validator: })
+        settings = { escalation: path, provider:, harness: harness.type, harness_options: harness.options,
+                     params:, cache:, budget:, purpose: declared_purpose, append_to_purpose: appended,
+                     context: context_names, sanitizers:, schema: schema&.json_schema,
+                     field_validators: schema&.field_validators, validator: }
+        settings[:code_fence] = true if code_fence
+        Experiment.fingerprint(settings)
       end
     end
   end

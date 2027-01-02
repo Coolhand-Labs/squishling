@@ -23,6 +23,7 @@ configures a default escalation (its model, with 2 attempts) and runs the same s
 | the model reads a PDF passed as a Tempfile | a PDF sent natively as a `Squishling::Document` through each adapter |
 | cache: :system (the default) and cache: true (the whole request) both answer | the two cache scopes against a real provider |
 | a cache_control param is refused by the RubyLLM adapter before any request | `Cache.check_params!` (not applicable to the OpenAI-compatible adapter, which passes params on) |
+| code_fence: true answers, and squawk says whether the model fenced its reply | `code_fence:` on a class, and the `code_fence` squawk metadata flag (a strict-schema model usually replies bare, so the flag is `false` unless it fenced) |
 | params the model rejects raise ConfigurationError, not the fallback | 400 handling, `squish_fallback` bypass |
 
 Every scenario runs with generation params the model supports (`config.default_params`). Each script also
