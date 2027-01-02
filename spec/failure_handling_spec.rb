@@ -52,6 +52,43 @@ RSpec.describe "Squishling failure handling" do
       expect(chats.first.messages.last).to include("not valid JSON")
     end
 
+    # JSON.parse keeps the last of two equal keys on json 2.x, so a reply could read differently to another
+    # consumer of it; the gemspec's json >= 3.0 rejects it (a parser differential, not a schema matter).
+    describe "a duplicate object key in the reply" do
+      [
+        ["at the root", '{"label": "SECRET_KEY", "label": "SECRET_VALUE"}'],
+        ["in a nested object", '{"label": "ok", "extra": {"SECRET_KEY": 1, "SECRET_KEY": 2}}']
+      ].each do |where, reply|
+        it "is invalid output #{where}, retried, and reported by position only" do
+          chats = stub_llm(reply, { "label" => "ok" })
+
+          expect(klass.call(text: "x").label).to eq("ok")
+          expect(chats.size).to eq(1)
+          expect(chats.first.messages.size).to eq(2) # the same chat was asked again, not a new one
+          expect(chats.first.messages.last).to match(/not valid JSON \(at line 1 column \d+\)/)
+          expect(chats.first.messages.last).not_to include("SECRET_KEY", "SECRET_VALUE")
+        end
+
+        it "raises InvalidOutputError #{where} without the key or value in the message" do
+          stub_llm(reply, reply)
+
+          expect { klass.call(text: "x") }.to raise_error(Squishling::InvalidOutputError, /not valid JSON/) do |e|
+            expect(e.message + e.errors.join).not_to include("SECRET_KEY", "SECRET_VALUE")
+            expect(e.raw).to include("SECRET_KEY")
+          end
+        end
+      end
+
+      it "escalates to the next step like any other invalid output" do
+        klass.squishling escalation: %w[model-a model-b]
+        chats = stub_llm('{"label": "a", "label": "b"}', { "label" => "ok" })
+
+        expect(klass.call(text: "x").label).to eq("ok")
+        expect(chats.size).to eq(2)
+        expect(chats.last.messages.first).to include("A previous attempt at this request returned")
+      end
+    end
+
     it "rejects a number JSON can't represent, as the hardened path does" do
       klass.output_schema { number :score }
       chats = stub_llm('{"score": 1e400}', { "score" => 2 })

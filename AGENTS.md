@@ -53,8 +53,10 @@ spec pending, or rescue-and-swallow to get green.
 
 ## Runtime dependencies
 
-The gem's runtime dependencies are `schematist` (the schema DSL RubyLLM 2.0 uses) and `json_schemer`. Keep it that
-way:
+The gem's runtime dependencies are `schematist` (the schema DSL RubyLLM 2.0 uses), `json_schemer`, and `json` (a
+default gem, declared `>= 3.0` because that is the first version whose parser rejects a duplicate object key by
+default, so a model reply is judged the same way on every install, not by whichever `json` a Ruby happens to ship).
+Keep it that way:
 
 - **Never add a provider SDK** (`openai`, `anthropic`, `google-generativeai`, …) or an HTTP client gem. Providers are
   reached through an adapter: RubyLLM's (`ruby_llm` is an optional gem, loaded only when its adapter is built, and a
