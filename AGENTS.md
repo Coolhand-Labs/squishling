@@ -545,7 +545,7 @@ support is public too: `Squishling::Testing` (`install`, `forbid_provider_calls!
 `capture_squawk`/`with_squawk`, `disable_apprentice!`/`without_apprentice`/`capture_apprentice`/`with_apprentice` with
 `ApprenticeCapture`, `with_challenger`/`with_champion`), its script DSL (`step` (with `arm:`)/`sample`/`judge`/`apprentice`, `reply`/`fail`/`once`, `Reply`),
 `Testing::Adapter#requests`/`conversations`/`requests_for` (with `apprentice:` and `arm:`) with `Testing::Request` (with `adapter`, selectable with
-`step(adapter:)`, `images`, `documents`, `apprentice?`, and `arm`), and the `Testing::Minitest` / `Testing::RSpec` mixins. Don't break it
+`step(adapter:)`, `images`, `documents`, `apprentice?`, and `arm`), the offline `Testing::UnaryContradictions.find` diagnostic, and the `Testing::Minitest` / `Testing::RSpec` mixins. Don't break it
 without a clear migration path in the changelog.
 
 ## Changelog and versioning
